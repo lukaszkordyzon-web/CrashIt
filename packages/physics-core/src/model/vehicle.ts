@@ -1,0 +1,72 @@
+/** Vehicle parameters (SI). Body frame: x forward, y left, origin at CoG. */
+export interface VehicleParams {
+  name: string;
+  /** Mass [kg]. */
+  mass: number;
+  /** Yaw moment of inertia about the CoG [kg·m²]. */
+  Iz: number;
+  /** CoG → front axle [m]. */
+  lf: number;
+  /** CoG → rear axle [m]. */
+  lr: number;
+  /** Track width [m]. */
+  track: number;
+  /** Overall body length [m]. */
+  length: number;
+  /** Overall body width [m]. */
+  width: number;
+  /** Front axle → front bumper [m]. */
+  frontOverhang: number;
+  /** Body height for 3D [m]. */
+  height: number;
+  /** Tyre cornering stiffness per wheel [N/rad]. */
+  cAlpha: number;
+  /** Rolling resistance coefficient [-]. */
+  rollingResistance: number;
+  /** CRASH3 stiffness A [N/m] of the damaged zone. */
+  crushA: number;
+  /** CRASH3 stiffness B [N/m²] of the damaged zone. */
+  crushB: number;
+  /** Width of the damaged zone [m] (used for energy split and 3D). */
+  damageWidth: number;
+}
+
+export const wheelbase = (v: VehicleParams): number => v.lf + v.lr;
+/** Distance CoG → front bumper. */
+export const cogToFront = (v: VehicleParams): number => v.lf + v.frontOverhang;
+/** Distance CoG → rear bumper. */
+export const cogToRear = (v: VehicleParams): number => v.length - cogToFront(v);
+
+export function defaultVehicle(name: string, overrides: Partial<VehicleParams> = {}): VehicleParams {
+  return {
+    name,
+    mass: 1400,
+    Iz: 2200,
+    lf: 1.15,
+    lr: 1.5,
+    track: 1.52,
+    length: 4.5,
+    width: 1.8,
+    frontOverhang: 0.9,
+    height: 1.45,
+    cAlpha: 60_000,
+    rollingResistance: 0.015,
+    crushA: 35_000,
+    crushB: 400_000,
+    damageWidth: 1.4,
+    ...overrides,
+  };
+}
+
+/** Body outline corners (FL, FR, RR, RL) in body frame. */
+export function bodyCorners(v: VehicleParams): Array<{ x: number; y: number }> {
+  const f = cogToFront(v);
+  const r = -cogToRear(v);
+  const w = v.width / 2;
+  return [
+    { x: f, y: w },
+    { x: f, y: -w },
+    { x: r, y: -w },
+    { x: r, y: w },
+  ];
+}

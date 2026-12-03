@@ -1,0 +1,97 @@
+import type { Vec2 } from '../math/vec2';
+import type { VehicleParams } from './vehicle';
+import type { WheelConfig } from './wheel';
+
+export interface Pose {
+  x: number;
+  y: number;
+  /** Yaw [rad], CCW from global x. */
+  psi: number;
+}
+
+/** Keys of every scalar that the solver may treat as an unknown. */
+export const PARAM_KEYS = [
+  'v1',
+  'v2',
+  'beta1',
+  'beta2',
+  'omega1',
+  'omega2',
+  'contactShift',
+  'contactAngle',
+  'e',
+  'muC',
+  'muRoad',
+] as const;
+export type ParamKey = (typeof PARAM_KEYS)[number];
+export type ParamValues = Record<ParamKey, number>;
+
+export interface ParamMeta {
+  label: string;
+  unit: 'm/s' | 'rad' | 'rad/s' | 'm' | '-';
+}
+
+export const PARAM_META: Record<ParamKey, ParamMeta> = {
+  v1: { label: 'v₁ (zderzenie)', unit: 'm/s' },
+  v2: { label: 'v₂ (zderzenie)', unit: 'm/s' },
+  beta1: { label: 'β₁ kąt wektora prędkości', unit: 'rad' },
+  beta2: { label: 'β₂ kąt wektora prędkości', unit: 'rad' },
+  omega1: { label: 'ω₁ przed zderzeniem', unit: 'rad/s' },
+  omega2: { label: 'ω₂ przed zderzeniem', unit: 'rad/s' },
+  contactShift: { label: 'przesunięcie punktu P', unit: 'm' },
+  contactAngle: { label: 'korekta kąta płaszczyzny styku', unit: 'rad' },
+  e: { label: 'restytucja e', unit: '-' },
+  muC: { label: 'tarcie karoserii μc', unit: '-' },
+  muRoad: { label: 'tarcie jezdni μ', unit: '-' },
+};
+
+/** One unknown of the inverse problem. */
+export interface ParamSpec {
+  key: ParamKey;
+  lo: number;
+  hi: number;
+  /** Optional Gaussian prior (adds ((x−mean)/sigma)² to J). */
+  prior?: { mean: number; sigma: number };
+}
+
+export interface RestEvidence {
+  x: number;
+  y: number;
+  psi: number;
+  sigmaPos: number;
+  sigmaPsi: number;
+  /** If true, psi is the total (unwrapped) heading including full turns. */
+  unwrapped?: boolean;
+}
+
+export interface ScalarEvidence {
+  value: number;
+  sigma: number;
+}
+
+export interface Evidence {
+  rest: [RestEvidence | null, RestEvidence | null];
+  /** Energy Equivalent Speed per vehicle [m/s]. */
+  ees: [ScalarEvidence | null, ScalarEvidence | null];
+  /** PDOF "from" angle per vehicle [rad, body frame]. */
+  pdof: [ScalarEvidence | null, ScalarEvidence | null];
+}
+
+export interface Scenario {
+  name: string;
+  description?: string;
+  vehicles: [VehicleParams, VehicleParams];
+  wheels: [WheelConfig[], WheelConfig[]];
+  /** CoG poses at the instant of impact. */
+  poi: [Pose, Pose];
+  /** Nominal impact point and contact-plane (tangent) angle. */
+  contact: { point: Vec2; angle: number };
+  /** Values used for every parameter not being solved for. */
+  values: ParamValues;
+  /** Unknowns for the inverse solver. */
+  unknowns: ParamSpec[];
+  evidence: Evidence;
+  sim: { dt: number; tMax: number };
+  /** Ground truth (only for synthetic/twin scenarios). */
+  truth?: ParamValues;
+}

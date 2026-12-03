@@ -1,0 +1,22 @@
+{
+  "name": "crashit",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm --filter @crashit/web dev",
+    "build": "pnpm --filter @crashit/web build",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "solve": "tsx packages/cem-solver/src/cli.ts",
+    "e2e": "tsx apps/web/e2e/run-e2e.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.11",
+    "fast-check": "^4.11.0",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.1",
+    "vitest": "^5.1.2"
+  }
+}

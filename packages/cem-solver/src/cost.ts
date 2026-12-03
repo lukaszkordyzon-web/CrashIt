@@ -1,0 +1,106 @@
+import { type ParamSpec, type ParamValues, type Scenario, type SimOutcome, wrapToPi } from '@crashit/physics-core';
+
+/** Huber threshold (in σ). */
+export const HUBER_C = 3;
+export const J_MAX = 1e4;
+export const J_PENALTY = 25;
+
+/** Huber loss on a squared residual s = r². */
+export function huber(s: number, c = HUBER_C): number {
+  return s <= c * c ? s : 2 * c * Math.sqrt(s) - c * c;
+}
+
+export interface CostTerm {
+  key: string;
+  label: string;
+  /** Residual magnitude in σ (≥ 0, or signed for scalar terms). */
+  sigma: number;
+  /** Degrees of freedom (number of scalar residuals). */
+  dof: number;
+  /** Contribution to J after robust loss and weighting. */
+  contribution: number;
+}
+
+export interface CostResult {
+  J: number;
+  nResiduals: number;
+  penalty: number;
+  terms: CostTerm[];
+}
+
+/**
+ * Normalised cost J(x) = Σ ρ(r_k²) + Σ priors + Π. All residuals in units of the evidence σ (χ²-like).
+ * See docs/02-specyfikacja-fazy-1.md §3.3.
+ */
+export function computeCost(sc: Scenario, pv: ParamValues, out: SimOutcome, unknowns: ParamSpec[] = sc.unknowns): CostResult {
+  const terms: CostTerm[] = [];
+  let J = 0;
+  let nRes = 0;
+  const push = (key: string, label: string, r2: number, dof: number, signed?: number): void => {
+    const c = huber(r2);
+    J += c;
+    nRes += dof;
+    terms.push({ key, label, sigma: signed ?? Math.sqrt(r2), dof, contribution: c });
+  };
+
+  if (out.status === 'NO_CONTACT') {
+    const p = J_MAX + 100 * Math.abs(out.impact.un);
+    return { J: p, nResiduals: 0, penalty: p, terms: [{ key: 'penalty', label: 'brak kontaktu (u_n ≤ 0)', sigma: 0, dof: 0, contribution: p }] };
+  }
+
+  const ev = sc.evidence;
+  for (let i = 0; i < 2; i++) {
+    const rest = ev.rest[i];
+    if (!rest) continue;
+    const s = out.rest[i];
+    const dx = s.x - rest.x;
+    const dy = s.y - rest.y;
+    push(`pos${i + 1}`, `pozycja końcowa P${i + 1}`, (dx * dx + dy * dy) / (rest.sigmaPos * rest.sigmaPos), 2);
+    const dpsi = rest.unwrapped ? s.psi - rest.psi : wrapToPi(s.psi - rest.psi);
+    const r = dpsi / rest.sigmaPsi;
+    push(`psi${i + 1}`, `kąt końcowy ψ${i + 1}`, r * r, 1, r);
+  }
+
+  const [e1, e2] = ev.ees;
+  const [m1, m2] = [sc.vehicles[0].mass, sc.vehicles[1].mass];
+  if (e1 && e2) {
+    const eObs = 0.5 * m1 * e1.value ** 2 + 0.5 * m2 * e2.value ** 2;
+    const sig = Math.hypot(m1 * e1.value * e1.sigma, m2 * e2.value * e2.sigma);
+    const r = (out.impact.eDef - eObs) / Math.max(sig, 1);
+    push('energy', 'energia deformacji (EES₁+EES₂)', r * r, 1, r);
+  } else {
+    [e1, e2].forEach((e, i) => {
+      if (!e) return;
+      const m = i === 0 ? m1 : m2;
+      const sig = Math.max(m * e.value * e.sigma, 1);
+      const r = (out.energy[i] - 0.5 * m * e.value ** 2) / sig;
+      push(`energy${i + 1}`, `energia deformacji P${i + 1}`, r * r, 1, r);
+    });
+  }
+
+  ev.pdof.forEach((p, i) => {
+    if (!p) return;
+    const r = wrapToPi(out.impact.pdof[i] - p.value) / p.sigma;
+    push(`pdof${i + 1}`, `PDOF P${i + 1}`, r * r, 1, r);
+  });
+
+  for (const u of unknowns) {
+    if (!u.prior) continue;
+    const r = (pv[u.key] - u.prior.mean) / u.prior.sigma;
+    J += r * r;
+    terms.push({ key: `prior:${u.key}`, label: `prior ${u.key}`, sigma: r, dof: 0, contribution: r * r });
+  }
+
+  let penalty = 0;
+  if (out.status === 'JAM') penalty += J_PENALTY;
+  if (out.status === 'NOT_STOPPED' && out.post) {
+    const k0 = out.post.kinetic0[0] + out.post.kinetic0[1];
+    const kEnd = out.post.kineticEnd[0] + out.post.kineticEnd[1];
+    penalty += J_PENALTY + (10 * kEnd) / Math.max(k0, 1);
+  }
+  if (penalty > 0) {
+    J += penalty;
+    terms.push({ key: 'penalty', label: out.status === 'JAM' ? 'kara: zakleszczenie (JAM)' : 'kara: brak zatrzymania', sigma: 0, dof: 0, contribution: penalty });
+  }
+  return { J, nResiduals: nRes, penalty, terms };
+}
