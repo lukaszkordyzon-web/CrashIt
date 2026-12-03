@@ -1,4 +1,4 @@
-import { type Pose, preImpactStates, type Scenario, type SimOutcome, wheelPositions, type VehicleParams } from '@crashit/physics-core';
+import { groundHeight, type Pose, preImpactStates, type Scenario, type SimOutcome, wheelPositions, type VehicleParams } from '@crashit/physics-core';
 
 /** Poses of both vehicles at replay time t (t < 0: straight-line approach with pre-impact velocity). */
 export function posesAt(sc: Scenario, o: SimOutcome, t: number): [Pose, Pose] {
@@ -65,3 +65,139 @@ export const toWorld = (p: Pose, lx: number, ly: number) => {
  */
 export const CRUSH_ENGAGE = 0.05;
 export const crushProgress = (t: number) => Math.max(0, Math.min(1, (t + CRUSH_ENGAGE) / CRUSH_ENGAGE));
+
+/* ------------------------------ suspension ------------------------------ */
+
+export interface BodyAttitude {
+  /** Body heave [m] (relative to static ride height, includes kerb lift). */
+  z: number;
+  /** Pitch [rad], positive = nose down (rotation about body +y). */
+  pitch: number;
+  /** Roll [rad], positive = left side up (rotation about body +x). */
+  roll: number;
+  /** Ground height under each wheel FL, FR, RL, RR [m]. */
+  wheelZ: [number, number, number, number];
+}
+
+const PITCH_PER_G = (2.2 * Math.PI) / 180;
+const ROLL_PER_G = (4.5 * Math.PI) / 180;
+const KICK_PITCH = 0.075; // rad/s per m/s of Δu at impact
+const KICK_ROLL = 0.06;
+const KICK_HEAVE = 0.012; // m/s per m/s of |Δv|
+
+/**
+ * Visual body motion on the suspension: pitch/roll follow the tyre-force accelerations of the replay through a
+ * spring–damper (~1.4 Hz, ζ ≈ 0.35), wheels follow the ground (kerbs), the body follows the wheel plane, and the
+ * impact gives the body a kick. Pre-computed once per outcome, sampled at any replay time.
+ */
+export function suspensionTrack(sc: Scenario, o: SimOutcome, i: number, tStart: number): (t: number) => BodyAttitude {
+  const v = sc.vehicles[i];
+  const wp = wheelPositions(v);
+  const L = v.lf + v.lr;
+  const dt = 1 / 240;
+  const tr = o.post?.trajectory ?? [];
+  const tEnd = (tr.length ? tr[tr.length - 1].t : 0) + 2.5;
+  const n = Math.max(2, Math.ceil((tEnd - tStart) / dt) + 1);
+  const out = { z: new Float32Array(n), pitch: new Float32Array(n), roll: new Float32Array(n), w: new Float32Array(4 * n) };
+  const g = 9.81;
+  const pre = preImpactStates(sc, sc.values)[i];
+  const post = o.impact.post?.[i];
+  // body-frame velocity change at impact
+  let du = 0;
+  let dv = 0;
+  if (post && o.status !== 'NO_CONTACT') {
+    const c = Math.cos(pre.psi);
+    const s = Math.sin(pre.psi);
+    const dx = post.vx - pre.vx;
+    const dy = post.vy - pre.vy;
+    du = c * dx + s * dy;
+    dv = -s * dx + c * dy;
+  }
+  const bodyVel = (t: number) => {
+    // body-frame (u, v, r) from the trajectory (pre-impact: constant)
+    if (t < 0 || !tr.length) {
+      const c = Math.cos(pre.psi);
+      const s = Math.sin(pre.psi);
+      return [c * pre.vx + s * pre.vy, -s * pre.vx + c * pre.vy, pre.omega];
+    }
+    let lo = 0;
+    let hi = tr.length - 1;
+    if (t >= tr[hi].t) return [0, 0, 0];
+    while (hi - lo > 1) {
+      const mid = (lo + hi) >> 1;
+      if (tr[mid].t <= t) lo = mid;
+      else hi = mid;
+    }
+    const a = tr[lo].s[i];
+    const b = tr[hi].s[i];
+    const f = (t - tr[lo].t) / (tr[hi].t - tr[lo].t || 1);
+    return [a[3] + (b[3] - a[3]) * f, a[4] + (b[4] - a[4]) * f, a[5] + (b[5] - a[5]) * f];
+  };
+  // state: [x, ẋ] for heave, pitch, roll
+  const st = [0, 0, 0, 0, 0, 0];
+  const wH = 2 * Math.PI * 1.45;
+  const wR = 2 * Math.PI * 1.25;
+  const zeta = 0.35;
+  let prev = bodyVel(tStart);
+  let kicked = false;
+  for (let k = 0; k < n; k++) {
+    const t = tStart + k * dt;
+    const pose = posesAt(sc, o, t)[i];
+    const c = Math.cos(pose.psi);
+    const s = Math.sin(pose.psi);
+    const gz = wp.map((w) => groundHeight(sc.curbs, { x: pose.x + c * w.a - s * w.b, y: pose.y + s * w.a + c * w.b }));
+    for (let j = 0; j < 4; j++) out.w[4 * k + j] = gz[j];
+    const cur = bodyVel(t);
+    let ax = 0;
+    let ay = 0;
+    if (t > 1e-9 && t - dt > 0) {
+      ax = (cur[0] - prev[0]) / dt - cur[1] * cur[2];
+      ay = (cur[1] - prev[1]) / dt + cur[0] * cur[2];
+    }
+    prev = cur;
+    if (!kicked && t >= 0) {
+      kicked = true;
+      st[1] += KICK_HEAVE * Math.hypot(du, dv);
+      st[3] += -KICK_PITCH * du;
+      st[5] += -KICK_ROLL * dv;
+    }
+    // targets: wheel plane (kerbs) + inertial attitude
+    const zT = (gz[0] + gz[1] + gz[2] + gz[3]) / 4;
+    const pT = Math.atan2((gz[2] + gz[3]) / 2 - (gz[0] + gz[1]) / 2, L) + -Math.max(-1.2, Math.min(1.2, ax / g)) * PITCH_PER_G;
+    const rT = Math.atan2((gz[0] + gz[2]) / 2 - (gz[1] + gz[3]) / 2, v.track) + Math.max(-1.2, Math.min(1.2, ay / g)) * ROLL_PER_G;
+    const targ = [zT, pT, rT];
+    const om = [wH, wH, wR];
+    for (let d = 0; d < 3; d++) {
+      const x = st[2 * d];
+      const xd = st[2 * d + 1];
+      const acc = om[d] * om[d] * (targ[d] - x) - 2 * zeta * om[d] * xd;
+      st[2 * d + 1] = xd + acc * dt;
+      st[2 * d] = x + st[2 * d + 1] * dt;
+    }
+    out.z[k] = st[0];
+    out.pitch[k] = st[2];
+    out.roll[k] = st[4];
+  }
+  return (t: number) => {
+    const f = Math.max(0, Math.min(n - 1, (t - tStart) / dt));
+    const k = Math.min(n - 2, Math.floor(f));
+    const r = f - k;
+    const L2 = (arr: Float32Array) => arr[k] + (arr[k + 1] - arr[k]) * r;
+    const wz = [0, 1, 2, 3].map((j) => out.w[4 * k + j] + (out.w[4 * (k + 1) + j] - out.w[4 * k + j]) * r) as BodyAttitude['wheelZ'];
+    return { z: L2(out.z), pitch: L2(out.pitch), roll: L2(out.roll), wheelZ: wz };
+  };
+}
+
+/** Attitude of a parked vehicle (wreck view): static, on the kerbs. */
+export function staticAttitude(v: VehicleParams, pose: Pose, curbs: Scenario['curbs']): BodyAttitude {
+  const wp = wheelPositions(v);
+  const c = Math.cos(pose.psi);
+  const s = Math.sin(pose.psi);
+  const gz = wp.map((w) => groundHeight(curbs, { x: pose.x + c * w.a - s * w.b, y: pose.y + s * w.a + c * w.b })) as BodyAttitude['wheelZ'];
+  return {
+    z: (gz[0] + gz[1] + gz[2] + gz[3]) / 4,
+    pitch: Math.atan2((gz[2] + gz[3]) / 2 - (gz[0] + gz[1]) / 2, v.lf + v.lr),
+    roll: Math.atan2((gz[0] + gz[2]) / 2 - (gz[1] + gz[3]) / 2, v.track),
+    wheelZ: gz,
+  };
+}

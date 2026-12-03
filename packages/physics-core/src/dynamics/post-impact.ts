@@ -3,9 +3,13 @@ import { solveImpact } from '../impact/kudlich-slibar';
 import { bodyCorners, type VehicleParams } from '../model/vehicle';
 import { polygonPenetration } from './contact';
 import { type WheelConfig, staticNormalLoads, wheelPositions } from '../model/wheel';
+import { type Curb, crossedCurb, groundHeight } from '../model/curb';
 
-/** Per-vehicle state layout: [x, y, ψ, u, v, r, W] — W = accumulated friction work [J]. */
-export const STATE_DIM = 7;
+/**
+ * Per-vehicle state layout: [x, y, ψ, u, v, r, W, aₓ, a_y] — W = accumulated friction work [J]; aₓ, a_y = body-frame
+ * acceleration seen by the suspension (first-order lag τ of the tyre-force acceleration), driving the load transfer.
+ */
+export const STATE_DIM = 9;
 export const IX = 0;
 export const IY = 1;
 export const IPSI = 2;
@@ -13,6 +17,10 @@ export const IU = 3;
 export const IV = 4;
 export const IR = 5;
 export const IW = 6;
+export const IAX = 7;
+export const IAY = 8;
+/** Suspension lag of the load transfer [s]. */
+const TAU_LT = 0.1;
 
 const MODE_ROLLING = 0;
 const MODE_BRAKED = 1;
@@ -39,6 +47,24 @@ export interface PostImpactOptions {
    * parts may not interpenetrate. Omit to integrate both vehicles independently.
    */
   contact?: { e: number; muC: number; tolerance?: number; maxImpulses?: number; relax?: number };
+  /**
+   * Kerbs. A wheel reaching a kerb face from the low side either climbs it (losing the normal-velocity energy needed
+   * to lift the wheel over the face) or, below the climbing speed, is stopped by it (impulse at the wheel, small rebound).
+   */
+  curbs?: readonly Curb[];
+  /** Dynamic (quasi-static) load transfer from longitudinal/lateral acceleration. Default true. */
+  loadTransfer?: boolean;
+}
+
+export interface CurbEvent {
+  t: number;
+  vehicle: number;
+  wheel: number;
+  point: { x: number; y: number };
+  /** 'climb' = wheel went up the kerb, 'blocked' = kerb stopped the wheel. */
+  kind: 'climb' | 'blocked';
+  /** Energy dissipated [J]. */
+  energy: number;
 }
 
 export interface SecondaryImpact {
@@ -71,6 +97,8 @@ export interface PostImpactResult {
   trajectory?: TrajectorySample[];
   /** Secondary contacts after the primary impact (only with options.contact). */
   secondary: SecondaryImpact[];
+  /** Kerb strikes (only with options.curbs). */
+  curbEvents: CurbEvent[];
 }
 
 /** Pre-computed per-vehicle constants for the hot loop. */
@@ -87,11 +115,23 @@ interface VehCtx {
   sd: Float64Array;
   cAlpha: number;
   fr: number;
+  /** Static loads and per-wheel load-transfer coefficients [N per m/s²]. */
+  N0: Float64Array;
+  kx: Float64Array;
+  ky: Float64Array;
+  /** μ·muFactor per wheel. */
+  muW: Float64Array;
+  transfer: boolean;
 }
 
-function makeCtx(v: VehicleParams, wheels: WheelConfig[], mu: number, g: number): VehCtx {
+/** CoG height used when the vehicle does not give one [m]. */
+export const cogHeightOf = (v: VehicleParams): number => v.cogHeight ?? 0.37 * v.height;
+
+function makeCtx(v: VehicleParams, wheels: WheelConfig[], mu: number, g: number, transfer: boolean): VehCtx {
   const pos = wheelPositions(v);
   const N = staticNormalLoads(v, g);
+  const L = v.lf + v.lr;
+  const hc = transfer ? cogHeightOf(v) : 0;
   const ctx: VehCtx = {
     m: v.mass,
     I: v.Iz,
@@ -105,13 +145,25 @@ function makeCtx(v: VehicleParams, wheels: WheelConfig[], mu: number, g: number)
     sd: new Float64Array(4),
     cAlpha: v.cAlpha,
     fr: v.rollingResistance,
+    N0: new Float64Array(4),
+    kx: new Float64Array(4),
+    ky: new Float64Array(4),
+    muW: new Float64Array(4),
+    transfer,
   };
   for (let j = 0; j < 4; j++) {
     const w = wheels[j];
     ctx.a[j] = pos[j].a;
     ctx.b[j] = pos[j].b;
     ctx.N[j] = N[j];
+    ctx.N0[j] = N[j];
+    ctx.muW[j] = mu * w.muFactor;
     ctx.muN[j] = mu * w.muFactor * N[j];
+    // braking (ax < 0) loads the front axle; a left turn (ay > 0) loads the right wheels — split by static axle share
+    const front = j < 2;
+    const left = j % 2 === 0;
+    ctx.kx[j] = ((front ? -1 : 1) * v.mass * hc) / (2 * L);
+    ctx.ky[j] = ((left ? -1 : 1) * v.mass * hc * (front ? v.lr : v.lf)) / (L * v.track);
     ctx.mode[j] = w.mode === 'locked' ? MODE_LOCKED : w.mode === 'braked' ? MODE_BRAKED : MODE_ROLLING;
     ctx.kb[j] = w.brakeFactor;
     ctx.cd[j] = Math.cos(w.steer);
@@ -136,6 +188,16 @@ function vehicleRhs(c: VehCtx, s: Float64Array, o: number, out: Float64Array, ep
   let M = 0;
   let P = 0;
   const eps2 = eps * eps;
+  const ax = s[o + IAX];
+  const ay = s[o + IAY];
+  if (c.transfer) {
+    for (let j = 0; j < 4; j++) {
+      const n = c.N0[j] + c.kx[j] * ax + c.ky[j] * ay;
+      const nj = n > 0 ? n : 0;
+      c.N[j] = nj;
+      c.muN[j] = c.muW[j] * nj;
+    }
+  }
   for (let j = 0; j < 4; j++) {
     const aj = c.a[j];
     const bj = c.b[j];
@@ -177,6 +239,13 @@ function vehicleRhs(c: VehCtx, s: Float64Array, o: number, out: Float64Array, ep
   out[o + IV] = Fy / c.m - u * r;
   out[o + IR] = M / c.I;
   out[o + IW] = -P;
+  if (c.transfer) {
+    out[o + IAX] = (Fx / c.m - ax) / TAU_LT;
+    out[o + IAY] = (Fy / c.m - ay) / TAU_LT;
+  } else {
+    out[o + IAX] = 0;
+    out[o + IAY] = 0;
+  }
 }
 
 const kineticOf = (c: VehCtx, s: ArrayLike<number>, o: number): number =>
@@ -206,7 +275,8 @@ export function simulatePostImpact(
   const rStop = opts.rStop ?? 0.02;
   const hold = opts.holdSteps ?? 10;
   const h = opts.dt;
-  const ctx = [makeCtx(vehicles[0], wheels[0], opts.mu, g), makeCtx(vehicles[1], wheels[1], opts.mu, g)];
+  const lt = opts.loadTransfer ?? true;
+  const ctx = [makeCtx(vehicles[0], wheels[0], opts.mu, g, lt), makeCtx(vehicles[1], wheels[1], opts.mu, g, lt)];
   const dim = 2 * STATE_DIM;
   const s = new Float64Array(dim);
   for (let i = 0; i < 2; i++) {
@@ -310,6 +380,88 @@ export function simulatePostImpact(
     secondary.push({ t: time, point: pen.point, S: res.S, energy: dT });
   };
 
+  // ---- kerbs ----
+  const curbs = opts.curbs && opts.curbs.length ? opts.curbs : null;
+  const wpos = vehicles.map((v) => wheelPositions(v));
+  const wheelWorld = (i: number, j: number) => {
+    const o = i * STATE_DIM;
+    const c = Math.cos(s[o + IPSI]);
+    const sn = Math.sin(s[o + IPSI]);
+    const p = wpos[i][j];
+    return { x: s[o + IX] + c * p.a - sn * p.b, y: s[o + IY] + sn * p.a + c * p.b };
+  };
+  const prevW = [0, 1].map((i) => [0, 1, 2, 3].map((j) => wheelWorld(i, j)));
+  const prevH = prevW.map((ws) => ws.map((p) => groundHeight(curbs ?? undefined, p)));
+  const curbEvents: CurbEvent[] = [];
+  const checkCurbs = (time: number): void => {
+    if (!curbs) return;
+    for (let i = 0; i < 2; i++) {
+      if (frozen[i]) continue;
+      const o = i * STATE_DIM;
+      const R = vehicles[i].wheelRadius ?? 0.31;
+      for (let j = 0; j < 4; j++) {
+        const p1 = wheelWorld(i, j);
+        const h1 = groundHeight(curbs, p1);
+        const h0 = prevH[i][j];
+        if (h1 > h0 + 1e-6) {
+          const hit = crossedCurb(curbs, prevW[i][j], p1, h1);
+          if (hit) {
+            const dh = h1 - h0;
+            const c = Math.cos(s[o + IPSI]);
+            const sn = Math.sin(s[o + IPSI]);
+            const u = s[o + IU];
+            const v = s[o + IV];
+            const w = s[o + IR];
+            const vx = c * u - sn * v;
+            const vy = sn * u + c * v;
+            const rx = p1.x - s[o + IX];
+            const ry = p1.y - s[o + IY];
+            const { n } = hit;
+            const vn = (vx - w * ry) * n.x + (vy + w * rx) * n.y;
+            const rn = rx * n.y - ry * n.x;
+            const mEff = 1 / (1 / ctx[i].m + (rn * rn) / ctx[i].I);
+            // normal speed needed to lift the wheel over the face (grows as the kerb approaches the wheel radius)
+            const vc = Math.sqrt(2 * g * dh) * (1 + (2 * dh) / R);
+            let vn2: number;
+            let kind: CurbEvent['kind'];
+            if (vn > vc) {
+              vn2 = Math.sqrt(vn * vn - vc * vc);
+              kind = 'climb';
+            } else {
+              vn2 = -0.1 * Math.max(0, vn);
+              kind = 'blocked';
+              // put the wheel back on the low side of the face
+              const back = hit.depth + 1e-3;
+              s[o + IX] -= back * n.x;
+              s[o + IY] -= back * n.y;
+            }
+            const J = mEff * (vn2 - Math.max(0, vn));
+            const T0 = kineticOf(ctx[i], s, o);
+            const nvx = vx + (J * n.x) / ctx[i].m;
+            const nvy = vy + (J * n.y) / ctx[i].m;
+            const nw = w + (rn * J) / ctx[i].I;
+            s[o + IU] = c * nvx + sn * nvy;
+            s[o + IV] = -sn * nvx + c * nvy;
+            s[o + IR] = nw;
+            const dT = T0 - kineticOf(ctx[i], s, o);
+            s[o + IW] += dT;
+            quiet[i] = 0;
+            curbEvents.push({ t: time, vehicle: i, wheel: j, point: p1, kind, energy: dT });
+            if (kind === 'blocked') {
+              for (let k = 0; k < 4; k++) {
+                prevW[i][k] = wheelWorld(i, k);
+                prevH[i][k] = groundHeight(curbs, prevW[i][k]);
+              }
+              break;
+            }
+          }
+        }
+        prevW[i][j] = p1;
+        prevH[i][j] = h1;
+      }
+    }
+  };
+
   const rk = new Rk4(dim);
   let t = 0;
   let steps = 0;
@@ -319,6 +471,7 @@ export function simulatePostImpact(
     t += h;
     steps++;
     checkContact(t);
+    checkCurbs(t);
     for (let i = 0; i < 2; i++) {
       if (frozen[i]) continue;
       const o = i * STATE_DIM;
@@ -329,6 +482,7 @@ export function simulatePostImpact(
           // Remaining (tiny) kinetic energy is booked as friction work to keep the balance exact.
           s[o + IW] += kineticOf(ctx[i], s, o);
           s[o + IU] = s[o + IV] = s[o + IR] = 0;
+          s[o + IAX] = s[o + IAY] = 0;
         }
       } else {
         quiet[i] = 0;
@@ -351,5 +505,6 @@ export function simulatePostImpact(
     steps,
     trajectory: traj,
     secondary,
+    curbEvents,
   };
 }

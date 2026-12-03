@@ -8,7 +8,7 @@ import { useUi } from '../store-extra';
 import { CarTop } from '../ui-2d/CarTop';
 import { crushFieldFor, fieldFromDamage } from '../ui-3d/deformation';
 import { degStr, kmhStr } from '../units';
-import { BaseLayer, type ViewTx } from './BaseLayer';
+import { BaseLayer, CurbLayer, type ViewTx } from './BaseLayer';
 import { TILE_SOURCES } from './geo';
 
 interface ViewBox {
@@ -37,6 +37,9 @@ export function MapPlan() {
   const solved = hasSolution(app);
   const replay = !simple || (step === 'result' && solved);
   const setMapCenter = useUi((s) => s.setMapCenter);
+  const curbDraw = useUi((s) => s.curbDraw);
+  const setCurbDraw = useUi((s) => s.setCurbDraw);
+  const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
 
   const ref = useRef<SVGSVGElement>(null);
   const [size, setSize] = useState({ w: 900, h: 600 });
@@ -98,6 +101,7 @@ export function MapPlan() {
     drag.current = d;
   };
   const onMove = (e: React.PointerEvent) => {
+    if (curbDraw?.a) setHover(mouse(e));
     const d = drag.current;
     if (!d) return;
     if (d.kind === 'pan') {
@@ -131,6 +135,18 @@ export function MapPlan() {
   const onUp = (e: React.PointerEvent) => {
     const d = drag.current;
     drag.current = null;
+    if (d?.kind === 'pan' && !d.moved && simple && curbDraw) {
+      const m = mouse(e);
+      const q = { x: Math.round(m.x * 10) / 10, y: Math.round(m.y * 10) / 10 };
+      if (!curbDraw.a) setCurbDraw({ ...curbDraw, a: q });
+      else {
+        const a = curbDraw.a;
+        if (Math.hypot(q.x - a.x, q.y - a.y) > 0.3) app.updateCase((c) => void (c.curbs = [...(c.curbs ?? []), { a, b: q, height: curbDraw.height }]));
+        setCurbDraw({ ...curbDraw, a: null });
+        setHover(null);
+      }
+      return;
+    }
     if (d?.kind === 'pan' && !d.moved && simple && step === 'impact') {
       const m = mouse(e);
       app.updateCase((c) => void (c.impact = { x: Math.round(m.x * 20) / 20, y: Math.round(m.y * 20) / 20 }));
@@ -182,7 +198,7 @@ export function MapPlan() {
     <div className="plan">
       <svg
         ref={ref}
-        className={`plan-svg ${simple && step === 'impact' ? 'crosshair' : ''}`}
+        className={`plan-svg ${simple && (step === 'impact' || curbDraw) ? 'crosshair' : ''}`}
         onWheel={onWheel}
         onPointerDown={(e) => start(e, { kind: 'pan', x0: e.clientX, y0: e.clientY, vb: view, moved: false })}
         onPointerMove={onMove}
@@ -197,6 +213,7 @@ export function MapPlan() {
           ))}
         </defs>
         <BaseLayer basemap={simple ? caseData.basemap : 'none'} site={caseData.site} tx={tx} size={size} />
+        {simple && <CurbLayer curbs={caseData.curbs ?? []} tx={tx} draft={curbDraw?.a ? { a: curbDraw.a, b: hover ?? curbDraw.a, height: curbDraw.height } : null} />}
 
         {/* uncertainty cloud of rest positions */}
         {replay &&

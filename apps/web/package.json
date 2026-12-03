@@ -11,14 +11,15 @@
   "dependencies": {
     "@crashit/cem-solver": "workspace:*",
     "@crashit/physics-core": "workspace:*",
+    "@crashit/vehicle-db": "workspace:*",
     "@crashit/worker": "workspace:*",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
+    "@react-three/postprocessing": "^3.2.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "three": "^0.187.0",
-    "zustand": "^5.1.0",
-    "@crashit/vehicle-db": "workspace:*"
+    "zustand": "^5.1.0"
   },
   "devDependencies": {
     "@types/react": "^19.3.3",

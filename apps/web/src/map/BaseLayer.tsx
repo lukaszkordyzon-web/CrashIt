@@ -1,4 +1,5 @@
 import { useMemo } from 'react';
+import type { Curb } from '@crashit/physics-core';
 import type { Basemap } from '../simple/case';
 import { type Site, TILE_SOURCES, tilesFor } from './geo';
 
@@ -94,6 +95,61 @@ function SchemaLayer({ tx, size }: { tx: ViewTx; size: { w: number; h: number } 
       {zebra('x', off)}
       {zebra('y', -off)}
       {zebra('y', off)}
+    </g>
+  );
+}
+
+/** Kerbs: the face as a light edge, short hatching on the raised (pavement) side. */
+export function CurbLayer({ curbs, tx, draft }: { curbs: Curb[]; tx: ViewTx; draft: Curb | null }) {
+  const { x0, x1, y0, y1 } = tx.bounds;
+  const draw = (c: Curb, key: string, isDraft = false) => {
+    // clip the face to the view (schema kerbs run for hundreds of metres)
+    const dx = c.b.x - c.a.x;
+    const dy = c.b.y - c.a.y;
+    const len = Math.hypot(dx, dy);
+    if (len < 1e-6) return null;
+    const ex = dx / len;
+    const ey = dy / len;
+    let t0 = 0;
+    let t1 = len;
+    for (const [p, d, lo, hi] of [
+      [c.a.x, ex, x0 - 2, x1 + 2],
+      [c.a.y, ey, y0 - 2, y1 + 2],
+    ] as Array<[number, number, number, number]>) {
+      if (Math.abs(d) < 1e-9) {
+        if (p < lo || p > hi) return null;
+        continue;
+      }
+      const ta = (lo - p) / d;
+      const tb = (hi - p) / d;
+      t0 = Math.max(t0, Math.min(ta, tb));
+      t1 = Math.min(t1, Math.max(ta, tb));
+    }
+    if (t1 <= t0) return null;
+    const P = (t: number, off = 0) => ({ x: c.a.x + ex * t - ey * off, y: c.a.y + ey * t + ex * off });
+    const A = P(t0);
+    const B = P(t1);
+    const step = tx.k > 30 ? 0.5 : tx.k > 12 ? 1 : 2.5;
+    const ticks: string[] = [];
+    if (tx.k > 4)
+      for (let t = Math.ceil(t0 / step) * step; t <= t1; t += step) {
+        const p = P(t);
+        const q = P(t + step * 0.35, Math.min(0.4, 9 / tx.k));
+        ticks.push(`M${tx.sx(p.x).toFixed(1)},${tx.sy(p.y).toFixed(1)}L${tx.sx(q.x).toFixed(1)},${tx.sy(q.y).toFixed(1)}`);
+      }
+    const w = Math.max(1.5, Math.min(4, 0.15 * tx.k));
+    return (
+      <g key={key} className="curb" opacity={isDraft ? 0.75 : 1}>
+        <path d={ticks.join('')} stroke="#c9ced6" strokeWidth={1} opacity={0.55} />
+        <line x1={tx.sx(A.x)} y1={tx.sy(A.y)} x2={tx.sx(B.x)} y2={tx.sy(B.y)} stroke="#e4e7eb" strokeWidth={w} strokeLinecap="round" strokeDasharray={isDraft ? '6 5' : undefined} />
+        {c.height >= 0.18 && <line x1={tx.sx(A.x)} y1={tx.sy(A.y)} x2={tx.sx(B.x)} y2={tx.sy(B.y)} stroke="#1b1d21" strokeWidth={Math.max(0.6, w * 0.25)} />}
+      </g>
+    );
+  };
+  return (
+    <g pointerEvents="none" data-testid="curb-layer">
+      {curbs.map((c, i) => draw(c, `c${i}`))}
+      {draft && draw(draft, 'draft', true)}
     </g>
   );
 }

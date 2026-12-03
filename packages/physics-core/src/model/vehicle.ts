@@ -31,8 +31,10 @@ export interface VehicleParams {
   damageWidth: number;
   /** Body style for visualisation (vehicle-db BodyType); generic box when absent. */
   bodyType?: string;
-  /** Wheel radius for visualisation [m]. */
+  /** Wheel radius [m] (visualisation, kerb climbing). */
   wheelRadius?: number;
+  /** CoG height above the road [m] (load transfer, body roll/pitch); ≈ 0.37·height when absent. */
+  cogHeight?: number;
 }
 
 export const wheelbase = (v: VehicleParams): number => v.lf + v.lr;

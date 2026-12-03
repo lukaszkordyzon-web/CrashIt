@@ -1,5 +1,5 @@
 import type { Pose, VehicleParams } from '@crashit/physics-core';
-import { useId, useMemo } from 'react';
+import { useMemo } from 'react';
 import { type CrushField, computeDisplacements } from '../ui-3d/deformation';
 import { type Pt, shade, topShape } from './topShape';
 
@@ -22,7 +22,7 @@ function makeDeformer(v: VehicleParams, field: CrushField | null, progress: numb
 const poly = (pts: Pt[]) => pts.map(([x, y]) => `${x.toFixed(3)},${y.toFixed(3)}`).join(' ');
 
 /**
- * Plan view of a car (lacquered body with shading, glasshouse, roof, lamps, mirrors, soft shadow) in body
+ * Flat plan view of a car (body, glasshouse, roof, lamps, mirrors, crisp shadow) in body
  * coordinates — the group transform maps it onto the map (pose + view scale), so strokes use non-scaling-stroke.
  */
 export function CarTop({
@@ -52,7 +52,6 @@ export function CarTop({
   title?: string;
   testId?: string;
 }) {
-  const uid = useId().replace(/:/g, '');
   const shape = useMemo(() => topShape(v), [v]);
   const d = useMemo(() => {
     const def = makeDeformer(v, crush, progress);
@@ -101,52 +100,26 @@ export function CarTop({
   return (
     <g transform={transform} onPointerDown={onPointerDown} style={style} data-testid={testId}>
       {title && <title>{title}</title>}
-      <defs>
-        <linearGradient id={`paint${uid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor={shade(paint, -0.45)} />
-          <stop offset="0.14" stopColor={shade(paint, -0.08)} />
-          <stop offset="0.42" stopColor={shade(paint, 0.22)} />
-          <stop offset="0.58" stopColor={shade(paint, 0.22)} />
-          <stop offset="0.86" stopColor={shade(paint, -0.08)} />
-          <stop offset="1" stopColor={shade(paint, -0.45)} />
-        </linearGradient>
-        <linearGradient id={`roof${uid}`} x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0" stopColor={shade(paint, -0.2)} />
-          <stop offset="0.5" stopColor={shade(paint, 0.3)} />
-          <stop offset="1" stopColor={shade(paint, -0.2)} />
-        </linearGradient>
-        <linearGradient id={`glass${uid}`} x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0" stopColor="#0d141d" />
-          <stop offset="0.5" stopColor="#24344a" />
-          <stop offset="1" stopColor="#0d141d" />
-        </linearGradient>
-        <filter id={`sh${uid}`} x="-30%" y="-40%" width="160%" height="180%">
-          <feGaussianBlur stdDeviation="0.13" />
-        </filter>
-      </defs>
-      {/* soft contact shadow */}
-      <polygon points={poly(d.body.pts)} fill="#000" opacity={0.45} filter={`url(#sh${uid})`} transform="scale(1.04,1.1)" />
+      {/* crisp, offset shadow (flat style: no blur, no gradients) */}
+      <polygon points={poly(d.body.pts)} fill="#000" opacity={0.28} transform="translate(0.07,-0.09)" />
       {d.mirrors.map((m, i) => (
-        <polygon key={`m${i}`} points={poly(m)} fill={shade(paint, -0.15)} stroke="#000" strokeOpacity={0.5} strokeWidth={0.8} vectorEffect="non-scaling-stroke" />
+        <polygon key={`m${i}`} points={poly(m)} fill={shade(paint, -0.18)} />
       ))}
-      <polygon points={poly(d.body.pts)} fill={`url(#paint${uid})`} stroke={shade(paint, -0.6)} strokeWidth={1} vectorEffect="non-scaling-stroke" />
+      <polygon points={poly(d.body.pts)} fill={paint} stroke={shade(paint, -0.45)} strokeWidth={1} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+      {detail && d.bumpers.map((b, i) => <polygon key={`b${i}`} points={poly(b)} fill="#202226" />)}
       {detail &&
-        d.bumpers.map((b, i) => <polygon key={`b${i}`} points={poly(b)} fill="#1b1d20" opacity={0.85} />)}
-      {detail &&
-        d.creases.map((c, i) => <polyline key={`c${i}`} points={poly(c)} fill="none" stroke={shade(paint, -0.3)} strokeOpacity={0.55} strokeWidth={0.8} vectorEffect="non-scaling-stroke" />)}
-      <polygon points={poly(d.glass)} fill={`url(#glass${uid})`} stroke="#05070a" strokeWidth={0.8} vectorEffect="non-scaling-stroke" />
-      {detail && <polygon points={poly(d.glare)} fill="#fff" opacity={0.13} />}
-      <polygon points={poly(d.roof)} fill={`url(#roof${uid})`} stroke={shade(paint, -0.35)} strokeWidth={0.6} vectorEffect="non-scaling-stroke" />
+        d.creases.map((c, i) => <polyline key={`c${i}`} points={poly(c)} fill="none" stroke={shade(paint, -0.22)} strokeWidth={0.8} vectorEffect="non-scaling-stroke" />)}
+      <polygon points={poly(d.glass)} fill="#1c2530" />
+      <polygon points={poly(d.roof)} fill={shade(paint, 0.12)} />
       {d.headlights.map((h, i) => (
-        <polygon key={`h${i}`} points={poly(h)} fill="#f4f7fb" stroke="#6b7480" strokeWidth={0.6} vectorEffect="non-scaling-stroke" />
+        <polygon key={`h${i}`} points={poly(h)} fill="#f2f5f8" />
       ))}
       {d.taillights.map((h, i) => (
-        <polygon key={`t${i}`} points={poly(h)} fill="#d3202a" stroke="#5a0b10" strokeWidth={0.6} vectorEffect="non-scaling-stroke" />
+        <polygon key={`t${i}`} points={poly(h)} fill="#c8232c" />
       ))}
       {damaged.length > 1 && progress > 0 && (
         <>
-          <polyline points={poly(damaged)} fill="none" stroke="#2a2a2a" strokeWidth={5} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" opacity={0.7} />
-          <polyline points={poly(damaged)} fill="none" stroke="#ff5a4d" strokeWidth={2} strokeDasharray="3 2" strokeLinecap="round" vectorEffect="non-scaling-stroke" />
+          <polyline points={poly(damaged)} fill="none" stroke="#ff5a4d" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
         </>
       )}
     </g>

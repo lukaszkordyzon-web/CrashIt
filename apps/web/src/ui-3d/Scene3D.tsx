@@ -1,14 +1,15 @@
-import { Line, OrbitControls, Sky } from '@react-three/drei';
+import { Line, OrbitControls, RoundedBox, Sky } from '@react-three/drei';
+import { EffectComposer, N8AO } from '@react-three/postprocessing';
 import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
-import { bodyCorners, type Pose, type Scenario, type SimOutcome, type VehicleParams } from '@crashit/physics-core';
+import { bodyCorners, cogHeightOf, type Curb, groundHeight, type Pose, type Scenario, type SimOutcome, type VehicleParams } from '@crashit/physics-core';
 import { type default as React, Suspense, useEffect, useMemo, useRef } from 'react';
-import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import * as THREE from 'three';
-import { EVIDENCE_COLOR, VEH_COLORS } from '../colors';
+import { EVIDENCE_COLOR, type Paint, paintOf, VEH_COLORS } from '../colors';
 import { TILE_SOURCES, tilesFor } from '../map/geo';
-import { crushProgress, posesAt, wheelPaths } from '../playback';
+import { crushProgress, posesAt, staticAttitude, suspensionTrack, wheelPaths } from '../playback';
 import { caseVehicleParams, damageSpec, type SimpleCase } from '../simple/case';
-import { getActive, hasSolution, useActive, useApp } from '../store';
+import { getActive, hasSolution, PRE_IMPACT_T, useActive, useApp } from '../store';
+import { useCustomModel } from './customModel';
 import { buildCarGeometry } from './carShape';
 import { computeDisplacements, type CrushField, crushFieldFor, fieldFromDamage } from './deformation';
 
@@ -24,20 +25,64 @@ interface CarSpec {
   field: CrushField | null;
   /** Fixed pose (wreck view before solving); null = animated from the active outcome. */
   staticPose: Pose | null;
+  paint: Paint;
+  model3d?: { key: string; flip: boolean };
 }
 
-function Car({ spec, index }: { spec: CarSpec; index: number }) {
-  const color = VEH_COLORS[index];
-  const geo = useMemo(() => buildCarGeometry(spec.v, new THREE.Color(color)), [spec.v, color]);
-  const parts = useMemo((): Part[] => {
-    return [geo.body, geo.cabin].filter((g): g is THREE.BufferGeometry => !!g).map((geom) => {
-      const base = Float32Array.from(geom.attributes.position.array as Float32Array);
-      const delta = spec.field ? computeDisplacements(spec.field, base, spec.v.height) : new Float32Array(base.length);
-      return { geom, base, delta };
-    });
-  }, [geo, spec.field, spec.v.height]);
+/** Physically based materials shared by all procedural cars (paint is per car). */
+const MAT = {
+  trim: new THREE.MeshPhysicalMaterial({ color: '#16171a', roughness: 0.62, metalness: 0 }),
+  well: new THREE.MeshStandardMaterial({ color: '#060607', roughness: 0.95 }),
+  head: new THREE.MeshPhysicalMaterial({ color: '#cfd6de', metalness: 0.9, roughness: 0.12, clearcoat: 1, clearcoatRoughness: 0.02, emissive: new THREE.Color('#fff6e0'), emissiveIntensity: 0.12 }),
+  tail: new THREE.MeshPhysicalMaterial({ color: '#7a0a10', metalness: 0.1, roughness: 0.15, clearcoat: 1, clearcoatRoughness: 0.02, emissive: new THREE.Color('#ff1208'), emissiveIntensity: 0.18 }),
+  seam: new THREE.MeshStandardMaterial({ color: '#08090a', roughness: 0.8 }),
+  grille: new THREE.MeshPhysicalMaterial({ color: '#0c0d0f', metalness: 0.2, roughness: 0.35, clearcoat: 0.6 }),
+  glass: new THREE.MeshPhysicalMaterial({ color: '#16202a', metalness: 0, roughness: 0.03, clearcoat: 1, clearcoatRoughness: 0, envMapIntensity: 1.6, reflectivity: 0.6 }),
+  gloss: new THREE.MeshPhysicalMaterial({ color: '#0d0e10', metalness: 0.1, roughness: 0.12, clearcoat: 1 }),
+  tyre: new THREE.MeshStandardMaterial({ color: '#1a1b1d', roughness: 0.88 }),
+  rim: new THREE.MeshPhysicalMaterial({ color: '#c3c8ce', metalness: 1, roughness: 0.22, clearcoat: 0.5 }),
+  disc: new THREE.MeshStandardMaterial({ color: '#5a5c60', metalness: 0.8, roughness: 0.45 }),
+  hub: new THREE.MeshStandardMaterial({ color: '#2a2c30', metalness: 0.6, roughness: 0.5 }),
+  plate: new THREE.MeshStandardMaterial({ color: '#f2f2ee', roughness: 0.45 }),
+  plateEu: new THREE.MeshStandardMaterial({ color: '#1d4fb8', roughness: 0.5 }),
+};
+
+const paintMaterial = (p: Paint) =>
+  new THREE.MeshPhysicalMaterial({
+    color: p.hex,
+    metalness: p.metallic ? 0.55 : 0.05,
+    roughness: p.metallic ? 0.34 : 0.42,
+    clearcoat: 1,
+    clearcoatRoughness: 0.035,
+  });
+
+const crushParts = (geoms: THREE.BufferGeometry[], field: CrushField | null, height: number): Part[] =>
+  geoms.map((geom) => {
+    const base = Float32Array.from(geom.attributes.position.array as Float32Array);
+    const delta = field ? computeDisplacements(field, base, height) : new Float32Array(base.length);
+    return { geom, base, delta };
+  });
+
+function Car({ spec, index, tStart }: { spec: CarSpec; index: number; tStart: number }) {
+  const geo = useMemo(() => buildCarGeometry(spec.v), [spec.v]);
+  const paint = useMemo(() => paintMaterial(spec.paint), [spec.paint]);
+  const custom = useCustomModel(spec.model3d, spec.v);
+  const parts = useMemo(
+    () => crushParts(custom ? custom.meshes.map((m) => m.geometry) : [geo.body, geo.cabin].filter((g): g is THREE.BufferGeometry => !!g), spec.field, spec.v.height),
+    [geo, custom, spec.field, spec.v.height],
+  );
+  const curbs = useApp((s) => (s.mode === 'simple' ? s.caseData.curbs : undefined));
+  const active = useActive();
+  const susp = useMemo(() => {
+    if (spec.staticPose) return null;
+    return active ? suspensionTrack(active.scenario, active.outcome, index, tStart) : null;
+  }, [spec.staticPose, active, index, tStart]);
+  const still = useMemo(() => (spec.staticPose ? staticAttitude(spec.v, spec.staticPose, curbs) : null), [spec.staticPose, spec.v, curbs]);
   const group = useRef<THREE.Group>(null);
+  const body = useRef<THREE.Group>(null);
+  const wheels = useRef<Array<THREE.Group | null>>([]);
   const lastProgress = useRef(-1);
+  const hc = cogHeightOf(spec.v);
 
   useFrame(() => {
     const st = useApp.getState();
@@ -46,6 +91,12 @@ function Car({ spec, index }: { spec: CarSpec; index: number }) {
     if (group.current && pose) {
       group.current.position.set(pose.x, pose.y, 0);
       group.current.rotation.set(0, 0, pose.psi);
+    }
+    const att = still ?? susp?.(st.time);
+    if (att && body.current) {
+      body.current.position.set(0, 0, hc + att.z);
+      body.current.rotation.set(att.roll, att.pitch, 0, 'YXZ');
+      wheels.current.forEach((w, j) => w && (w.position.z = geo.wheels[j].r + att.wheelZ[j]));
     }
     const progress = spec.staticPose ? 1 : crushProgress(st.time);
     if (progress !== lastProgress.current) {
@@ -60,81 +111,145 @@ function Car({ spec, index }: { spec: CarSpec; index: number }) {
     }
   });
 
+  const bodyMats = [paint, MAT.trim, MAT.well, MAT.head, MAT.tail, MAT.seam, MAT.grille];
+  const cabinMats = [paint, MAT.glass, MAT.gloss];
   return (
     <group ref={group}>
-      <mesh geometry={parts[0].geom} castShadow receiveShadow>
-        <meshPhysicalMaterial vertexColors metalness={0.35} roughness={0.32} clearcoat={1} clearcoatRoughness={0.07} />
-      </mesh>
-      {parts[1] && (
-        <mesh geometry={parts[1].geom} castShadow>
-          <meshPhysicalMaterial vertexColors metalness={0.3} roughness={0.1} clearcoat={1} clearcoatRoughness={0.04} />
-        </mesh>
-      )}
-      {geo.lights.map((l, k) => (
-        <mesh key={`l${k}`} position={[l.x, l.y, l.z]}>
-          <boxGeometry args={[0.12, l.w, l.h]} />
-          <meshPhysicalMaterial
-            color={l.front ? '#eef3f8' : '#b3141c'}
-            emissive={l.front ? '#fff8dc' : '#ff1a10'}
-            emissiveIntensity={l.front ? 0.35 : 0.6}
-            roughness={0.05}
-            clearcoat={1}
-          />
-        </mesh>
-      ))}
-      <mesh position={[geo.grille.x, 0, geo.grille.z]}>
-        <boxGeometry args={[0.08, geo.grille.w, geo.grille.h]} />
-        <meshStandardMaterial color="#121315" roughness={0.5} metalness={0.4} />
-      </mesh>
-      {geo.plates.map((p, k) => (
-        <group key={`p${k}`} position={[p.x, 0, p.z]}>
-          <mesh>
-            <boxGeometry args={[0.03, 0.52, 0.12]} />
-            <meshStandardMaterial color="#f5f5f2" roughness={0.4} />
-          </mesh>
-          <mesh position={[p.front ? 0.016 : -0.016, 0.22, 0]}>
-            <boxGeometry args={[0.004, 0.06, 0.11]} />
-            <meshStandardMaterial color="#1d4fb8" />
-          </mesh>
+      {/* sprung mass: rotates about the CoG */}
+      <group ref={body} position={[0, 0, hc]}>
+        <group position={[0, 0, -hc]}>
+          {custom ? (
+            custom.meshes.map((m, k) => <mesh key={k} geometry={parts[k].geom} material={m.material} castShadow receiveShadow />)
+          ) : (
+            <>
+              <mesh geometry={parts[0].geom} material={bodyMats} castShadow receiveShadow />
+              {parts[1] && <mesh geometry={parts[1].geom} material={cabinMats} castShadow />}
+              {geo.plates.map((p, k) => (
+                <group key={`p${k}`} position={[p.x, 0, p.z]}>
+                  <mesh material={MAT.plate}>
+                    <boxGeometry args={[0.02, 0.52, 0.115]} />
+                  </mesh>
+                  <mesh position={[p.front ? 0.011 : -0.011, 0.225, 0]} material={MAT.plateEu}>
+                    <boxGeometry args={[0.002, 0.06, 0.11]} />
+                  </mesh>
+                </group>
+              ))}
+              {geo.mirrors.map((m, k) => (
+                <group key={`m${k}`} position={[m.x, m.y, m.z]}>
+                  <RoundedBox args={[0.1, 0.2, 0.12]} radius={0.035} smoothness={3} material={paint} castShadow />
+                  <mesh position={[-0.051, 0, 0]} material={MAT.gloss}>
+                    <boxGeometry args={[0.004, 0.16, 0.08]} />
+                  </mesh>
+                </group>
+              ))}
+              {geo.handles.map((h, k) => (
+                <RoundedBox key={`h${k}`} args={[0.17, 0.028, 0.032]} radius={0.012} smoothness={2} position={[h.x, h.y, h.z]} material={paint} />
+              ))}
+              {geo.rails &&
+                [1, -1].map((sg) => (
+                  <mesh key={`r${sg}`} position={[(geo.rails!.x0 + geo.rails!.x1) / 2, sg * geo.rails!.y, geo.rails!.z]} material={MAT.trim} castShadow>
+                    <boxGeometry args={[geo.rails!.x1 - geo.rails!.x0, 0.035, 0.035]} />
+                  </mesh>
+                ))}
+            </>
+          )}
         </group>
-      ))}
-      {geo.mirrors.map((m, k) => (
-        <mesh key={`m${k}`} position={[m.x, m.y, m.z]} castShadow>
-          <boxGeometry args={[0.12, 0.17, 0.11]} />
-          <meshPhysicalMaterial color={color} metalness={0.35} roughness={0.3} clearcoat={1} />
-        </mesh>
-      ))}
-      {geo.wheels.map((w, k) => (
-        <Wheel key={`w${k}`} x={w.x} y={w.y} r={w.r} />
-      ))}
+      </group>
+      {!custom &&
+        geo.wheels.map((w, k) => (
+          <group key={`w${k}`} ref={(g) => void (wheels.current[k] = g)} position={[w.x, w.y, w.r]}>
+            <Wheel r={w.r} side={Math.sign(w.y)} />
+          </group>
+        ))}
+      <CarTag index={index} z={spec.v.height + 0.6} />
     </group>
   );
 }
 
-function Wheel({ x, y, r }: { x: number; y: number; r: number }) {
-  const side = Math.sign(y);
+/** Floating "P1"/"P2" tag (canvas sprite, constant screen size, always on top). */
+function CarTag({ index, z }: { index: number; z: number }) {
+  const tex = useMemo(() => {
+    const cv = document.createElement('canvas');
+    cv.width = 128;
+    cv.height = 56;
+    const g = cv.getContext('2d')!;
+    g.fillStyle = 'rgba(20,22,26,0.82)';
+    g.strokeStyle = VEH_COLORS[index];
+    g.lineWidth = 4;
+    g.beginPath();
+    g.roundRect(4, 4, 120, 48, 24);
+    g.fill();
+    g.stroke();
+    g.fillStyle = VEH_COLORS[index];
+    g.beginPath();
+    g.arc(34, 28, 8, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#f1f3f5';
+    g.font = '600 28px system-ui, sans-serif';
+    g.textBaseline = 'middle';
+    g.fillText(`P${index + 1}`, 52, 29);
+    const t = new THREE.CanvasTexture(cv);
+    t.colorSpace = THREE.SRGBColorSpace;
+    return t;
+  }, [index]);
   return (
-    <group position={[x, y, r]}>
-      <mesh castShadow>
-        <cylinderGeometry args={[r, r, 0.21, 32]} />
-        <meshStandardMaterial color="#141414" roughness={0.92} />
+    <sprite position={[0, 0, z]} scale={[0.06, 0.026, 1]} renderOrder={10}>
+      <spriteMaterial map={tex} sizeAttenuation={false} depthTest={false} transparent toneMapped={false} />
+    </sprite>
+  );
+}
+
+/** Tyre (lathe profile with rounded shoulders) + multi-spoke alloy rim + brake disc. */
+const wheelGeoCache = new Map<number, { tyre: THREE.BufferGeometry; rim: THREE.BufferGeometry; spoke: THREE.BufferGeometry }>();
+function wheelGeometry(r: number) {
+  const key = Math.round(r * 1000);
+  let g = wheelGeoCache.get(key);
+  if (g) return g;
+  const w = 0.205;
+  const rr = r * 0.66; // rim radius (≈ 16–17")
+  const prof: THREE.Vector2[] = [];
+  // lathe: x = radius, y = axial (wheel axis)
+  const sh = 0.035;
+  prof.push(new THREE.Vector2(rr, -w / 2 + 0.01));
+  for (let k = 0; k <= 6; k++) {
+    const a = (k / 6) * (Math.PI / 2);
+    prof.push(new THREE.Vector2(r - sh + Math.sin(a) * sh, -w / 2 + sh - Math.cos(a) * sh));
+  }
+  for (let k = 0; k <= 6; k++) {
+    const a = (k / 6) * (Math.PI / 2);
+    prof.push(new THREE.Vector2(r - sh + Math.cos(a) * sh, w / 2 - sh + Math.sin(a) * sh));
+  }
+  prof.push(new THREE.Vector2(rr, w / 2 - 0.01));
+  const tyre = new THREE.LatheGeometry(prof, 48);
+  // rim: barrel + lip + shallow dish
+  const rp = [new THREE.Vector2(rr * 0.98, -w / 2 + 0.02), new THREE.Vector2(rr, w / 2 - 0.012), new THREE.Vector2(rr * 1.02, w / 2 - 0.004), new THREE.Vector2(rr * 0.94, w / 2 - 0.006), new THREE.Vector2(rr * 0.9, w / 2 - 0.03)];
+  const rim = new THREE.LatheGeometry(rp, 48);
+  const spoke = new THREE.BoxGeometry(0.026, 0.02, rr * 0.82);
+  spoke.translate(0, 0, rr * 0.45);
+  g = { tyre, rim, spoke };
+  wheelGeoCache.set(key, g);
+  return g;
+}
+
+function Wheel({ r, side }: { r: number; side: number }) {
+  const g = wheelGeometry(r);
+  const face = side * (0.205 / 2 - 0.035);
+  return (
+    <group>
+      <mesh geometry={g.tyre} material={MAT.tyre} castShadow />
+      <mesh geometry={g.rim} material={MAT.rim} />
+      <mesh position={[0, side * 0.0, 0]} material={MAT.disc}>
+        <cylinderGeometry args={[r * 0.5, r * 0.5, 0.03, 32]} />
       </mesh>
-      <mesh position={[0, side * 0.1, 0]}>
-        <cylinderGeometry args={[r * 0.66, r * 0.66, 0.012, 32]} />
-        <meshStandardMaterial color="#2b2d30" metalness={0.6} roughness={0.4} />
+      <mesh position={[0, face - side * 0.02, 0]} material={MAT.hub}>
+        <cylinderGeometry args={[r * 0.6, r * 0.6, 0.01, 40]} />
       </mesh>
-      {[0, 1, 2, 3, 4].map((k) => {
-        const a = (k * 2 * Math.PI) / 5;
-        return (
-          <mesh key={k} position={[Math.cos(a) * r * 0.32, side * 0.108, Math.sin(a) * r * 0.32]} rotation={[0, -a, 0]}>
-            <boxGeometry args={[r * 0.62, 0.014, 0.055]} />
-            <meshStandardMaterial color="#c9ced4" metalness={0.9} roughness={0.25} />
-          </mesh>
-        );
+      {Array.from({ length: 10 }, (_, k) => {
+        const a = (k * 2 * Math.PI) / 10 + (k % 2 ? 0.1 : -0.1);
+        return <mesh key={k} geometry={g.spoke} material={MAT.rim} position={[0, face, 0]} rotation={[0, a, 0]} />;
       })}
-      <mesh position={[0, side * 0.112, 0]}>
-        <cylinderGeometry args={[r * 0.14, r * 0.14, 0.02, 16]} />
-        <meshStandardMaterial color="#d8dce0" metalness={0.9} roughness={0.2} />
+      <mesh position={[0, face + side * 0.008, 0]} material={MAT.rim}>
+        <cylinderGeometry args={[r * 0.15, r * 0.17, 0.03, 24]} />
       </mesh>
     </group>
   );
@@ -147,24 +262,45 @@ function Ghost({ pose, v }: { pose: Pose; v: VehicleParams }) {
     const cs = bodyCorners(v).map((p) => new THREE.Vector3(pose.x + c * p.x - s * p.y, pose.y + s * p.x + c * p.y, 0.03));
     return [...cs, cs[0]];
   }, [pose, v]);
-  return <Line points={pts} color={EVIDENCE_COLOR} lineWidth={2} dashed dashSize={0.3} gapSize={0.2} />;
+  return <Line points={pts} color={EVIDENCE_COLOR} lineWidth={1.5} dashed dashSize={0.25} gapSize={0.2} transparent opacity={0.7} />;
 }
 
+/** Tyre marks as flat ribbons on the ground (darker for locked / braked wheels). */
 function Marks({ sc, out }: { sc: Scenario; out: SimOutcome }) {
-  const lines = useMemo(() => {
-    const res: Array<{ pts: THREE.Vector3[]; locked: boolean; key: string }> = [];
+  const geoms = useMemo(() => {
+    const res: Array<{ g: THREE.BufferGeometry; locked: boolean; key: string }> = [];
     [0, 1].forEach((i) => {
       wheelPaths(sc.vehicles[i], out, i).forEach((path, j) => {
         if (path.length < 2) return;
-        res.push({ key: `${i}-${j}`, locked: sc.wheels[i][j].mode !== 'rolling', pts: path.map((p) => new THREE.Vector3(p.x, p.y, 0.04)) });
+        const pos: number[] = [];
+        const idx: number[] = [];
+        const hw = 0.1;
+        path.forEach((p, k) => {
+          const q = path[Math.min(path.length - 1, k + 1)];
+          const o = path[Math.max(0, k - 1)];
+          let dx = q.x - o.x;
+          let dy = q.y - o.y;
+          const L = Math.hypot(dx, dy) || 1;
+          dx /= L;
+          dy /= L;
+          const z = groundHeight(sc.curbs, p) + 0.012;
+          pos.push(p.x - dy * hw, p.y + dx * hw, z, p.x + dy * hw, p.y - dx * hw, z);
+          if (k) idx.push(2 * k - 2, 2 * k - 1, 2 * k, 2 * k - 1, 2 * k + 1, 2 * k);
+        });
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        g.setIndex(idx);
+        res.push({ key: `${i}-${j}`, locked: sc.wheels[i][j].mode !== 'rolling', g });
       });
     });
     return res;
   }, [sc, out]);
   return (
     <>
-      {lines.map((l) => (
-        <Line key={l.key} points={l.pts} color={l.locked ? '#050505' : '#2c2c2c'} lineWidth={l.locked ? 4 : 2} transparent opacity={0.8} />
+      {geoms.map((l) => (
+        <mesh key={l.key} geometry={l.g} renderOrder={1}>
+          <meshBasicMaterial color="#060606" transparent opacity={l.locked ? 0.62 : 0.28} depthWrite={false} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-2} />
+        </mesh>
       ))}
     </>
   );
@@ -213,9 +349,9 @@ function noiseTexture(base: string, spread: number, repeat: number, seed: number
 function useGroundTextures() {
   return useMemo(
     () => ({
-      asphalt: noiseTexture('#4a4d52', 0.18, 120, 7),
-      grass: noiseTexture('#4f7a3a', 0.22, 160, 11),
-      pavement: noiseTexture('#a9a9a4', 0.08, 300, 3, 4),
+      asphalt: noiseTexture('#45484d', 0.16, 120, 7),
+      grass: noiseTexture('#5b7146', 0.2, 160, 11),
+      pavement: noiseTexture('#b4b2ac', 0.07, 300, 3, 4),
     }),
     [],
   );
@@ -241,33 +377,33 @@ const flat = (x0: number, x1: number, y0: number, y1: number, z: number, color: 
   </mesh>
 );
 
-/** Schematic four-arm intersection: textured asphalt, raised kerbs and pavements, grass, markings, zebra crossings. */
-function SchemaGround() {
+/** Schematic four-arm intersection: textured asphalt, pavements on kerbs of the case's kerb height, grass, markings. */
+function SchemaGround({ curbH }: { curbH: number }) {
   const tex = useGroundTextures();
   const E = 300;
   const half = 3.5;
   const walk = 3;
-  const curb = 0.035; // low kerb: the motion model has no kerbs, cars must not sink into a raised pavement
+  const curb = Math.max(0.004, curbH);
   const off = half + 1.5;
   const marks: React.ReactElement[] = [];
   for (let s = off + 6; s < 150; s += 9) {
     for (const sg of [-1, 1]) {
-      marks.push(flat(sg * s - 1.5, sg * s + 1.5, -0.07, 0.07, 0.012, '#ececec', `dx${s}${sg}`));
-      marks.push(flat(-0.07, 0.07, sg * s - 1.5, sg * s + 1.5, 0.012, '#ececec', `dy${s}${sg}`));
+      marks.push(flat(sg * s - 1.5, sg * s + 1.5, -0.07, 0.07, 0.006, '#e8e8e4', `dx${s}${sg}`));
+      marks.push(flat(-0.07, 0.07, sg * s - 1.5, sg * s + 1.5, 0.006, '#e8e8e4', `dy${s}${sg}`));
     }
   }
   for (const sg of [-1, 1]) {
     for (let y = -half + 0.25; y < half; y += 1) {
       const x0 = sg * off;
-      marks.push(flat(Math.min(x0, x0 + sg * 4), Math.max(x0, x0 + sg * 4), y, y + 0.5, 0.012, '#f0f0f0', `zx${sg}${y}`));
-      marks.push(flat(y, y + 0.5, Math.min(x0, x0 + sg * 4), Math.max(x0, x0 + sg * 4), 0.012, '#f0f0f0', `zy${sg}${y}`));
+      marks.push(flat(Math.min(x0, x0 + sg * 4), Math.max(x0, x0 + sg * 4), y, y + 0.5, 0.006, '#ecece8', `zx${sg}${y}`));
+      marks.push(flat(y, y + 0.5, Math.min(x0, x0 + sg * 4), Math.max(x0, x0 + sg * 4), 0.006, '#ecece8', `zy${sg}${y}`));
     }
   }
   // stop lines (right-hand traffic)
-  marks.push(flat(-off - 4.9, -off - 4.5, -half, 0, 0.012, '#f0f0f0', 's1'));
-  marks.push(flat(off + 4.5, off + 4.9, 0, half, 0.012, '#f0f0f0', 's2'));
-  marks.push(flat(0, half, -off - 4.9, -off - 4.5, 0.012, '#f0f0f0', 's3'));
-  marks.push(flat(-half, 0, off + 4.5, off + 4.9, 0.012, '#f0f0f0', 's4'));
+  marks.push(flat(-off - 4.9, -off - 4.5, -half, 0, 0.006, '#ecece8', 's1'));
+  marks.push(flat(off + 4.5, off + 4.9, 0, half, 0.006, '#ecece8', 's2'));
+  marks.push(flat(0, half, -off - 4.9, -off - 4.5, 0.006, '#ecece8', 's3'));
+  marks.push(flat(-half, 0, off + 4.5, off + 4.9, 0.006, '#ecece8', 's4'));
   const blocks: React.ReactElement[] = [];
   for (const [qx, qy] of [
     [1, 1],
@@ -283,6 +419,18 @@ function SchemaGround() {
         <meshStandardMaterial map={tex.pavement} roughness={0.9} />
       </mesh>,
     );
+    // kerb stones along both faces of the quadrant
+    for (const along of ['x', 'y'] as const) {
+      const len = 60;
+      const px = along === 'x' ? qx * (half + len / 2) : qx * (half + 0.075);
+      const py = along === 'x' ? qy * (half + 0.075) : qy * (half + len / 2);
+      blocks.push(
+        <mesh key={`kb${qx}${qy}${along}`} position={[px, py, curb / 2 + 0.002]} receiveShadow castShadow>
+          <boxGeometry args={along === 'x' ? [len, 0.15, curb + 0.004] : [0.15, len, curb + 0.004]} />
+          <meshStandardMaterial color="#cfccc4" roughness={0.85} />
+        </mesh>,
+      );
+    }
     const g0 = half + walk;
     blocks.push(
       <mesh key={`gr${qx}${qy}`} position={[qx * (g0 + (E - g0) / 2), qy * (g0 + (E - g0) / 2), curb + 0.004]} receiveShadow>
@@ -303,6 +451,30 @@ function SchemaGround() {
   );
 }
 
+/** Kerb stones of user-drawn kerbs (on map tiles / grid): a concrete strip on the raised side of each face. */
+function KerbStones({ curbs }: { curbs: Curb[] }) {
+  return (
+    <>
+      {curbs.map((c, k) => {
+        const dx = c.b.x - c.a.x;
+        const dy = c.b.y - c.a.y;
+        const len = Math.min(200, Math.hypot(dx, dy));
+        const ang = Math.atan2(dy, dx);
+        const nx = -Math.sin(ang);
+        const ny = Math.cos(ang);
+        const mx = c.a.x + Math.cos(ang) * (len / 2) + nx * 0.075;
+        const my = c.a.y + Math.sin(ang) * (len / 2) + ny * 0.075;
+        return (
+          <mesh key={k} position={[mx, my, c.height / 2]} rotation={[0, 0, ang]} castShadow receiveShadow>
+            <boxGeometry args={[len, 0.15, c.height]} />
+            <meshStandardMaterial color="#cfccc4" roughness={0.85} />
+          </mesh>
+        );
+      })}
+    </>
+  );
+}
+
 /** drei's Sky assumes y-up; this scene is z-up. */
 function ZUpSky() {
   const ref = useRef<THREE.Mesh>(null);
@@ -310,21 +482,55 @@ function ZUpSky() {
     const m = ref.current?.material as THREE.ShaderMaterial | undefined;
     m?.uniforms.up?.value.set(0, 0, 1);
   }, []);
-  return <Sky ref={ref as never} distance={4500} sunPosition={[22, -16, 30]} turbidity={6} rayleigh={1.2} mieCoefficient={0.004} mieDirectionalG={0.85} />;
+  return <Sky ref={ref as never} distance={4500} sunPosition={[22, -16, 30]} turbidity={4} rayleigh={0.9} mieCoefficient={0.003} mieDirectionalG={0.82} />;
 }
 
-/** Image-based lighting from a procedural studio room — gives the paint and glass their reflections. */
+/**
+ * Outdoor image-based lighting: a procedural sky dome (bright horizon, blue zenith, dark ground) with a low skyline
+ * of buildings and a sun spot, filtered to a PMREM — gives car paint and glass the horizon reflection of a street.
+ */
 function EnvLight() {
   const { gl, scene } = useThree();
   useEffect(() => {
+    const env = new THREE.Scene();
+    const dome = new THREE.SphereGeometry(50, 48, 24);
+    dome.rotateX(Math.PI / 2); // poles on z
+    const col: number[] = [];
+    const p = dome.attributes.position;
+    const zen = new THREE.Color('#5d8cc8');
+    const hor = new THREE.Color('#e9eef2');
+    const gnd = new THREE.Color('#3b3b38');
+    for (let i = 0; i < p.count; i++) {
+      const z = p.getZ(i) / 50;
+      const c = z >= 0 ? hor.clone().lerp(zen, Math.pow(z, 0.6)) : hor.clone().lerp(gnd, Math.min(1, -z * 6));
+      col.push(c.r, c.g, c.b);
+    }
+    dome.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    env.add(new THREE.Mesh(dome, new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })));
+    // skyline
+    let seed = 5;
+    const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    const bmat = new THREE.MeshBasicMaterial({ color: '#59606a' });
+    for (let k = 0; k < 28; k++) {
+      const a = (k / 28) * Math.PI * 2 + rnd() * 0.1;
+      const h = 4 + rnd() * 9;
+      const b = new THREE.Mesh(new THREE.BoxGeometry(6 + rnd() * 6, 4, h), bmat);
+      b.position.set(Math.cos(a) * 40, Math.sin(a) * 40, h / 2 - 1);
+      b.rotation.z = a;
+      env.add(b);
+    }
+    const sunM = new THREE.Mesh(new THREE.SphereGeometry(3, 16, 8), new THREE.MeshBasicMaterial({ color: new THREE.Color(14, 13, 12) }));
+    sunM.position.set(26, -19, 34);
+    env.add(sunM);
     const pm = new THREE.PMREMGenerator(gl);
-    const env = pm.fromScene(new RoomEnvironment(), 0.04).texture;
-    scene.environment = env;
-    scene.environmentIntensity = 0.55;
+    const tex = pm.fromScene(env, 0.02).texture;
+    scene.environment = tex;
+    scene.environmentIntensity = 0.85;
     return () => {
       scene.environment = null;
-      env.dispose();
+      tex.dispose();
       pm.dispose();
+      env.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
     };
   }, [gl, scene]);
   return null;
@@ -378,16 +584,20 @@ export function Scene3D() {
           const S = out.impact.S;
           field = crushFieldFor(sc.vehicles[i], out.poi[i], out.contactPoint, i === 0 ? { x: -S.x, y: -S.y } : S, out.energy[i]);
         }
-        return { v: sc.vehicles[i], field, staticPose: null };
+        const cv = simple ? c.vehicles[i] : undefined;
+        return { v: sc.vehicles[i], field, staticPose: null, paint: paintOf(cv?.paint, i), model3d: cv?.model3d };
       });
     }
-    return c.vehicles.map((cv) => {
+    return c.vehicles.map((cv, i) => {
       const v = caseVehicleParams(cv);
       if (!v || !cv.rest) return null;
       const d = damageSpec(cv);
-      return { v, field: d ? fieldFromDamage(v, d) : null, staticPose: cv.rest };
+      return { v, field: d ? fieldFromDamage(v, d) : null, staticPose: cv.rest, paint: paintOf(cv.paint, i), model3d: cv.model3d };
     });
-  }, [replay, active, c.vehicles]);
+  }, [replay, active, c.vehicles, simple]);
+  const curbs = simple ? (c.curbs ?? []) : (active?.scenario.curbs ?? []);
+  const schemaKerb = curbs.filter((k) => Math.hypot(k.b.x - k.a.x, k.b.y - k.a.y) > 100);
+  const drawnKerbs = curbs.filter((k) => !schemaKerb.includes(k));
 
   const pts = replay && active ? [...active.outcome.poi, ...active.outcome.rest] : c.vehicles.flatMap((v) => (v.rest ? [v.rest] : []));
   if (c.impact && simple) pts.push({ ...c.impact, psi: 0 });
@@ -407,27 +617,31 @@ export function Scene3D() {
     <Canvas
       shadows="soft"
       dpr={[1, 2]}
-      gl={{ antialias: true, toneMapping: THREE.ACESFilmicToneMapping, toneMappingExposure: 1.05 }}
+      gl={{ antialias: true, toneMapping: THREE.NeutralToneMapping, toneMappingExposure: 1.0 }}
       camera={{ position: [center.x - 0.5 * d, center.y - 0.85 * d, 0.48 * d], up: [0, 0, 1], fov: 40, near: 0.1, far: 2000 }}
       data-testid="scene3d"
     >
       <ZUpSky />
-      <fog attach="fog" args={['#c9d8e6', 90, 320]} />
+      <fog attach="fog" args={['#d3dde6', 110, 380]} />
       <EnvLight />
-      <hemisphereLight args={['#e6efff', '#5a5a4a', 0.7]} />
-      <directionalLight position={sun} intensity={2.4} castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0004}>
+      <hemisphereLight args={['#e6efff', '#4a4a44', 0.35]} />
+      <directionalLight position={sun} intensity={2.6} color="#fff4e6" castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0003} shadow-normalBias={0.02}>
         <orthographicCamera attach="shadow-camera" args={[-45, 45, 45, -45, 1, 140]} />
       </directionalLight>
-      {basemap === 'schema' ? <SchemaGround /> : basemap === 'osm' || basemap === 'satellite' ? <TileGround c={c} /> : <GridGround />}
+      {basemap === 'schema' ? <SchemaGround curbH={schemaKerb.length ? Math.max(...schemaKerb.map((k) => k.height)) : 0} /> : basemap === 'osm' || basemap === 'satellite' ? <TileGround c={c} /> : <GridGround />}
+      {(basemap !== 'schema' ? curbs : drawnKerbs).length > 0 && <KerbStones curbs={basemap !== 'schema' ? curbs : drawnKerbs} />}
       {replay && active && <Marks sc={active.scenario} out={active.outcome} />}
       {replay && active && active.scenario.evidence.rest.map((r, i) => r && <Ghost key={i} pose={r} v={active.scenario.vehicles[i]} />)}
       {replay && active && (
-        <mesh position={[active.outcome.contactPoint.x, active.outcome.contactPoint.y, 0.03]} rotation={[Math.PI / 2, 0, 0]}>
-          <cylinderGeometry args={[0.18, 0.18, 0.02, 24]} />
-          <meshBasicMaterial color="#ffd54a" transparent opacity={0.85} />
+        <mesh position={[active.outcome.contactPoint.x, active.outcome.contactPoint.y, 0.02]}>
+          <ringGeometry args={[0.16, 0.22, 32]} />
+          <meshBasicMaterial color="#ffd54a" transparent opacity={0.9} depthWrite={false} />
         </mesh>
       )}
-      {specs.map((s, i) => s && <Car key={`${i}-${replay}`} spec={s} index={i} />)}
+      {specs.map((s, i) => s && <Car key={`${i}-${replay}`} spec={s} index={i} tStart={-PRE_IMPACT_T} />)}
+      <EffectComposer multisampling={4}>
+        <N8AO aoRadius={0.9} intensity={2.2} distanceFalloff={0.6} halfRes quality="medium" />
+      </EffectComposer>
       <OrbitControls target={center} makeDefault maxPolarAngle={Math.PI / 2 - 0.08} minDistance={3} maxDistance={150} enableDamping />
     </Canvas>
   );

@@ -10,11 +10,13 @@ z oceną niepewności (ważenie istotności). Wizualizacja: React + Three.js (de
 **Prosty** (domyślny) — kreator dla każdego, kto chce sprawdzić, jak mógł przebiegać wypadek:
 
 1. **Miejsce** — wyszukiwanie adresu, podkład: mapa OSM, zdjęcie satelitarne, schemat skrzyżowania (offline) lub siatka.
-2. **Pojazdy** — baza ~40 popularnych modeli (wymiary, masa, kształt nadwozia) + osoby/bagaż.
+2. **Pojazdy** — baza ~40 popularnych modeli (wymiary, masa, kształt nadwozia) + osoby/bagaż;
+   kolor lakieru i opcjonalnie własny model 3D `.glb` (zostaje w przeglądarce, dopasowany do wymiarów, z odkształceniem).
 3. **Wraki** — przeciąganie i obracanie realistycznych sylwetek tam, gdzie pojazdy się zatrzymały.
 4. **Uszkodzenia** — 12 stref na schemacie auta + głębokość → szacunek EES (CRASH3).
 5. **Zderzenie** — kliknięcie miejsca zderzenia (z promieniem niepewności) i strzałki „skąd jechał”.
-6. **Warunki** — nawierzchnia (przyczepność z rozrzutem), hamowanie, ślady przed zderzeniem.
+6. **Warunki** — nawierzchnia (przyczepność z rozrzutem), hamowanie, ślady przed zderzeniem, **krawężniki**
+   (rysowane na mapie, 6/12/20 cm; na schemacie skrzyżowania — jednym kliknięciem).
 7. **Wynik** — CEM w Web Workerach; raport: prędkości z przedziałem P5–P95, prędkość przed hamowaniem,
    opis przebiegu, Δv, EES, kierunek uderzenia, ocena dopasowania; odtwarzanie na mapie i w 3D.
 
@@ -22,6 +24,18 @@ Sprawa zapisuje się automatycznie w przeglądarce (localStorage) i do pliku JSO
 
 **Ekspert** — pełny dostęp do scenariusza wygenerowanego z kreatora (lub scenariuszy referencyjnych):
 niewiadome i zakresy, σ dowodów, koła, geometria, zbieżność CEM, rozkłady a posteriori, korelacje, bilans energii.
+
+### Fizyka ruchu po zderzeniu
+
+- opony: liniowa sztywność znoszenia + koło Kamma, tryby toczenia / hamowania (ABS) / blokady;
+- **dynamiczny transfer obciążeń** kół (wysokość środka masy, opóźnienie zawieszenia τ = 0,1 s) — hamowanie dociąża przód,
+  skręt — koła zewnętrzne;
+- **krawężniki**: koło wolniej niż prędkość wjazdu (rośnie z wysokością krawężnika względem promienia koła) zatrzymuje się,
+  szybsze wjeżdża, tracąc energię; bilans energii pozostaje domknięty;
+- zderzenia wtórne pojazdów (impuls Kudlicha–Slibara przy przenikaniu obrysów).
+
+W 3D nadwozie pracuje na zawieszeniu (nurkowanie przy hamowaniu, przechył w zakręcie, kołysanie po uderzeniu,
+uniesienie na krawężniku), koła podążają za nawierzchnią.
 
 ## Uruchomienie
 

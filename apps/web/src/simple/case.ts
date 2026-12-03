@@ -1,4 +1,6 @@
 import {
+  type Curb,
+  intersectionCurbs,
   crash3Energy,
   type DamageSpec,
   eesFromEnergy,
@@ -78,6 +80,10 @@ export interface CaseVehicle {
   stationary: boolean;
   /** Braking marks before the impact [m] (0 = none). */
   skidBefore: number;
+  /** Body paint id (colors.ts PAINTS); default per slot. */
+  paint?: string;
+  /** User-supplied 3D model (.glb kept in the browser's IndexedDB under `key`). */
+  model3d?: { key: string; name: string; flip: boolean };
 }
 
 export type Basemap = 'osm' | 'satellite' | 'schema' | 'none';
@@ -91,7 +97,20 @@ export interface SimpleCase {
   /** Radius of the impact region [m] — how sure the user is about the impact location. */
   impactRadius: number;
   surface: Surface;
+  /** Kerbs drawn on the map (raised side to the left of a→b). */
+  curbs?: Curb[];
 }
+
+/** Kerb heights offered in the UI [m]. */
+export const CURB_HEIGHTS: Array<[number, string, string]> = [
+  [0.06, 'niski 6 cm', 'krawężnik obniżony, zjazd'],
+  [0.12, 'zwykły 12 cm', 'typowy krawężnik jezdni'],
+  [0.2, 'wysoki 20 cm', 'wysoki krawężnik, wysepka'],
+];
+/** Kerbs of the schematic intersection (carriageways 7 m). */
+export const schemaCurbs = (height = 0.12): Curb[] => intersectionCurbs(3.5, height, 400);
+/** Kerbs used by the physics for a case. */
+export const caseCurbs = (c: SimpleCase): Curb[] => c.curbs ?? [];
 
 export const emptyVehicle = (): CaseVehicle => ({
   modelId: null,
@@ -277,6 +296,8 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
     },
     sim: { dt: 0.004, tMax: 15 },
   };
+  const curbs = caseCurbs(c);
+  if (curbs.length) sc.curbs = curbs;
   return { scenario: sc, ees };
 }
 

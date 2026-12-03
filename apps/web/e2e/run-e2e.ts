@@ -86,6 +86,15 @@ try {
   }
   st = await state();
   check(st.caseData.vehicles.every((v: any) => v.heading !== null), 'directions of travel set with the map handles');
+  // kerb drawn on the map (conditions step) becomes part of the physics scenario
+  await page.click('[data-testid=step-conditions]');
+  await page.click('[data-testid=curb-draw]');
+  const kb = (await page.locator('[data-testid=plan2d]').boundingBox())!;
+  await page.mouse.click(kb.x + kb.width * 0.2, kb.y + kb.height * 0.15);
+  await page.mouse.click(kb.x + kb.width * 0.8, kb.y + kb.height * 0.15);
+  await page.click('[data-testid=curb-draw]');
+  st = await state();
+  check(st.caseData.curbs?.length === 1 && st.built?.scenario.curbs?.length === 1, 'kerb drawn on the map, used by the physics');
   await page.click('[data-testid=step-result]');
   check(await page.locator('[data-testid=solve]').isVisible(), 'complete case is ready to compute');
   check(st.built !== null && st.built.scenario.unknowns.length === 10, 'physics scenario built from the case');

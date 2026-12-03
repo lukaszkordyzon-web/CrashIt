@@ -2,6 +2,7 @@ import type { Vec2 } from '../math/vec2';
 import type { VehicleParams } from './vehicle';
 import type { WheelConfig } from './wheel';
 import type { ImpactLayout } from './layout';
+import type { Curb } from './curb';
 
 export interface Pose {
   x: number;
@@ -106,6 +107,8 @@ export interface Scenario {
   unknowns: ParamSpec[];
   evidence: Evidence;
   sim: { dt: number; tMax: number };
+  /** Kerbs on the scene (raised pavement / verges). */
+  curbs?: Curb[];
   /** Ground truth (only for synthetic/twin scenarios). */
   truth?: ParamValues;
 }

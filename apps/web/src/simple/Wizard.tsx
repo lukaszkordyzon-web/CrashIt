@@ -1,6 +1,7 @@
 import { findModel } from '@crashit/vehicle-db';
 import { useEffect, useState } from 'react';
-import { VEH_COLORS } from '../colors';
+import { PAINTS, paintOf, VEH_COLORS } from '../colors';
+import { saveModel } from '../ui-3d/customModel';
 import { ConfirmButton } from '../components/fields';
 import { geocode, localToLonLat } from '../map/geo';
 import { defaultWorkers, useSolver } from '../solver/useSolver';
@@ -11,7 +12,9 @@ import {
   BRAKING,
   type Braking,
   type CaseVehicle,
+  CURB_HEIGHTS,
   damageEes,
+  schemaCurbs,
   emptyCase,
   FACE_LABEL,
   HEADING_CERTAINTY,
@@ -245,10 +248,73 @@ function StepVehicles() {
             <label className="check">
               <input type="checkbox" checked={cv.stationary} onChange={(e) => updateCase((c) => void (c.vehicles[i].stationary = e.target.checked))} /> pojazd stał (np. czekał na skręt)
             </label>
+            {m && <Looks i={i} cv={cv} />}
           </section>
         );
       })}
     </div>
+  );
+}
+
+/** Paint colour and an optional own 3D model (.glb) of the vehicle — visual only, physics uses the database data. */
+function Looks({ i, cv }: { i: number; cv: CaseVehicle }) {
+  const { updateCase } = useApp();
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const cur = paintOf(cv.paint, i);
+  const upload = async (f: File | undefined) => {
+    if (!f) return;
+    setErr(null);
+    setBusy(true);
+    try {
+      const key = await saveModel(await f.arrayBuffer());
+      updateCase((c) => void (c.vehicles[i].model3d = { key, name: f.name, flip: false }));
+    } catch {
+      setErr('Nie udało się wczytać pliku — potrzebny jest model w formacie .glb (glTF binarny).');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <details className="looks">
+      <summary>Wygląd w 3D: {cv.model3d ? `własny model (${cv.model3d.name})` : `lakier ${cur.label}`}</summary>
+      <div className="field">
+        <span>Kolor lakieru</span>
+        <div className="paints" data-testid={`paints${i}`}>
+          {PAINTS.map((p) => (
+            <button
+              key={p.id}
+              className={`paint ${p.id === cur.id ? 'on' : ''}`}
+              style={{ background: p.metallic ? `radial-gradient(circle at 35% 30%, #ffffff66, transparent 55%), ${p.hex}` : p.hex }}
+              title={p.label}
+              aria-label={`lakier ${p.label}`}
+              onClick={() => updateCase((c) => void (c.vehicles[i].paint = p.id))}
+            />
+          ))}
+        </div>
+      </div>
+      <div className="field">
+        <span>Własny model 3D (.glb)</span>
+        <p className="muted small">
+          Plik zostaje w tej przeglądarce. Model zostanie dopasowany do wymiarów pojazdu z bazy i odkształcony w strefie uszkodzeń. Darmowe modele aut znajdziesz np. w serwisach z modelami 3D na licencji CC.
+        </p>
+        <div className="row wrap">
+          <label className="button">
+            {busy ? 'Wczytywanie…' : cv.model3d ? 'Zmień plik' : 'Wybierz plik .glb'}
+            <input type="file" accept=".glb,model/gltf-binary" hidden onChange={(e) => void upload(e.target.files?.[0])} data-testid={`glb${i}`} />
+          </label>
+          {cv.model3d && (
+            <>
+              <button onClick={() => updateCase((c) => void (c.vehicles[i].model3d = { ...c.vehicles[i].model3d!, flip: !c.vehicles[i].model3d!.flip }))} title="Jeśli model jedzie tyłem do przodu">
+                ↻ Obróć 180°
+              </button>
+              <button onClick={() => updateCase((c) => void delete c.vehicles[i].model3d)}>Wróć do modelu z bazy</button>
+            </>
+          )}
+        </div>
+        {err && <p className="error small">{err}</p>}
+      </div>
+    </details>
   );
 }
 
@@ -390,7 +456,62 @@ function StepConditions() {
         </section>
       ))}
       <p className="muted small">Mocno uszkodzone koła program traktuje jako zablokowane — tak zwykle bywa po silnym uderzeniu.</p>
+      <Curbs />
     </div>
+  );
+}
+
+/** Kerbs: drawn on the map; a slow wheel is stopped by a kerb, a fast one climbs it and loses energy. */
+function Curbs() {
+  const { caseData, updateCase } = useApp();
+  const { curbDraw, setCurbDraw } = useUi();
+  const curbs = caseData.curbs ?? [];
+  const [h, setH] = useState(0.12);
+  useEffect(() => () => setCurbDraw(null), [setCurbDraw]);
+  return (
+    <section className="card" data-testid="curbs">
+      <div className="veh-head">
+        <b>Krawężniki</b> <span className="muted">{curbs.length ? `${curbs.length} na mapie` : 'brak'}</span>
+      </div>
+      <p className="muted small">
+        Wolno jadące koło zatrzymuje się na krawężniku, szybkie go pokonuje, tracąc część energii — to zmienia miejsce, w którym zatrzymują się wraki.
+      </p>
+      <div className="field">
+        <span>Wysokość</span>
+        <Chips<number> value={h} onChange={(v) => { setH(v); if (curbDraw) setCurbDraw({ ...curbDraw, height: v }); }} options={CURB_HEIGHTS} />
+      </div>
+      <div className="row wrap">
+        <button className={curbDraw ? 'primary' : ''} onClick={() => setCurbDraw(curbDraw ? null : { height: h, a: null })} data-testid="curb-draw">
+          {curbDraw ? (curbDraw.a ? 'Kliknij koniec krawężnika…' : 'Kliknij początek krawężnika…') : '✎ Narysuj krawężnik'}
+        </button>
+        {caseData.basemap === 'schema' && (
+          <button onClick={() => updateCase((c) => void (c.curbs = schemaCurbs(h)))} data-testid="curb-schema">
+            Krawężniki skrzyżowania
+          </button>
+        )}
+        {curbs.length > 0 && <button onClick={() => updateCase((c) => void (c.curbs = []))}>Usuń wszystkie</button>}
+      </div>
+      {curbDraw && <p className="muted small">Chodnik (strona podniesiona) jest po lewej stronie, idąc od początku do końca linii — zobaczysz to po zakreskowaniu.</p>}
+      {curbs.length > 0 && (
+        <ul className="curb-list">
+          {curbs.map((cb, k) => (
+            <li key={k}>
+              <span>
+                #{k + 1} · {Math.hypot(cb.b.x - cb.a.x, cb.b.y - cb.a.y) > 100 ? 'krawędź jezdni' : `${Math.hypot(cb.b.x - cb.a.x, cb.b.y - cb.a.y).toFixed(1)} m`} · {Math.round(cb.height * 100)} cm
+              </span>
+              <span className="row">
+                <button className="link" title="Zamień stronę chodnika" onClick={() => updateCase((c) => void (c.curbs![k] = { ...cb, a: cb.b, b: cb.a }))}>
+                  ⇄ strona
+                </button>
+                <button className="link" onClick={() => updateCase((c) => void c.curbs!.splice(k, 1))}>
+                  usuń
+                </button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
   );
 }
 
