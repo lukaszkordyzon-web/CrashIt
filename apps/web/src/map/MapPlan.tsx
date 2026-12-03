@@ -1,7 +1,7 @@
 import { bodyCorners, impactGeometry, layoutGeometry, NEUTRAL_VALUES, type Pose } from '@crashit/physics-core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EVIDENCE_COLOR, VEH_COLORS } from '../colors';
-import { posesAt, toWorld, wheelPaths } from '../playback';
+import { crushProgress, posesAt, toWorld, wheelPaths } from '../playback';
 import { caseVehicleParams, damageSpec, layoutPreview, vehicleName } from '../simple/case';
 import { hasSolution, useActive, useApp } from '../store';
 import { useUi } from '../store-extra';
@@ -349,7 +349,7 @@ export function MapPlan() {
               ))}
             {poses &&
               poses.map((p, i) => (
-                <CarTop key={`cur${i}`} v={sc.vehicles[i]} pose={p} color={VEH_COLORS[i]} crush={replayFields[i]} progress={Math.max(0, Math.min(1, t / 0.12))} sx={sx} sy={sy} k={view.k} testId={`car${i}`} />
+                <CarTop key={`cur${i}`} v={sc.vehicles[i]} pose={p} color={VEH_COLORS[i]} crush={replayFields[i]} progress={crushProgress(t)} sx={sx} sy={sy} k={view.k} testId={`car${i}`} />
               ))}
             {out.status !== 'NO_CONTACT' && !simple && (
               <g>

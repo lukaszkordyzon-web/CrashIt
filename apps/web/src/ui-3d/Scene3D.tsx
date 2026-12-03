@@ -5,14 +5,12 @@ import { type default as React, Suspense, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { EVIDENCE_COLOR, VEH_COLORS } from '../colors';
 import { TILE_SOURCES, tilesFor } from '../map/geo';
-import { posesAt, wheelPaths } from '../playback';
+import { crushProgress, posesAt, wheelPaths } from '../playback';
 import { caseVehicleParams, damageSpec, type SimpleCase } from '../simple/case';
 import { getActive, hasSolution, useActive, useApp } from '../store';
 import { buildCarGeometry } from './carShape';
 import { computeDisplacements, type CrushField, crushFieldFor, fieldFromDamage } from './deformation';
 
-/** Deformation reaches its final shape over this time after t = 0 (impulse model has no duration). */
-const CRUSH_RAMP = 0.12;
 
 interface Part {
   geom: THREE.BufferGeometry;
@@ -48,7 +46,7 @@ function Car({ spec, index }: { spec: CarSpec; index: number }) {
       group.current.position.set(pose.x, pose.y, 0);
       group.current.rotation.set(0, 0, pose.psi);
     }
-    const progress = spec.staticPose ? 1 : Math.max(0, Math.min(1, st.time / CRUSH_RAMP));
+    const progress = spec.staticPose ? 1 : crushProgress(st.time);
     if (progress !== lastProgress.current) {
       lastProgress.current = progress;
       for (const p of parts) {

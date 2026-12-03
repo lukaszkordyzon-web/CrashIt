@@ -106,6 +106,7 @@ export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): 
     tMax: sc.sim.tMax,
     mu: pv.muRoad,
     recordDt: opts.recordDt,
+    contact: { e: pv.e, muC: pv.muC },
   });
 
   const rest: [Pose, Pose] = [

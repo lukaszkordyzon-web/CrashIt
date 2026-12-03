@@ -58,3 +58,10 @@ export const toWorld = (p: Pose, lx: number, ly: number) => {
   const s = Math.sin(p.psi);
   return { x: p.x + c * lx - s * ly, y: p.y + s * lx + c * ly };
 };
+
+/**
+ * Visual crush progress at replay time t: the impulse model has no duration, so the deformation is grown during
+ * the last instants of approach (bodies engage) and is complete at the moment of impact.
+ */
+export const CRUSH_ENGAGE = 0.05;
+export const crushProgress = (t: number) => Math.max(0, Math.min(1, (t + CRUSH_ENGAGE) / CRUSH_ENGAGE));

@@ -275,3 +275,26 @@ button:disabled { opacity: 0.45; cursor: default; }
 .scalebar div { height: 6px; border: 2px solid #eee; border-top: none; }
 .attribution { font-size: 10px; background: #ffffffcc; color: #333; padding: 1px 5px; border-radius: 3px; }
 .map-hint { max-width: 420px; background: #13263df0; border: 1px solid #1f4470; border-radius: 8px; padding: 8px 12px; font-size: 12.5px; line-height: 1.45; }
+
+/* ======================= phones / narrow screens (portrait) ======================= */
+@media (max-width: 900px) {
+  .app, .app.simple { display: flex; flex-direction: column; height: auto; min-height: 100vh; }
+  .top { flex-wrap: wrap; gap: 6px; padding: 6px 10px; min-height: 46px; }
+  .top .brand .muted { display: none; }
+  .top .row { gap: 5px; }
+  .top button, .top select { padding: 5px 8px; font-size: 12px; }
+  .center { order: 1; height: 56vh; min-height: 320px; flex: none; }
+  .left, .right { order: 2; border: none; min-height: 0; }
+  .right { order: 3; border-top: 1px solid var(--border); }
+  .scroll { overflow: visible; flex: none; }
+  .wizard { height: auto; }
+  .wizard-nav { position: sticky; bottom: 0; background: var(--surface-1); z-index: 3; }
+  .stepper { position: sticky; top: 0; background: var(--surface-1); z-index: 3; }
+  .stepper .lbl { font-size: 9px; }
+  .hero-num { font-size: 26px; }
+  .map-hint { max-width: calc(100% - 64px); font-size: 11.5px; padding: 6px 9px; }
+  .timeline { gap: 6px; padding: 6px 8px; flex-wrap: wrap; }
+  .timeline .speed, .timeline .time { width: auto; font-size: 11px; }
+  .modal { margin: 12px; padding: 20px; }
+  .damage-diagram { max-width: 100%; height: auto; }
+}

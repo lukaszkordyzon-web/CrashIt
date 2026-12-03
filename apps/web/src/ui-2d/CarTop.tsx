@@ -82,7 +82,7 @@ export function CarTop({
           ))}
         </>
       )}
-      {damaged.length > 1 && progress > 0 && (
+      {damaged.length > 1 && progress > 0 && !outlineOnly && (
         <polyline points={poly(damaged)} fill="none" stroke="#ff4d4d" strokeWidth={4} strokeLinecap="round" vectorEffect="non-scaling-stroke" opacity={0.9} />
       )}
     </g>

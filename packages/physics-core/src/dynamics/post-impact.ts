@@ -1,5 +1,7 @@
 import { Rk4 } from '../math/rk4';
-import type { VehicleParams } from '../model/vehicle';
+import { solveImpact } from '../impact/kudlich-slibar';
+import { bodyCorners, type VehicleParams } from '../model/vehicle';
+import { polygonPenetration } from './contact';
 import { type WheelConfig, staticNormalLoads, wheelPositions } from '../model/wheel';
 
 /** Per-vehicle state layout: [x, y, ψ, u, v, r, W] — W = accumulated friction work [J]. */
@@ -30,6 +32,22 @@ export interface PostImpactOptions {
   /** Record a trajectory sample every recordDt seconds (0/undefined = off). */
   recordDt?: number;
   g?: number;
+  /**
+   * Secondary vehicle–vehicle contacts: when the body outlines penetrate deeper than at the start (the overlap at
+   * t = 0 is the crush of the primary impact) while closing, a further Kudlich–Slibar impulse is applied.
+   * The allowed overlap relaxes at `relax` [m/s] (default 1): once the bodies slide off the crushed zone, undeformed
+   * parts may not interpenetrate. Omit to integrate both vehicles independently.
+   */
+  contact?: { e: number; muC: number; tolerance?: number; maxImpulses?: number; relax?: number };
+}
+
+export interface SecondaryImpact {
+  t: number;
+  point: { x: number; y: number };
+  /** Impulse on vehicle 2 [N·s]. */
+  S: { x: number; y: number };
+  /** Energy dissipated [J]. */
+  energy: number;
 }
 
 export interface TrajectorySample {
@@ -51,6 +69,8 @@ export interface PostImpactResult {
   kineticEnd: [number, number];
   steps: number;
   trajectory?: TrajectorySample[];
+  /** Secondary contacts after the primary impact (only with options.contact). */
+  secondary: SecondaryImpact[];
 }
 
 /** Pre-computed per-vehicle constants for the hot loop. */
@@ -232,6 +252,64 @@ export function simulatePostImpact(
     }
   }
 
+  // ---- secondary contacts ----
+  const cc = opts.contact;
+  const local = cc ? vehicles.map((v) => bodyCorners(v)) : null;
+  const outline = (i: number) => {
+    const o = i * STATE_DIM;
+    const c = Math.cos(s[o + IPSI]);
+    const sn = Math.sin(s[o + IPSI]);
+    return local![i].map((p) => ({ x: s[o + IX] + c * p.x - sn * p.y, y: s[o + IY] + sn * p.x + c * p.y }));
+  };
+  const secondary: SecondaryImpact[] = [];
+  let allowed = cc ? Math.max(0, polygonPenetration(outline(0), outline(1)).depth) : 0;
+  const tol = cc?.tolerance ?? 0.03;
+  const maxImp = cc?.maxImpulses ?? 60;
+  const relax = (cc?.relax ?? 1) * h;
+  const checkContact = (time: number): void => {
+    if (!cc || secondary.length >= maxImp) return;
+    allowed = Math.max(0, allowed - relax);
+    const pen = polygonPenetration(outline(0), outline(1));
+    if (pen.depth <= allowed + tol) {
+      allowed = Math.min(allowed, Math.max(0, pen.depth));
+      return;
+    }
+    const states = [0, 1].map((i) => {
+      const o = i * STATE_DIM;
+      const c = Math.cos(s[o + IPSI]);
+      const sn = Math.sin(s[o + IPSI]);
+      return { x: s[o + IX], y: s[o + IY], psi: s[o + IPSI], vx: c * s[o + IU] - sn * s[o + IV], vy: sn * s[o + IU] + c * s[o + IV], omega: s[o + IR] };
+    });
+    // relative velocity of the contact point along n (A→B): closing when the material point of B moves towards A
+    const pv = (k: number) => ({ x: states[k].vx - states[k].omega * (pen.point.y - states[k].y), y: states[k].vy + states[k].omega * (pen.point.x - states[k].x) });
+    const p0 = pv(0);
+    const p1 = pv(1);
+    const closing = (p0.x - p1.x) * pen.n.x + (p0.y - p1.y) * pen.n.y;
+    allowed = pen.depth;
+    if (closing <= 1e-3) return;
+    const res = solveImpact(
+      { mass: ctx[0].m, Iz: ctx[0].I, state: states[0] },
+      { mass: ctx[1].m, Iz: ctx[1].I, state: states[1] },
+      { point: pen.point, angle: Math.atan2(pen.n.x, -pen.n.y), e: cc.e, muC: cc.muC },
+    );
+    if (res.status !== 'OK') return;
+    for (let i = 0; i < 2; i++) {
+      const o = i * STATE_DIM;
+      const st = res.post[i];
+      const [u, v] = globalToBodyVelocity(st.vx, st.vy, st.psi);
+      s[o + IU] = u;
+      s[o + IV] = v;
+      s[o + IR] = st.omega;
+      // energy lost in the contact is booked as work, keeping T + W = T0 per vehicle in total
+      frozen[i] = false;
+      quiet[i] = 0;
+    }
+    const dT = res.kineticBefore - res.kineticAfter;
+    s[IW] += dT / 2;
+    s[STATE_DIM + IW] += dT / 2;
+    secondary.push({ t: time, point: pen.point, S: res.S, energy: dT });
+  };
+
   const rk = new Rk4(dim);
   let t = 0;
   let steps = 0;
@@ -240,6 +318,7 @@ export function simulatePostImpact(
     rk.step(f, t, s, h);
     t += h;
     steps++;
+    checkContact(t);
     for (let i = 0; i < 2; i++) {
       if (frozen[i]) continue;
       const o = i * STATE_DIM;
@@ -271,5 +350,6 @@ export function simulatePostImpact(
     kineticEnd: [kineticOf(ctx[0], s, 0), kineticOf(ctx[1], s, STATE_DIM)],
     steps,
     trajectory: traj,
+    secondary,
   };
 }

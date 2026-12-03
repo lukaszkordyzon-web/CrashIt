@@ -110,3 +110,34 @@ describe('post-impact motion (RK4)', () => {
     expect(r.kinetic0[0]).toBeCloseTo(T(veh.mass, veh.Iz, [0, 0, 0, 3, 1, 0.5]), 9);
   });
 });
+
+describe('secondary contacts', () => {
+  it('a vehicle driving into another one pushes it instead of passing through (momentum conserved at contact)', () => {
+    const a = defaultVehicle('A');
+    const b = defaultVehicle('B');
+    const len = a.lf + a.frontOverhang + (b.length - b.lf - b.frontOverhang);
+    const init: [number[], number[]] = [
+      [0, 0, 0, 10, 0, 0],
+      [len + 1, 0, 0, 0, 0, 0],
+    ];
+    const free = simulatePostImpact([a, b], [allWheels('rolling'), allWheels('rolling')], init, { dt: 0.002, tMax: 10, mu: 0.8 });
+    expect(free.final[0][0]).toBeGreaterThan(free.final[1][0]); // without contact handling: passes through
+    expect(free.secondary).toHaveLength(0);
+
+    const r = simulatePostImpact([a, b], [allWheels('rolling'), allWheels('rolling')], init, {
+      dt: 0.002,
+      tMax: 30,
+      mu: 0.8,
+      recordDt: 0.01,
+      contact: { e: 0.1, muC: 0.4 },
+    });
+    expect(r.secondary.length).toBeGreaterThan(0);
+    expect(r.final[1][0]).toBeGreaterThan(len + 1.5); // B was pushed
+    // never deeper than the contact tolerance + one step of travel
+    for (const s of r.trajectory!) expect(s.s[1][0] - s.s[0][0]).toBeGreaterThan(len - 0.06);
+    // the contact impulse is internal: dissipated energy is booked as work
+    const T0 = r.kinetic0[0] + r.kinetic0[1];
+    const W = r.final[0][6] + r.final[1][6];
+    expect(Math.abs(T0 - (W + r.kineticEnd[0] + r.kineticEnd[1])) / T0).toBeLessThan(1e-6);
+  });
+});
