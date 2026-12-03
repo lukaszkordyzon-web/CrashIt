@@ -3,6 +3,7 @@ import { type PostImpactResult, globalToBodyVelocity, simulatePostImpact } from 
 import { type ImpactResult, type RigidState, solveImpact } from '../impact/kudlich-slibar';
 import type { Vec2 } from '../math/vec2';
 import type { ParamValues, Pose, Scenario } from '../model/scenario';
+import { layoutGeometry } from '../model/layout';
 
 export type SimStatus = 'OK' | 'NO_CONTACT' | 'JAM' | 'NOT_STOPPED';
 
@@ -18,6 +19,8 @@ export interface SimOutcome {
   impact: ImpactResult;
   /** Impact point actually used (after contactShift). */
   contactPoint: Vec2;
+  /** Vehicle poses at impact actually used. */
+  poi: [Pose, Pose];
   contactAngle: number;
   post: PostImpactResult | null;
   /** Rest poses (unwrapped ψ). */
@@ -27,22 +30,12 @@ export interface SimOutcome {
   ees: [number, number];
 }
 
-/** Pre-impact rigid state from scenario + parameter values. */
-export function preImpactStates(sc: Scenario, pv: ParamValues): [RigidState, RigidState] {
-  const mk = (pose: Pose, v: number, beta: number, omega: number): RigidState => ({
-    x: pose.x,
-    y: pose.y,
-    psi: pose.psi,
-    vx: v * Math.cos(pose.psi + beta),
-    vy: v * Math.sin(pose.psi + beta),
-    omega,
-  });
-  return [mk(sc.poi[0], pv.v1, pv.beta1, pv.omega1), mk(sc.poi[1], pv.v2, pv.beta2, pv.omega2)];
-}
-
-export function contactGeometry(sc: Scenario, pv: ParamValues): { point: Vec2; angle: number } {
+/** Impact configuration (POI poses + contact) for given parameters — from the layout if present. */
+export function impactGeometry(sc: Scenario, pv: ParamValues): { poi: [Pose, Pose]; point: Vec2; angle: number } {
+  if (sc.layout) return layoutGeometry(sc.vehicles, sc.layout, pv);
   const angle = sc.contact.angle + pv.contactAngle;
   return {
+    poi: sc.poi,
     angle,
     point: {
       x: sc.contact.point.x + pv.contactShift * Math.cos(angle),
@@ -51,24 +44,44 @@ export function contactGeometry(sc: Scenario, pv: ParamValues): { point: Vec2; a
   };
 }
 
+/** Pre-impact rigid state from scenario + parameter values. */
+export function preImpactStates(sc: Scenario, pv: ParamValues): [RigidState, RigidState] {
+  const poi = impactGeometry(sc, pv).poi;
+  const mk = (pose: Pose, v: number, beta: number, omega: number): RigidState => ({
+    x: pose.x,
+    y: pose.y,
+    psi: pose.psi,
+    vx: v * Math.cos(pose.psi + beta),
+    vy: v * Math.sin(pose.psi + beta),
+    omega,
+  });
+  return [mk(poi[0], pv.v1, pv.beta1, pv.omega1), mk(poi[1], pv.v2, pv.beta2, pv.omega2)];
+}
+
+export function contactGeometry(sc: Scenario, pv: ParamValues): { point: Vec2; angle: number } {
+  const g = impactGeometry(sc, pv);
+  return { point: g.point, angle: g.angle };
+}
+
 /** Full forward model: impact (Kudlich–Slibar) → post-impact motion (RK4) → rest poses. */
 export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): SimOutcome {
   const [v1, v2] = sc.vehicles;
   const pre = preImpactStates(sc, pv);
-  const cg = contactGeometry(sc, pv);
+  const cg = impactGeometry(sc, pv);
   const impact = solveImpact(
     { mass: v1.mass, Iz: v1.Iz, state: pre[0] },
     { mass: v2.mass, Iz: v2.Iz, state: pre[1] },
     { point: cg.point, angle: cg.angle, e: pv.e, muC: pv.muC },
   );
 
-  const restAtPoi: [Pose, Pose] = [{ ...sc.poi[0] }, { ...sc.poi[1] }];
+  const restAtPoi: [Pose, Pose] = [{ ...cg.poi[0] }, { ...cg.poi[1] }];
   if (impact.status === 'NO_CONTACT') {
     return {
       status: 'NO_CONTACT',
       impact,
       contactPoint: cg.point,
       contactAngle: cg.angle,
+      poi: cg.poi,
       post: null,
       rest: restAtPoi,
       energy: [0, 0],
@@ -104,5 +117,5 @@ export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): 
   if (impact.status === 'JAM') status = 'JAM';
   else if (post.status === 'NOT_STOPPED') status = 'NOT_STOPPED';
 
-  return { status, impact, contactPoint: cg.point, contactAngle: cg.angle, post, rest, energy, ees };
+  return { status, impact, contactPoint: cg.point, contactAngle: cg.angle, poi: cg.poi, post, rest, energy, ees };
 }

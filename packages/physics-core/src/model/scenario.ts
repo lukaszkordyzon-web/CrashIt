@@ -1,6 +1,7 @@
 import type { Vec2 } from '../math/vec2';
 import type { VehicleParams } from './vehicle';
 import type { WheelConfig } from './wheel';
+import type { ImpactLayout } from './layout';
 
 export interface Pose {
   x: number;
@@ -22,6 +23,10 @@ export const PARAM_KEYS = [
   'e',
   'muC',
   'muRoad',
+  'impactDx',
+  'impactDy',
+  'psi1Off',
+  'psi2Off',
 ] as const;
 export type ParamKey = (typeof PARAM_KEYS)[number];
 export type ParamValues = Record<ParamKey, number>;
@@ -43,6 +48,10 @@ export const PARAM_META: Record<ParamKey, ParamMeta> = {
   e: { label: 'restytucja e', unit: '-' },
   muC: { label: 'tarcie karoserii μc', unit: '-' },
   muRoad: { label: 'tarcie jezdni μ', unit: '-' },
+  impactDx: { label: 'miejsce zderzenia: przesunięcie x', unit: 'm' },
+  impactDy: { label: 'miejsce zderzenia: przesunięcie y', unit: 'm' },
+  psi1Off: { label: 'korekta kierunku jazdy P1', unit: 'rad' },
+  psi2Off: { label: 'korekta kierunku jazdy P2', unit: 'rad' },
 };
 
 /** One unknown of the inverse problem. */
@@ -84,6 +93,11 @@ export interface Scenario {
   wheels: [WheelConfig[], WheelConfig[]];
   /** CoG poses at the instant of impact. */
   poi: [Pose, Pose];
+  /**
+   * Optional user-level description of the impact. When present, POI poses and the contact plane are
+   * derived from it (see layoutGeometry) and `poi`/`contact` hold the nominal derived values.
+   */
+  layout?: ImpactLayout;
   /** Nominal impact point and contact-plane (tangent) angle. */
   contact: { point: Vec2; angle: number };
   /** Values used for every parameter not being solved for. */

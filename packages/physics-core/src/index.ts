@@ -6,6 +6,7 @@ export * from './math/rk4';
 export * from './model/vehicle';
 export * from './model/wheel';
 export * from './model/scenario';
+export * from './model/layout';
 export * from './impact/kudlich-slibar';
 export * from './crush/crash3';
 export * from './dynamics/post-impact';

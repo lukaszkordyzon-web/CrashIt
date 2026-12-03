@@ -1,0 +1,70 @@
+import { type Face, type VehicleParams } from '@crashit/physics-core';
+import { type BodyType, type VehicleModel, VEHICLES } from './models';
+import { BODY_PROFILES } from './shape';
+
+/** Indicative CRASH3 stiffness [A N/m, B N/m²] by body class and face. */
+const STIFFNESS: Record<'small' | 'mid' | 'large' | 'suv' | 'van', Record<'front' | 'rear' | 'side', [number, number]>> = {
+  small: { front: [33_000, 380_000], rear: [25_000, 230_000], side: [14_000, 110_000] },
+  mid: { front: [40_000, 450_000], rear: [30_000, 280_000], side: [16_000, 130_000] },
+  large: { front: [45_000, 520_000], rear: [33_000, 320_000], side: [17_000, 145_000] },
+  suv: { front: [50_000, 600_000], rear: [36_000, 360_000], side: [19_000, 160_000] },
+  van: { front: [55_000, 650_000], rear: [40_000, 420_000], side: [20_000, 170_000] },
+};
+
+const sizeClass = (body: BodyType, mass: number): keyof typeof STIFFNESS =>
+  body === 'van' ? 'van' : body === 'suv' ? 'suv' : mass < 1150 ? 'small' : mass < 1400 ? 'mid' : 'large';
+
+export function stiffnessFor(model: VehicleModel, face: Face): { A: number; B: number } {
+  const [A, B] = STIFFNESS[sizeClass(model.body, model.mass)][face === 'left' || face === 'right' ? 'side' : face];
+  return { A, B };
+}
+
+export const findModel = (id: string): VehicleModel | undefined => VEHICLES.find((v) => v.id === id);
+
+export const modelLabel = (m: VehicleModel): string =>
+  m.make === 'Ogólny' ? `${m.model} (${m.gen})` : `${m.make} ${m.model} ${m.gen !== '—' ? m.gen : ''}`.trim();
+
+/**
+ * Physical parameters of a catalogue model. Yaw inertia: Iz ≈ k·m·(L² + W²)/12 with k = 0.82
+ * (mass concentrated between the axles); CoG from the axle-load split; +driver/occupants/load.
+ */
+export function toVehicleParams(model: VehicleModel, extraMass = 75, damagedFace: Face = 'front'): VehicleParams {
+  const mass = model.mass + extraMass;
+  const front = model.frontShare ?? (model.body === 'van' ? 0.56 : model.drive === 'RWD' ? 0.52 : model.drive === 'AWD' ? 0.57 : 0.6);
+  const lf = model.wheelbase * (1 - front);
+  const overhangs = model.length - model.wheelbase;
+  const frontShareOverhang = model.body === 'van' ? 0.45 : model.body === 'kombi' || model.body === 'liftback' || model.body === 'sedan' ? 0.47 : 0.55;
+  const { A, B } = stiffnessFor(model, damagedFace);
+  const profile = BODY_PROFILES[model.body];
+  return {
+    name: modelLabel(model),
+    mass,
+    Iz: (0.82 * mass * (model.length ** 2 + model.width ** 2)) / 12,
+    lf,
+    lr: model.wheelbase - lf,
+    track: model.width - 0.25,
+    length: model.length,
+    width: model.width,
+    height: model.height,
+    frontOverhang: overhangs * frontShareOverhang,
+    cAlpha: 55_000 + 15 * (mass - 1200),
+    rollingResistance: 0.015,
+    crushA: A,
+    crushB: B,
+    damageWidth: 1.2,
+    bodyType: model.body,
+    wheelRadius: profile.wheelRadius,
+  };
+}
+
+export function searchVehicles(q: string, limit = 50): VehicleModel[] {
+  const terms = q
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/\p{Diacritic}/gu, '')
+    .split(/\s+/)
+    .filter(Boolean);
+  const key = (v: VehicleModel) =>
+    `${v.make} ${v.model} ${v.gen} ${v.years} ${v.body}`.toLowerCase().normalize('NFD').replace(/\p{Diacritic}/gu, '');
+  return VEHICLES.filter((v) => terms.every((t) => key(v).includes(t))).slice(0, limit);
+}

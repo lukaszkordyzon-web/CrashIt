@@ -1,12 +1,15 @@
 import { Line, OrbitControls } from '@react-three/drei';
-import { Canvas, useFrame } from '@react-three/fiber';
-import { bodyCorners, cogToFront, cogToRear, type Pose, type VehicleParams, wheelPositions } from '@crashit/physics-core';
-import { useMemo, useRef } from 'react';
+import { Canvas, useFrame, useLoader } from '@react-three/fiber';
+import { bodyCorners, type Pose, type Scenario, type SimOutcome, type VehicleParams } from '@crashit/physics-core';
+import { type default as React, Suspense, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { EVIDENCE_COLOR, VEH_COLORS } from '../colors';
+import { TILE_SOURCES, tilesFor } from '../map/geo';
 import { posesAt, wheelPaths } from '../playback';
-import { useApp } from '../store';
-import { computeDisplacements, crushFieldFor } from './deformation';
+import { caseVehicleParams, damageSpec, type SimpleCase } from '../simple/case';
+import { getActive, hasSolution, useActive, useApp } from '../store';
+import { buildCarGeometry } from './carShape';
+import { computeDisplacements, type CrushField, crushFieldFor, fieldFromDamage } from './deformation';
 
 /** Deformation reaches its final shape over this time after t = 0 (impulse model has no duration). */
 const CRUSH_RAMP = 0.12;
@@ -17,53 +20,35 @@ interface Part {
   delta: Float32Array;
 }
 
-function makeBox(x0: number, x1: number, y0: number, y1: number, z0: number, z1: number, seg: [number, number, number]): THREE.BufferGeometry {
-  const g = new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0, ...seg);
-  g.translate((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2);
-  return g;
+interface CarSpec {
+  v: VehicleParams;
+  field: CrushField | null;
+  /** Fixed pose (wreck view before solving); null = animated from the active outcome. */
+  staticPose: Pose | null;
 }
 
-function useCarParts(v: VehicleParams, index: number): Part[] {
-  const { scenario, outcome } = useApp();
-  return useMemo(() => {
-    const f = cogToFront(v);
-    const r = cogToRear(v);
-    const w = v.width / 2;
-    const zb = 0.28;
-    const zm = zb + (v.height - zb) * 0.5;
-    const L = f + r;
-    const lower = makeBox(-r, f, -w, w, zb, zm, [48, 18, 8]);
-    const cabin = makeBox(-r + 0.22 * L, f - 0.33 * L, -w * 0.86, w * 0.86, zm, v.height, [24, 16, 6]);
-    const im = outcome.impact;
-    const S = im.S;
-    const force = index === 0 ? { x: -S.x, y: -S.y } : S;
-    const field =
-      outcome.status !== 'NO_CONTACT'
-        ? crushFieldFor(v, scenario.poi[index], outcome.contactPoint, force, outcome.energy[index])
-        : null;
-    return [lower, cabin].map((geom) => {
+function Car({ spec, index }: { spec: CarSpec; index: number }) {
+  const color = VEH_COLORS[index];
+  const geo = useMemo(() => buildCarGeometry(spec.v, new THREE.Color(color)), [spec.v, color]);
+  const parts = useMemo((): Part[] => {
+    return [geo.body, geo.cabin].filter((g): g is THREE.BufferGeometry => !!g).map((geom) => {
       const base = Float32Array.from(geom.attributes.position.array as Float32Array);
-      const delta = field ? computeDisplacements(field, base, v.height) : new Float32Array(base.length);
+      const delta = spec.field ? computeDisplacements(spec.field, base, spec.v.height) : new Float32Array(base.length);
       return { geom, base, delta };
     });
-  }, [v, index, scenario.poi, outcome]);
-}
-
-function Car({ index }: { index: number }) {
-  const v = useApp((s) => s.scenario.vehicles[index]);
-  const parts = useCarParts(v, index);
+  }, [geo, spec.field, spec.v.height]);
   const group = useRef<THREE.Group>(null);
   const lastProgress = useRef(-1);
-  const wheels = useMemo(() => wheelPositions(v), [v]);
 
   useFrame(() => {
-    const { scenario, outcome, time } = useApp.getState();
-    const pose = posesAt(scenario, outcome, time)[index];
-    if (group.current) {
+    const st = useApp.getState();
+    const act = getActive();
+    const pose = spec.staticPose ?? (act ? posesAt(act.scenario, act.outcome, st.time)[index] : null);
+    if (group.current && pose) {
       group.current.position.set(pose.x, pose.y, 0);
       group.current.rotation.set(0, 0, pose.psi);
     }
-    const progress = Math.max(0, Math.min(1, time / CRUSH_RAMP));
+    const progress = spec.staticPose ? 1 : Math.max(0, Math.min(1, st.time / CRUSH_RAMP));
     if (progress !== lastProgress.current) {
       lastProgress.current = progress;
       for (const p of parts) {
@@ -76,19 +61,33 @@ function Car({ index }: { index: number }) {
     }
   });
 
-  const color = VEH_COLORS[index];
   return (
     <group ref={group}>
-      {parts.map((p, k) => (
-        <mesh key={k} geometry={p.geom} castShadow receiveShadow>
-          <meshStandardMaterial color={color} metalness={0.25} roughness={0.55} flatShading={k === 0} transparent={k === 1} opacity={k === 1 ? 0.9 : 1} />
+      <mesh geometry={parts[0].geom} castShadow receiveShadow>
+        <meshStandardMaterial color={color} metalness={0.15} roughness={0.42} />
+      </mesh>
+      {parts[1] && (
+        <mesh geometry={parts[1].geom} castShadow>
+          <meshStandardMaterial vertexColors metalness={0.1} roughness={0.2} />
+        </mesh>
+      )}
+      {geo.lights.map((l, k) => (
+        <mesh key={`l${k}`} position={[l.x, l.y, l.z]}>
+          <boxGeometry args={[0.06, 0.32, 0.09]} />
+          <meshStandardMaterial color={l.front ? '#f4f4ea' : '#c0201a'} emissive={l.front ? '#ffffe0' : '#ff2010'} emissiveIntensity={0.5} />
         </mesh>
       ))}
-      {wheels.map((w, k) => (
-        <mesh key={k} position={[w.a, w.b, 0.31]} castShadow>
-          <cylinderGeometry args={[0.31, 0.31, 0.22, 20]} />
-          <meshStandardMaterial color="#1b1b1b" roughness={0.9} />
-        </mesh>
+      {geo.wheels.map((w, k) => (
+        <group key={`w${k}`} position={[w.x, w.y, w.r]}>
+          <mesh castShadow>
+            <cylinderGeometry args={[w.r, w.r, 0.21, 24]} />
+            <meshStandardMaterial color="#151515" roughness={0.9} />
+          </mesh>
+          <mesh position={[0, Math.sign(w.y) * 0.106, 0]}>
+            <cylinderGeometry args={[w.r * 0.62, w.r * 0.62, 0.005, 20]} />
+            <meshStandardMaterial color="#b8bcc2" metalness={0.8} roughness={0.3} />
+          </mesh>
+        </group>
       ))}
     </group>
   );
@@ -104,22 +103,17 @@ function Ghost({ pose, v }: { pose: Pose; v: VehicleParams }) {
   return <Line points={pts} color={EVIDENCE_COLOR} lineWidth={2} dashed dashSize={0.3} gapSize={0.2} />;
 }
 
-function Marks() {
-  const { scenario, outcome } = useApp();
+function Marks({ sc, out }: { sc: Scenario; out: SimOutcome }) {
   const lines = useMemo(() => {
     const res: Array<{ pts: THREE.Vector3[]; locked: boolean; key: string }> = [];
     [0, 1].forEach((i) => {
-      wheelPaths(scenario.vehicles[i], outcome, i).forEach((path, j) => {
+      wheelPaths(sc.vehicles[i], out, i).forEach((path, j) => {
         if (path.length < 2) return;
-        res.push({
-          key: `${i}-${j}`,
-          locked: scenario.wheels[i][j].mode !== 'rolling',
-          pts: path.map((p) => new THREE.Vector3(p.x, p.y, 0.012)),
-        });
+        res.push({ key: `${i}-${j}`, locked: sc.wheels[i][j].mode !== 'rolling', pts: path.map((p) => new THREE.Vector3(p.x, p.y, 0.04)) });
       });
     });
     return res;
-  }, [scenario, outcome]);
+  }, [sc, out]);
   return (
     <>
       {lines.map((l) => (
@@ -129,10 +123,12 @@ function Marks() {
   );
 }
 
-function Ground() {
+/* ----------------------------- ground ----------------------------- */
+
+function GridGround() {
   return (
     <>
-      <mesh receiveShadow position={[0, 0, 0]}>
+      <mesh receiveShadow>
         <planeGeometry args={[400, 400]} />
         <meshStandardMaterial color="#5a5e66" roughness={0.95} />
       </mesh>
@@ -141,32 +137,122 @@ function Ground() {
   );
 }
 
+function SchemaGround() {
+  const E = 300;
+  const half = 3.5;
+  const walk = 3;
+  const rect = (x0: number, x1: number, y0: number, y1: number, z: number, color: string, key: string) => (
+    <mesh key={key} position={[(x0 + x1) / 2, (y0 + y1) / 2, z]} receiveShadow>
+      <planeGeometry args={[x1 - x0, y1 - y0]} />
+      <meshStandardMaterial color={color} roughness={0.95} />
+    </mesh>
+  );
+  const dashes: React.ReactElement[] = [];
+  for (let s = 9; s < 150; s += 9) {
+    for (const sg of [-1, 1]) {
+      dashes.push(rect(sg * s - 1.5, sg * s + 1.5, -0.07, 0.07, 0.03, '#e9e9e9', `dx${s}${sg}`));
+      dashes.push(rect(-0.07, 0.07, sg * s - 1.5, sg * s + 1.5, 0.03, '#e9e9e9', `dy${s}${sg}`));
+    }
+  }
+  return (
+    <>
+      {rect(-E, E, -E, E, 0, '#3b5a3c', 'grass')}
+      {rect(-E, E, -half - walk, half + walk, 0.01, '#8a8f96', 'swx')}
+      {rect(-half - walk, half + walk, -E, E, 0.011, '#8a8f96', 'swy')}
+      {rect(-E, E, -half, half, 0.02, '#43474d', 'rx')}
+      {rect(-half, half, -E, E, 0.021, '#43474d', 'ry')}
+      {dashes}
+    </>
+  );
+}
+
+function TileGround({ c }: { c: SimpleCase }) {
+  const src = TILE_SOURCES[c.basemap as 'osm' | 'satellite'];
+  const tiles = useMemo(() => tilesFor(c.site, src, { x0: -120, x1: 120, y0: -120, y1: 120 }, 4, 64), [c.site, src]);
+  return (
+    <>
+      <mesh position={[0, 0, -0.01]}>
+        <planeGeometry args={[600, 600]} />
+        <meshStandardMaterial color="#4b4f55" />
+      </mesh>
+      <Suspense fallback={null}>
+        {tiles.map((t) => (
+          <Tile key={t.key} url={t.url} x0={t.x0} x1={t.x1} y0={t.y0} y1={t.y1} />
+        ))}
+      </Suspense>
+    </>
+  );
+}
+
+function Tile({ url, x0, x1, y0, y1 }: { url: string; x0: number; x1: number; y0: number; y1: number }) {
+  const tex = useLoader(THREE.TextureLoader, url, (l) => l.setCrossOrigin('anonymous'));
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return (
+    <mesh position={[(x0 + x1) / 2, (y0 + y1) / 2, 0]} receiveShadow>
+      <planeGeometry args={[x1 - x0, y1 - y0]} />
+      <meshStandardMaterial map={tex} roughness={1} />
+    </mesh>
+  );
+}
+
+/* ----------------------------- scene ----------------------------- */
+
 export function Scene3D() {
-  const { scenario, outcome } = useApp();
-  const center = useMemo(() => {
-    const xs = [...scenario.poi, ...outcome.rest].map((p) => p.x);
-    const ys = [...scenario.poi, ...outcome.rest].map((p) => p.y);
-    return new THREE.Vector3((Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2, 0);
-  }, [scenario.poi, outcome.rest]);
-  const P = outcome.contactPoint;
+  const app = useApp();
+  const active = useActive();
+  const simple = app.mode === 'simple';
+  const replay = !simple || hasSolution(app);
+  const c = app.caseData;
+
+  const specs = useMemo((): Array<CarSpec | null> => {
+    if (replay && active) {
+      const { scenario: sc, outcome: out } = active;
+      return [0, 1].map((i) => {
+        let field: CrushField | null = null;
+        if (sc.layout) field = fieldFromDamage(sc.vehicles[i], sc.layout.damage[i]);
+        else if (out.status !== 'NO_CONTACT') {
+          const S = out.impact.S;
+          field = crushFieldFor(sc.vehicles[i], out.poi[i], out.contactPoint, i === 0 ? { x: -S.x, y: -S.y } : S, out.energy[i]);
+        }
+        return { v: sc.vehicles[i], field, staticPose: null };
+      });
+    }
+    return c.vehicles.map((cv) => {
+      const v = caseVehicleParams(cv);
+      if (!v || !cv.rest) return null;
+      const d = damageSpec(cv);
+      return { v, field: d ? fieldFromDamage(v, d) : null, staticPose: cv.rest };
+    });
+  }, [replay, active, c.vehicles]);
+
+  const pts = replay && active ? [...active.outcome.poi, ...active.outcome.rest] : c.vehicles.flatMap((v) => (v.rest ? [v.rest] : []));
+  if (c.impact && simple) pts.push({ ...c.impact, psi: 0 });
+  if (!pts.length) pts.push({ x: 0, y: 0, psi: 0 });
+  const xs = pts.map((p) => p.x);
+  const ys = pts.map((p) => p.y);
+  const center = new THREE.Vector3((Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2, 0);
+  const span = Math.max(22, Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
+  const basemap = simple ? c.basemap : 'none';
 
   return (
-    <Canvas shadows camera={{ position: [center.x - 9, center.y - 13, 10], up: [0, 0, 1], fov: 45, near: 0.1, far: 1000 }} data-testid="scene3d">
-      <color attach="background" args={['#1d2024']} />
-      <fog attach="fog" args={['#1d2024', 35, 90]} />
-      <hemisphereLight args={['#dfe8ff', '#45443e', 1.1]} />
-      <directionalLight position={[center.x + 15, center.y - 10, 25]} intensity={1.6} castShadow shadow-mapSize={[2048, 2048]}>
-        <orthographicCamera attach="shadow-camera" args={[-40, 40, 40, -40, 1, 100]} />
+    <Canvas shadows camera={{ position: [center.x - 0.45 * span, center.y - 0.75 * span, 0.6 * span], up: [0, 0, 1], fov: 45, near: 0.1, far: 1500 }} data-testid="scene3d">
+      <color attach="background" args={['#a9c2dc']} />
+      <fog attach="fog" args={['#a9c2dc', 80, 260]} />
+      <hemisphereLight args={['#eaf1ff', '#4a4a40', 1.5]} />
+      <ambientLight intensity={0.5} />
+      <directionalLight position={[center.x + 20, center.y - 14, 30]} intensity={1.8} castShadow shadow-mapSize={[2048, 2048]}>
+        <orthographicCamera attach="shadow-camera" args={[-50, 50, 50, -50, 1, 120]} />
       </directionalLight>
-      <Ground />
-      <Marks />
-      {scenario.evidence.rest.map((r, i) => r && <Ghost key={i} pose={r} v={scenario.vehicles[i]} />)}
-      <mesh position={[P.x, P.y, 0.05]}>
-        <cylinderGeometry args={[0.12, 0.12, 0.1, 16]} />
-        <meshBasicMaterial color="#ffd54a" />
-      </mesh>
-      <Car index={0} />
-      <Car index={1} />
+      {basemap === 'schema' ? <SchemaGround /> : basemap === 'osm' || basemap === 'satellite' ? <TileGround c={c} /> : <GridGround />}
+      {replay && active && <Marks sc={active.scenario} out={active.outcome} />}
+      {replay && active && active.scenario.evidence.rest.map((r, i) => r && <Ghost key={i} pose={r} v={active.scenario.vehicles[i]} />)}
+      {replay && active && (
+        <mesh position={[active.outcome.contactPoint.x, active.outcome.contactPoint.y, 0.05]} rotation={[Math.PI / 2, 0, 0]}>
+          <cylinderGeometry args={[0.15, 0.15, 0.1, 16]} />
+          <meshBasicMaterial color="#ffd54a" />
+        </mesh>
+      )}
+      {specs.map((s, i) => s && <Car key={`${i}-${replay}`} spec={s} index={i} />)}
       <OrbitControls target={center} makeDefault maxPolarAngle={Math.PI / 2 - 0.05} />
     </Canvas>
   );

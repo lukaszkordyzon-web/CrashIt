@@ -1,12 +1,17 @@
 /**
- * End-to-end check (Etap 3 acceptance): the browser app — CEM coordinator + Web Worker pool — must give
- * the same result as the Node evaluator for the same scenario and seed.
+ * End-to-end checks:
+ *  1. simple mode — a new case described through the wizard (models, wrecks, damage, impact, headings) becomes solvable;
+ *     the built-in example is solved in the browser and the report recovers the known speeds;
+ *  2. expert mode (Etap 3 acceptance) — the CEM coordinator + Web Worker pool give the same result as the Node evaluator
+ *     for the same scenario and seed.
+ * Map tiles are served by a local placeholder (no network needed).
  * Usage: pnpm e2e   (starts Vite itself; uses the pre-installed Chromium/Playwright)
  */
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { ParamSpace, runCem, SyncEvaluator } from '@crashit/cem-solver';
 import { presetSideImpact } from '@crashit/physics-core';
+import { DEMO_TRUTH } from '../src/simple/demo';
 import { createServer } from 'vite';
 
 const require = createRequire(import.meta.url);
@@ -30,8 +35,79 @@ try {
   const errors: string[] = [];
   page.on('pageerror', (e: Error) => errors.push(e.message));
   page.on('console', (m: { type(): string; text(): string }) => m.type() === 'error' && errors.push(m.text()));
+  const TILE = '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#e8e4dc"/></svg>';
+  await page.route(/tile\.openstreetmap|arcgisonline|nominatim/, (r: any) =>
+    r.request().url().includes('nominatim') ? r.fulfill({ json: [] }) : r.fulfill({ contentType: 'image/svg+xml', body: TILE }),
+  );
   await page.goto('http://localhost:5199', { waitUntil: 'networkidle' });
-  check(await page.locator('[data-testid=plan2d]').isVisible(), 'plan 2D rendered');
+  check(await page.locator('[data-testid=plan2d]').isVisible(), 'map rendered');
+  check(await page.locator('[data-testid=welcome]').isVisible(), 'welcome screen shown on first visit');
+  const state = () => page.evaluate(() => (window as unknown as { __crashit: { getState(): any } }).__crashit.getState());
+
+  // ---------- 1a. new case through the wizard ----------
+  await page.click('[data-testid=welcome-new]');
+  await page.click('[data-testid=step-vehicles]');
+  for (const [i, q, id] of [
+    [0, 'octavia', 'skoda-octavia-3'],
+    [1, 'yaris', 'toyota-yaris-4'],
+  ] as const) {
+    await page.locator(`[data-testid=vehicle${i}] input[aria-label="szukaj modelu"]`).fill(q);
+    await page.click(`[data-testid=vehicle${i}] [data-testid=model-${id}]`);
+  }
+  let st = await state();
+  check(st.caseData.vehicles.every((v: any) => v.modelId && v.rest), 'models picked from the database, wrecks placed on the map');
+  // drag wreck P2 by 3 m east
+  await page.click('[data-testid=step-wrecks]');
+  const wb = (await page.locator('[data-testid=wreck1]').boundingBox())!;
+  const x0 = st.caseData.vehicles[1].rest.x;
+  await page.mouse.move(wb.x + wb.width / 2, wb.y + wb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(wb.x + wb.width / 2 + 60, wb.y + wb.height / 2, { steps: 5 });
+  await page.mouse.up();
+  st = await state();
+  check(st.caseData.vehicles[1].rest.x > x0 + 0.5, `wreck dragged on the map (x ${x0.toFixed(1)} → ${st.caseData.vehicles[1].rest.x.toFixed(1)} m)`);
+  await page.click('[data-testid=step-damage]');
+  await page.click('[data-testid=damage0] [data-testid=zone-front-1]');
+  await page.click('[data-testid=damage1] [data-testid=zone-left-0]');
+  await page.click('[data-testid=damage1] [data-testid=zone-left-1]');
+  st = await state();
+  check(st.caseData.vehicles[1].damage?.face === 'left' && st.caseData.vehicles[1].damage.zones.length === 2, 'damage zones marked');
+  await page.click('[data-testid=step-impact]');
+  const pb = (await page.locator('[data-testid=plan2d]').boundingBox())!;
+  await page.mouse.click(pb.x + pb.width * 0.45, pb.y + pb.height * 0.55);
+  st = await state();
+  check(!!st.caseData.impact, 'impact point set by clicking the map');
+  for (const i of [0, 1]) {
+    const hb = (await page.locator(`[data-testid=heading${i}] circle`).boundingBox())!;
+    await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
+    await page.mouse.down();
+    await page.mouse.move(hb.x + hb.width / 2 - 10, hb.y + hb.height / 2 + 5, { steps: 3 });
+    await page.mouse.up();
+  }
+  st = await state();
+  check(st.caseData.vehicles.every((v: any) => v.heading !== null), 'directions of travel set with the map handles');
+  await page.click('[data-testid=step-result]');
+  check(await page.locator('[data-testid=solve]').isVisible(), 'complete case is ready to compute');
+  check(st.built !== null && st.built.scenario.unknowns.length === 10, 'physics scenario built from the case');
+
+  // ---------- 1b. example case solved in the browser ----------
+  await page.click('[data-testid=step-place]');
+  page.once('dialog', (d: any) => d.accept());
+  await page.click('text=★ Wczytaj przykład');
+  await page.click('[data-testid=solve]');
+  await page.waitForSelector('[data-testid=report]', { timeout: 180_000 });
+  st = await state();
+  const v1 = st.caseValues.v1 * 3.6;
+  const v2 = st.caseValues.v2 * 3.6;
+  const m1 = st.solver.posterior.marginals.find((m: any) => m.key === 'v1');
+  check(Math.abs(v1 - DEMO_TRUTH.v1 * 3.6) < 6 && Math.abs(v2 - DEMO_TRUTH.v2 * 3.6) < 6, `example: speeds recovered (${v1.toFixed(0)} / ${v2.toFixed(0)} km/h, true 52 / 31)`);
+  check(m1.q05 <= DEMO_TRUTH.v1 && DEMO_TRUTH.v1 <= m1.q95, `example: true v1 inside the reported P5–P95 (${(m1.q05 * 3.6).toFixed(0)}–${(m1.q95 * 3.6).toFixed(0)} km/h)`);
+  check(await page.locator('[data-testid=hero0]').innerText().then((t: string) => /km\/h/.test(t)), 'report shows speeds');
+
+  // ---------- 2. expert mode: browser = Node ----------
+  await page.click('[data-testid=mode-expert]');
+  await page.selectOption('select[aria-label=scenariusz]', 'side');
+  await page.waitForTimeout(200);
 
   const setField = async (label: string, v: number) => {
     const input = page.locator('label.field', { hasText: label }).locator('input');

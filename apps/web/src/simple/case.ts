@@ -1,0 +1,299 @@
+import {
+  crash3Energy,
+  type DamageSpec,
+  eesFromEnergy,
+  type Face,
+  faceLength,
+  NEUTRAL_VALUES,
+  type ParamSpec,
+  type ParamValues,
+  type Pose,
+  type Scenario,
+  type Vec2,
+  type WheelConfig,
+} from '@crashit/physics-core';
+import { findModel, modelLabel, stiffnessFor, toVehicleParams } from '@crashit/vehicle-db';
+
+/* ------------------------------------------------------------------ *
+ * "Case" = what a non-expert user describes. Everything else derives. *
+ * ------------------------------------------------------------------ */
+
+export type Surface = 'dry' | 'wet' | 'snow' | 'ice' | 'gravel';
+export const SURFACES: Record<Surface, { label: string; mu: number; sigma: number }> = {
+  dry: { label: 'sucha', mu: 0.8, sigma: 0.07 },
+  wet: { label: 'mokra', mu: 0.55, sigma: 0.08 },
+  snow: { label: 'śnieg', mu: 0.25, sigma: 0.06 },
+  ice: { label: 'lód', mu: 0.12, sigma: 0.04 },
+  gravel: { label: 'szuter', mu: 0.55, sigma: 0.1 },
+};
+
+export type Braking = 'none' | 'abs' | 'locked';
+export const BRAKING: Record<Braking, string> = {
+  none: 'nie hamował',
+  abs: 'hamował (ABS)',
+  locked: 'hamował z blokadą kół',
+};
+
+export type Severity = 'light' | 'medium' | 'heavy' | 'severe';
+export const SEVERITY: Record<Severity, { label: string; hint: string; depth: number }> = {
+  light: { label: 'lekkie', hint: 'wgniecenia, zarysowania, pęknięty zderzak (do ~10 cm)', depth: 0.08 },
+  medium: { label: 'średnie', hint: 'zgnieciony zderzak i błotnik / drzwi (~20–30 cm)', depth: 0.22 },
+  heavy: { label: 'poważne', hint: 'głęboko wgnieciona strefa, uszkodzone koło (~40 cm)', depth: 0.4 },
+  severe: { label: 'bardzo poważne', hint: 'zgniot sięga kabiny / osi (60 cm i więcej)', depth: 0.65 },
+};
+
+export type HeadingCertainty = 'exact' | 'approx' | 'rough';
+export const HEADING_CERTAINTY: Record<HeadingCertainty, { label: string; sigmaDeg: number }> = {
+  exact: { label: 'pewny (znany pas ruchu)', sigmaDeg: 3 },
+  approx: { label: 'mniej więcej', sigmaDeg: 10 },
+  rough: { label: 'tylko ogólny kierunek', sigmaDeg: 25 },
+};
+
+/** Zones per face: front/rear = [left, centre, right]; sides = [front, centre, rear]. */
+export const ZONE_LABELS: Record<Face, [string, string, string]> = {
+  front: ['lewa', 'środek', 'prawa'],
+  rear: ['lewa', 'środek', 'prawa'],
+  left: ['przód', 'środek', 'tył'],
+  right: ['przód', 'środek', 'tył'],
+};
+export const FACE_LABEL: Record<Face, string> = { front: 'przód', rear: 'tył', left: 'lewy bok', right: 'prawy bok' };
+
+export interface CaseDamage {
+  face: Face;
+  zones: number[];
+  severity: Severity;
+}
+
+export interface CaseVehicle {
+  modelId: string | null;
+  /** Occupants + load [kg] (driver included). */
+  extraMass: number;
+  /** Final rest pose of the wreck (local metres). */
+  rest: Pose | null;
+  damage: CaseDamage | null;
+  /** Direction of travel at impact [rad]; null = not set. */
+  heading: number | null;
+  headingCertainty: HeadingCertainty;
+  braking: Braking;
+  stationary: boolean;
+  /** Braking marks before the impact [m] (0 = none). */
+  skidBefore: number;
+}
+
+export type Basemap = 'osm' | 'satellite' | 'schema' | 'none';
+
+export interface SimpleCase {
+  title: string;
+  site: { lat: number; lon: number; label: string };
+  basemap: Basemap;
+  vehicles: [CaseVehicle, CaseVehicle];
+  impact: Vec2 | null;
+  /** Radius of the impact region [m] — how sure the user is about the impact location. */
+  impactRadius: number;
+  surface: Surface;
+}
+
+export const emptyVehicle = (): CaseVehicle => ({
+  modelId: null,
+  extraMass: 75,
+  rest: null,
+  damage: null,
+  heading: null,
+  headingCertainty: 'approx',
+  braking: 'abs',
+  stationary: false,
+  skidBefore: 0,
+});
+
+export const emptyCase = (): SimpleCase => ({
+  title: 'Nowa sprawa',
+  site: { lat: 52.2297, lon: 21.0122, label: 'Warszawa' },
+  basemap: 'osm',
+  vehicles: [emptyVehicle(), emptyVehicle()],
+  impact: null,
+  impactRadius: 2,
+  surface: 'dry',
+});
+
+/* ------------------------------ readiness ------------------------------ */
+
+export type StepId = 'place' | 'vehicles' | 'wrecks' | 'damage' | 'impact' | 'conditions' | 'result';
+
+export function missingFor(c: SimpleCase): Array<{ step: StepId; text: string }> {
+  const out: Array<{ step: StepId; text: string }> = [];
+  c.vehicles.forEach((v, i) => {
+    const P = `P${i + 1}`;
+    if (!v.modelId) out.push({ step: 'vehicles', text: `wybierz model pojazdu ${P}` });
+    if (!v.rest) out.push({ step: 'wrecks', text: `ustaw wrak ${P} na mapie` });
+    if (!v.damage || v.damage.zones.length === 0) out.push({ step: 'damage', text: `zaznacz uszkodzenia ${P}` });
+    if (v.heading === null) out.push({ step: 'impact', text: `wskaż, skąd jechał ${P}` });
+  });
+  if (!c.impact) out.push({ step: 'impact', text: 'wskaż miejsce zderzenia' });
+  return out;
+}
+
+/* ------------------------- case → physics scenario ------------------------- */
+
+/** Damage zones → physics damage spec (body-frame centre, width, depth). */
+export function damageSpec(c: CaseVehicle): DamageSpec | null {
+  const model = c.modelId ? findModel(c.modelId) : undefined;
+  if (!model || !c.damage || c.damage.zones.length === 0) return null;
+  const vp = toVehicleParams(model, c.extraMass, c.damage.face);
+  const len = faceLength(vp, c.damage.face);
+  const zone = len / 3;
+  // Zone index → along-face coordinate: front/rear zones run left→right (body y: + → −),
+  // side zones run front→rear (body x: + → −).
+  const zs = [...c.damage.zones].sort();
+  const centerIdx = (zs[0] + zs[zs.length - 1]) / 2;
+  let center = (1 - centerIdx) * zone;
+  if (c.damage.face === 'left' || c.damage.face === 'right') {
+    // shift so that the side centre sits at the middle of the body length (in CoG coordinates)
+    center += vp.lf + vp.frontOverhang - vp.length / 2;
+  }
+  return { face: c.damage.face, center, width: zs.length * zone, depth: SEVERITY[c.damage.severity].depth };
+}
+
+/** EES [m/s] implied by the marked damage (CRASH3, uniform crush over the zone). */
+export function damageEes(c: CaseVehicle): number | null {
+  const d = damageSpec(c);
+  const model = c.modelId ? findModel(c.modelId) : undefined;
+  if (!d || !model || !c.damage) return null;
+  const { A, B } = stiffnessFor(model, d.face);
+  const E = crash3Energy([d.depth, d.depth], d.width, A, B);
+  return eesFromEnergy(E, model.mass + c.extraMass);
+}
+
+/** Wheel states from braking + heavy damage near a wheel (damaged wheel assumed blocked). */
+export function wheelsFor(c: CaseVehicle): WheelConfig[] {
+  const base: WheelConfig =
+    c.braking === 'abs'
+      ? { mode: 'braked', brakeFactor: 0.85, steer: 0, muFactor: 1 }
+      : c.braking === 'locked'
+        ? { mode: 'locked', brakeFactor: 1, steer: 0, muFactor: 1 }
+        : { mode: 'rolling', brakeFactor: 0, steer: 0, muFactor: 1 };
+  const w = [0, 1, 2, 3].map(() => ({ ...base }));
+  const d = c.damage;
+  if (d && (d.severity === 'heavy' || d.severity === 'severe')) {
+    // FL, FR, RL, RR
+    const near: Record<Face, Array<[number, number]>> = {
+      front: [[0, 0], [2, 1]],
+      rear: [[0, 2], [2, 3]],
+      left: [[0, 0], [2, 2]],
+      right: [[0, 1], [2, 3]],
+    };
+    for (const [zone, wheel] of near[d.face]) {
+      if (d.zones.includes(zone)) w[wheel] = { mode: 'locked', brakeFactor: 1, steer: 0, muFactor: 1.2 };
+    }
+  }
+  return w;
+}
+
+const D2R = Math.PI / 180;
+
+/** Vehicles + impact layout as soon as models, damage, impact point and headings are known (no wrecks needed). */
+export function layoutPreview(c: SimpleCase): { vehicles: Scenario['vehicles']; layout: NonNullable<Scenario['layout']> } | null {
+  if (!c.impact || c.vehicles.some((v) => !v.modelId || !v.damage || v.damage.zones.length === 0 || v.heading === null)) return null;
+  const vehicles = c.vehicles.map((v) => {
+    const p = toVehicleParams(findModel(v.modelId!)!, v.extraMass, v.damage!.face);
+    p.damageWidth = damageSpec(v)!.width;
+    return p;
+  }) as Scenario['vehicles'];
+  return {
+    vehicles,
+    layout: { point: c.impact, heading: c.vehicles.map((v) => v.heading!) as [number, number], damage: c.vehicles.map((v) => damageSpec(v)!) as [DamageSpec, DamageSpec] },
+  };
+}
+
+/** Vehicle params for drawing a case vehicle (any time a model is chosen). */
+export function caseVehicleParams(v: CaseVehicle) {
+  const m = v.modelId ? findModel(v.modelId) : undefined;
+  if (!m) return null;
+  const p = toVehicleParams(m, v.extraMass, v.damage?.face ?? 'front');
+  const d = damageSpec(v);
+  if (d) p.damageWidth = d.width;
+  return p;
+}
+
+export interface BuildResult {
+  scenario: Scenario;
+  /** Nominal (prior) EES from the marked damage [m/s]. */
+  ees: [number, number];
+}
+
+/** Build a full physics scenario from a complete case. Returns null when the case is incomplete. */
+export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): BuildResult | null {
+  if (missingFor(c).length) return null;
+  const models = c.vehicles.map((v) => findModel(v.modelId!)!);
+  const { vehicles, layout } = layoutPreview(c)!;
+  const ees = c.vehicles.map((v) => damageEes(v)!) as [number, number];
+  const surface = SURFACES[c.surface];
+
+  const vBounds = (v: CaseVehicle): [number, number] => (v.stationary ? [0, 1.5] : [0.5, 45]);
+  const hs = c.vehicles.map((v) => HEADING_CERTAINTY[v.headingCertainty].sigmaDeg * D2R);
+  const r = Math.max(0.3, c.impactRadius);
+  const unknowns: ParamSpec[] = [
+    { key: 'v1', lo: vBounds(c.vehicles[0])[0], hi: vBounds(c.vehicles[0])[1] },
+    { key: 'v2', lo: vBounds(c.vehicles[1])[0], hi: vBounds(c.vehicles[1])[1] },
+    { key: 'impactDx', lo: -r, hi: r },
+    { key: 'impactDy', lo: -r, hi: r },
+    { key: 'psi1Off', lo: -2.5 * hs[0], hi: 2.5 * hs[0], prior: { mean: 0, sigma: hs[0] } },
+    { key: 'psi2Off', lo: -2.5 * hs[1], hi: 2.5 * hs[1], prior: { mean: 0, sigma: hs[1] } },
+    { key: 'contactAngle', lo: -0.26, hi: 0.26 },
+    { key: 'e', lo: 0, hi: 0.3 },
+    { key: 'muC', lo: 0.2, hi: 0.8 },
+    {
+      key: 'muRoad',
+      lo: Math.max(0.05, surface.mu - 3 * surface.sigma),
+      hi: Math.min(1.1, surface.mu + 3 * surface.sigma),
+      prior: { mean: surface.mu, sigma: surface.sigma },
+    },
+  ];
+
+  const pv: ParamValues = {
+    ...NEUTRAL_VALUES,
+    v1: c.vehicles[0].stationary ? 0 : 50 / 3.6,
+    v2: c.vehicles[1].stationary ? 0 : 40 / 3.6,
+    muRoad: surface.mu,
+    ...values,
+  };
+
+  const sc: Scenario = {
+    name: c.title,
+    description: `${modelLabel(models[0])} i ${modelLabel(models[1])} — ${c.site.label}`,
+    vehicles,
+    wheels: c.vehicles.map(wheelsFor) as Scenario['wheels'],
+    poi: [
+      { x: 0, y: 0, psi: 0 },
+      { x: 0, y: 0, psi: 0 },
+    ],
+    contact: { point: c.impact!, angle: 0 },
+    layout,
+    values: pv,
+    unknowns,
+    evidence: {
+      rest: c.vehicles.map((v) => ({ ...v.rest!, sigmaPos: 0.4, sigmaPsi: 6 * D2R, unwrapped: false })) as Scenario['evidence']['rest'],
+      ees: ees.map((e) => ({ value: e, sigma: Math.max(2, 0.3 * e) })) as Scenario['evidence']['ees'],
+      pdof: [null, null],
+    },
+    sim: { dt: 0.004, tMax: 15 },
+  };
+  return { scenario: sc, ees };
+}
+
+export const mergeValues = (base: ParamValues, keys: ParamSpec[], src: ParamValues): ParamValues => {
+  const out = { ...base };
+  keys.forEach((k) => (out[k.key] = src[k.key]));
+  return out;
+};
+
+export const vehicleName = (c: CaseVehicle, i: number): string => {
+  const m = c.modelId ? findModel(c.modelId) : undefined;
+  return m ? modelLabel(m) : `Pojazd ${i + 1}`;
+};
+
+export const faceLengthOf = (c: CaseVehicle, face: Face): number => {
+  const m = c.modelId ? findModel(c.modelId) : undefined;
+  return m ? (face === 'front' || face === 'rear' ? m.width : m.length) : 1;
+};
+
+export { modelLabel };

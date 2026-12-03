@@ -1,8 +1,10 @@
 import { type CemProgress, type CemResult, type Posterior } from '@crashit/cem-solver';
-import { presetSideImpact, type Scenario, simulate, type SimOutcome } from '@crashit/physics-core';
+import { type ParamValues, presetSideImpact, type Scenario, simulate, type SimOutcome } from '@crashit/physics-core';
 import { create } from 'zustand';
+import { buildScenario, emptyCase, type SimpleCase, type StepId } from './simple/case';
 
 export type View = '2d' | '3d';
+export type Mode = 'simple' | 'expert';
 
 export interface SolverState {
   running: boolean;
@@ -11,17 +13,41 @@ export interface SolverState {
   posterior: Posterior | null;
   error: string | null;
   elapsed: number;
-  /** Scenario changed after the result was computed. */
+  /** Scenario/case changed after the result was computed. */
   stale: boolean;
 }
 
-interface AppState {
+export interface Built {
   scenario: Scenario;
   outcome: SimOutcome;
+  /** EES implied by the marked damage [m/s]. */
+  ees: [number, number];
+}
+
+interface AppState {
+  mode: Mode;
+  // simple mode
+  caseData: SimpleCase;
+  step: StepId;
+  /** Solved parameter values for the case (null = not solved yet). */
+  caseValues: ParamValues | null;
+  built: Built | null;
+  welcome: boolean;
+  // expert mode
+  scenario: Scenario;
+  outcome: SimOutcome;
+  // shared
   view: View;
   time: number;
   playing: boolean;
   solver: SolverState;
+
+  setMode: (m: Mode) => void;
+  setStep: (s: StepId) => void;
+  setCase: (c: SimpleCase, values?: ParamValues | null) => void;
+  updateCase: (fn: (draft: SimpleCase) => void) => void;
+  applyCaseSolution: (values: ParamValues) => void;
+  setWelcome: (w: boolean) => void;
   setScenario: (sc: Scenario, keepResult?: boolean) => void;
   update: (fn: (draft: Scenario) => void) => void;
   setView: (v: View) => void;
@@ -32,20 +58,67 @@ interface AppState {
 
 export const RECORD_DT = 0.02;
 export const PRE_IMPACT_T = 1.0;
+const STORAGE_KEY = 'crashit.case.v1';
 
 const run = (sc: Scenario) => simulate(sc, sc.values, { recordDt: RECORD_DT, dt: Math.min(sc.sim.dt, 0.002) });
 
+function build(c: SimpleCase, values: ParamValues | null): Built | null {
+  const b = buildScenario(c, values ?? undefined);
+  return b ? { scenario: b.scenario, outcome: run(b.scenario), ees: b.ees } : null;
+}
+
 const emptySolver: SolverState = { running: false, history: [], result: null, posterior: null, error: null, elapsed: 0, stale: false };
 
-const initial = presetSideImpact();
+function loadSaved(): { caseData: SimpleCase; caseValues: ParamValues | null; step: StepId } | null {
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(STORAGE_KEY) : null;
+    return raw ? JSON.parse(raw) : null;
+  } catch {
+    return null;
+  }
+}
+
+const saved = loadSaved();
+const initialCase = saved?.caseData ?? emptyCase();
+const initialExpert = presetSideImpact();
 
 export const useApp = create<AppState>((set, get) => ({
-  scenario: initial,
-  outcome: run(initial),
+  mode: 'simple',
+  caseData: initialCase,
+  step: saved?.step ?? 'place',
+  caseValues: saved?.caseValues ?? null,
+  built: build(initialCase, saved?.caseValues ?? null),
+  welcome: !saved,
+  scenario: initialExpert,
+  outcome: run(initialExpert),
   view: '2d',
   time: -PRE_IMPACT_T,
   playing: false,
   solver: emptySolver,
+
+  setMode: (mode) => {
+    const st = get();
+    if (mode === 'expert' && st.built) {
+      set({ mode, scenario: st.built.scenario, outcome: st.built.outcome });
+    } else set({ mode });
+  },
+  setStep: (step) => set({ step }),
+  setCase: (c, values = null) => set({ caseData: c, caseValues: values, built: build(c, values), solver: emptySolver, time: -PRE_IMPACT_T, playing: false }),
+  updateCase: (fn) => {
+    const c = structuredClone(get().caseData);
+    fn(c);
+    const st = get();
+    set({
+      caseData: c,
+      built: build(c, st.caseValues),
+      solver: st.solver.result ? { ...st.solver, stale: true } : st.solver,
+    });
+  },
+  applyCaseSolution: (values) => {
+    const c = get().caseData;
+    set({ caseValues: values, built: build(c, values), time: -PRE_IMPACT_T });
+  },
+  setWelcome: (welcome) => set({ welcome }),
   setScenario: (sc, keepResult = false) =>
     set({
       scenario: sc,
@@ -63,6 +136,34 @@ export const useApp = create<AppState>((set, get) => ({
   setPlaying: (playing) => set({ playing }),
   setSolver: (s) => set({ solver: { ...get().solver, ...s } }),
 }));
+
+// Autosave the user's case in the browser.
+useApp.subscribe((st, prev) => {
+  if (st.caseData !== prev.caseData || st.caseValues !== prev.caseValues || st.step !== prev.step) {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({ caseData: st.caseData, caseValues: st.caseValues, step: st.step }));
+    } catch {
+      /* storage unavailable */
+    }
+  }
+});
+
+/** Scenario/outcome currently shown (simple: built from the case; expert: edited scenario). */
+export function useActive(): { scenario: Scenario; outcome: SimOutcome } | null {
+  const mode = useApp((s) => s.mode);
+  const built = useApp((s) => s.built);
+  const scenario = useApp((s) => s.scenario);
+  const outcome = useApp((s) => s.outcome);
+  return mode === 'simple' ? built : { scenario, outcome };
+}
+
+export function getActive(): { scenario: Scenario; outcome: SimOutcome } | null {
+  const s = useApp.getState();
+  return s.mode === 'simple' ? s.built : { scenario: s.scenario, outcome: s.outcome };
+}
+
+/** Whether the (simple-mode) case has a computed solution to replay. */
+export const hasSolution = (s: AppState) => (s.mode === 'expert' ? true : !!s.caseValues && !!s.built);
 
 /** Total replay duration [s] (after impact). */
 export const replayEnd = (o: SimOutcome) => {

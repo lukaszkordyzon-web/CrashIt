@@ -1,128 +1,192 @@
 import { PRESETS, type Scenario } from '@crashit/physics-core';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
+import { VEH_COLORS } from './colors';
 import { Tabs } from './components/fields';
 import { EvidenceEditor } from './editor/EvidenceEditor';
 import { GeometryEditor } from './editor/GeometryEditor';
 import { ParamsEditor } from './editor/ParamsEditor';
 import { VehiclesEditor } from './editor/VehiclesEditor';
+import { MapPlan } from './map/MapPlan';
 import { speedAt } from './playback';
+import { emptyCase, type SimpleCase } from './simple/case';
+import { Welcome } from './simple/Welcome';
+import { Wizard } from './simple/Wizard';
 import { SolverPanel } from './solver/SolverPanel';
-import { PRE_IMPACT_T, replayEnd, useApp } from './store';
+import { getActive, hasSolution, PRE_IMPACT_T, replayEnd, useActive, useApp } from './store';
 import { Telemetry } from './telemetry/Telemetry';
-import { PlanView } from './ui-2d/PlanView';
-import { VEH_COLORS } from './colors';
 
 const Scene3D = lazy(() => import('./ui-3d/Scene3D').then((m) => ({ default: m.Scene3D })));
 
 type EditorTab = 'params' | 'evidence' | 'geometry' | 'vehicles';
 
-export function App() {
-  const { scenario, setScenario, view, setView } = useApp();
-  const [tab, setTab] = useState<EditorTab>('params');
-  const fileRef = useRef<HTMLInputElement>(null);
+function download(name: string, data: unknown) {
+  const blob = new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `${name.replace(/[^\p{L}\d]+/gu, '_')}.json`;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
 
-  const save = () => {
-    const blob = new Blob([JSON.stringify(scenario, null, 2)], { type: 'application/json' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = `${scenario.name.replace(/[^\p{L}\d]+/gu, '_')}.json`;
-    a.click();
-    URL.revokeObjectURL(a.href);
-  };
+export function App() {
+  const app = useApp();
+  const { mode, setMode, scenario, setScenario, caseData, setCase, welcome } = app;
+  const fileRef = useRef<HTMLInputElement>(null);
+  const simple = mode === 'simple';
+
+  const save = () => (simple ? download(caseData.title, { kind: 'crashit-case', version: 1, case: caseData, values: app.caseValues }) : download(scenario.name, scenario));
   const load = async (f: File) => {
     try {
-      setScenario(JSON.parse(await f.text()) as Scenario);
+      const data = JSON.parse(await f.text());
+      if (data.kind === 'crashit-case') {
+        setCase(data.case as SimpleCase, data.values ?? null);
+        setMode('simple');
+      } else {
+        setScenario(data as Scenario);
+        setMode('expert');
+      }
     } catch (e) {
-      alert(`Nie można wczytać scenariusza: ${e}`);
+      alert(`Nie można wczytać pliku: ${e}`);
     }
   };
 
   return (
-    <div className="app">
+    <div className={`app ${simple ? 'simple' : 'expert'}`}>
       <header className="top">
         <div className="brand">
-          Crash<b>It</b> <span className="muted">· rekonstrukcja wypadków · Kudlich–Slibar + RK4 + CEM</span>
+          Crash<b>It</b> <span className="muted">· {simple ? caseData.title : 'rekonstrukcja wypadków · Kudlich–Slibar + RK4 + CEM'}</span>
         </div>
         <div className="row">
-          <select
-            aria-label="scenariusz"
-            value={PRESETS.find((p) => p.make().name === scenario.name)?.id ?? ''}
-            onChange={(e) => {
-              const p = PRESETS.find((q) => q.id === e.target.value);
-              if (p) setScenario(p.make());
-            }}
-          >
-            <option value="" disabled>
-              {scenario.name}
-            </option>
-            {PRESETS.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.make().name}
+          {!simple && (
+            <select
+              aria-label="scenariusz"
+              value={PRESETS.find((p) => p.make().name === scenario.name)?.id ?? ''}
+              onChange={(e) => {
+                const p = PRESETS.find((q) => q.id === e.target.value);
+                if (p) setScenario(p.make());
+              }}
+            >
+              <option value="" disabled>
+                {scenario.name}
               </option>
-            ))}
-          </select>
-          <button onClick={save}>Zapisz JSON</button>
-          <button onClick={() => fileRef.current?.click()}>Wczytaj JSON</button>
+              {PRESETS.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.make().name}
+                </option>
+              ))}
+            </select>
+          )}
+          {simple && (
+            <button
+              onClick={() => {
+                if (confirm('Rozpocząć nową, pustą sprawę? Obecna zostanie zastąpiona.')) {
+                  setCase(emptyCase());
+                  app.setStep('place');
+                }
+              }}
+            >
+              Nowa sprawa
+            </button>
+          )}
+          <button onClick={save}>Zapisz</button>
+          <button onClick={() => fileRef.current?.click()}>Wczytaj</button>
           <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={(e) => e.target.files?.[0] && load(e.target.files[0])} />
+          <div className="mode-toggle" role="group" aria-label="tryb">
+            <button className={simple ? 'on' : ''} onClick={() => setMode('simple')} data-testid="mode-simple">
+              Prosty
+            </button>
+            <button className={!simple ? 'on' : ''} onClick={() => setMode('expert')} data-testid="mode-expert">
+              Ekspert
+            </button>
+          </div>
         </div>
       </header>
 
-      <aside className="left">
-        <Tabs<EditorTab>
-          value={tab}
-          onChange={setTab}
-          tabs={[
-            ['params', 'Parametry'],
-            ['evidence', 'Dowody'],
-            ['geometry', 'Geometria'],
-            ['vehicles', 'Pojazdy'],
-          ]}
-        />
-        <div className="scroll">
-          {scenario.description && <p className="desc">{scenario.description}</p>}
-          {tab === 'params' && <ParamsEditor />}
-          {tab === 'evidence' && <EvidenceEditor />}
-          {tab === 'geometry' && <GeometryEditor />}
-          {tab === 'vehicles' && <VehiclesEditor />}
-        </div>
-      </aside>
+      {simple ? (
+        <aside className="left">
+          <Wizard />
+        </aside>
+      ) : (
+        <ExpertLeft />
+      )}
 
       <main className="center">
-        <div className="view-head">
-          <Tabs
-            value={view}
-            onChange={setView}
-            tabs={[
-              ['2d', 'Plan 2D'],
-              ['3d', 'Widok 3D'],
-            ]}
-          />
-        </div>
-        <div className="view">
-          {view === '2d' ? (
-            <PlanView />
-          ) : (
-            <Suspense fallback={<div className="loading">Ładowanie sceny 3D…</div>}>
-              <Scene3D key={scenario.name} />
-            </Suspense>
-          )}
-        </div>
-        <Timeline />
+        <Views />
       </main>
 
-      <aside className="right">
-        <div className="scroll">
-          <SolverPanel />
-          <Telemetry />
-        </div>
-      </aside>
+      {!simple && (
+        <aside className="right">
+          <div className="scroll">
+            <SolverPanel />
+            <Telemetry />
+          </div>
+        </aside>
+      )}
+      {simple && welcome && <Welcome />}
     </div>
   );
 }
 
+function ExpertLeft() {
+  const { scenario } = useApp();
+  const [tab, setTab] = useState<EditorTab>('params');
+  return (
+    <aside className="left">
+      <Tabs<EditorTab>
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          ['params', 'Parametry'],
+          ['evidence', 'Dowody'],
+          ['geometry', 'Geometria'],
+          ['vehicles', 'Pojazdy'],
+        ]}
+      />
+      <div className="scroll">
+        {scenario.description && <p className="desc">{scenario.description}</p>}
+        {tab === 'params' && <ParamsEditor />}
+        {tab === 'evidence' && <EvidenceEditor />}
+        {tab === 'geometry' && <GeometryEditor />}
+        {tab === 'vehicles' && <VehiclesEditor />}
+      </div>
+    </aside>
+  );
+}
+
+function Views() {
+  const app = useApp();
+  const { view, setView, mode } = app;
+  const solved = hasSolution(app);
+  const showTimeline = mode === 'expert' || (solved && app.step === 'result');
+  return (
+    <>
+      <div className="view-head">
+        <Tabs
+          value={view}
+          onChange={setView}
+          tabs={[
+            ['2d', mode === 'simple' ? 'Mapa' : 'Plan 2D'],
+            ['3d', 'Widok 3D'],
+          ]}
+        />
+      </div>
+      <div className="view">
+        {view === '2d' ? (
+          <MapPlan />
+        ) : (
+          <Suspense fallback={<div className="loading">Ładowanie sceny 3D…</div>}>
+            <Scene3D key={mode === 'simple' ? `${app.caseData.title}|${solved}` : app.scenario.name} />
+          </Suspense>
+        )}
+      </div>
+      {showTimeline && <Timeline />}
+    </>
+  );
+}
+
 function Timeline() {
-  const { scenario, outcome, time, setTime, playing, setPlaying } = useApp();
-  const end = replayEnd(outcome);
+  const { time, setTime, playing, setPlaying } = useApp();
+  const active = useActive();
   const raf = useRef(0);
 
   useEffect(() => {
@@ -130,10 +194,13 @@ function Timeline() {
     let last = performance.now();
     const tick = (now: number) => {
       const st = useApp.getState();
+      const act = getActive();
+      if (!act) return;
+      const end = replayEnd(act.outcome);
       const t = st.time + (now - last) / 1000;
       last = now;
-      if (t >= replayEnd(st.outcome)) {
-        st.setTime(replayEnd(st.outcome));
+      if (t >= end) {
+        st.setTime(end);
         st.setPlaying(false);
         return;
       }
@@ -143,6 +210,10 @@ function Timeline() {
     raf.current = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf.current);
   }, [playing]);
+
+  if (!active) return null;
+  const { scenario, outcome } = active;
+  const end = replayEnd(outcome);
 
   return (
     <div className="timeline">

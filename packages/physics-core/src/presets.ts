@@ -15,6 +15,10 @@ export const NEUTRAL_VALUES: ParamValues = {
   e: 0.1,
   muC: 0.5,
   muRoad: 0.8,
+  impactDx: 0,
+  impactDy: 0,
+  psi1Off: 0,
+  psi2Off: 0,
 };
 
 const STD_UNKNOWNS: ParamSpec[] = [

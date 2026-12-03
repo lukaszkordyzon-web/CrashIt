@@ -5,13 +5,31 @@ impulsowy model zderzenia Kudlich–Slibar, ruch powypadkowy RK4 z kołem Kamma,
 energia zgniotu CRASH3/EES oraz solver odwrotny metodą entropii krzyżowej (CEM)
 z oceną niepewności (ważenie istotności). Wizualizacja: React + Three.js (deformacje parametryczne).
 
+## Dwa tryby
+
+**Prosty** (domyślny) — kreator dla każdego, kto chce sprawdzić, jak mógł przebiegać wypadek:
+
+1. **Miejsce** — wyszukiwanie adresu, podkład: mapa OSM, zdjęcie satelitarne, schemat skrzyżowania (offline) lub siatka.
+2. **Pojazdy** — baza ~40 popularnych modeli (wymiary, masa, kształt nadwozia) + osoby/bagaż.
+3. **Wraki** — przeciąganie i obracanie realistycznych sylwetek tam, gdzie pojazdy się zatrzymały.
+4. **Uszkodzenia** — 12 stref na schemacie auta + głębokość → szacunek EES (CRASH3).
+5. **Zderzenie** — kliknięcie miejsca zderzenia (z promieniem niepewności) i strzałki „skąd jechał”.
+6. **Warunki** — nawierzchnia (przyczepność z rozrzutem), hamowanie, ślady przed zderzeniem.
+7. **Wynik** — CEM w Web Workerach; raport: prędkości z przedziałem P5–P95, prędkość przed hamowaniem,
+   opis przebiegu, Δv, EES, kierunek uderzenia, ocena dopasowania; odtwarzanie na mapie i w 3D.
+
+Sprawa zapisuje się automatycznie w przeglądarce (localStorage) i do pliku JSON.
+
+**Ekspert** — pełny dostęp do scenariusza wygenerowanego z kreatora (lub scenariuszy referencyjnych):
+niewiadome i zakresy, σ dowodów, koła, geometria, zbieżność CEM, rozkłady a posteriori, korelacje, bilans energii.
+
 ## Uruchomienie
 
 ```bash
 pnpm install
 pnpm dev          # aplikacja: http://localhost:5173
 pnpm test         # testy jednostkowe i walidacyjne (Vitest)
-pnpm e2e          # test end-to-end w Chromium: UI (Web Workery) = wynik Node
+pnpm e2e          # E2E w Chromium: kreator, przykład (odzyskane prędkości), UI (Web Workery) = wynik Node
 pnpm typecheck
 pnpm solve side --seed 42   # CEM z wiersza poleceń (side | frontal | rear | plik.json)
 ```
@@ -23,7 +41,8 @@ pnpm solve side --seed 42   # CEM z wiersza poleceń (side | frontal | rear | pl
 | `packages/physics-core` | czysta fizyka (zero zależności): impuls Kudlich–Slibar, RK4 3-DOF + opony/Kamm, CRASH3/EES, scenariusze referencyjne |
 | `packages/cem-solver` | PRNG z seedem, transformacja logit, funkcja kosztu J (χ², Huber, kary), CEM, posterior (IS), CLI |
 | `packages/worker` | Web Worker + `WorkerPool` (implementuje `Evaluator`; wynik niezależny od liczby workerów) |
-| `apps/web` | UI: edytor scenariusza, plan 2D, widok 3D z deformacją (vertex displacement), telemetria, wyniki CEM |
+| `packages/vehicle-db` | baza modeli (wymiary, masy), profile nadwozi, sztywności CRASH3 wg klasy, `toVehicleParams` (Iz z korelacji) |
+| `apps/web` | tryb prosty (kreator, mapa z podkładem, raport) i ekspercki (edytor, telemetria, wyniki CEM); widok 3D z deformacją |
 
 ## Dokumentacja
 

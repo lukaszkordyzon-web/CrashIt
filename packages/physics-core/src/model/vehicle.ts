@@ -29,6 +29,10 @@ export interface VehicleParams {
   crushB: number;
   /** Width of the damaged zone [m] (used for energy split and 3D). */
   damageWidth: number;
+  /** Body style for visualisation (vehicle-db BodyType); generic box when absent. */
+  bodyType?: string;
+  /** Wheel radius for visualisation [m]. */
+  wheelRadius?: number;
 }
 
 export const wheelbase = (v: VehicleParams): number => v.lf + v.lr;

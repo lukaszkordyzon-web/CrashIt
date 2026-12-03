@@ -35,6 +35,9 @@ importers:
       '@crashit/physics-core':
         specifier: workspace:*
         version: link:../../packages/physics-core
+      '@crashit/vehicle-db':
+        specifier: workspace:*
+        version: link:../../packages/vehicle-db
       '@crashit/worker':
         specifier: workspace:*
         version: link:../../packages/worker
@@ -77,6 +80,12 @@ importers:
         version: link:../physics-core
 
   packages/physics-core: {}
+
+  packages/vehicle-db:
+    dependencies:
+      '@crashit/physics-core':
+        specifier: workspace:*
+        version: link:../physics-core
 
   packages/worker:
     dependencies:

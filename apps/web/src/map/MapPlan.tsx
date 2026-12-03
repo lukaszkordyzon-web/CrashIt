@@ -1,0 +1,414 @@
+import { bodyCorners, impactGeometry, layoutGeometry, NEUTRAL_VALUES, type Pose } from '@crashit/physics-core';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { EVIDENCE_COLOR, VEH_COLORS } from '../colors';
+import { posesAt, toWorld, wheelPaths } from '../playback';
+import { caseVehicleParams, damageSpec, layoutPreview, vehicleName } from '../simple/case';
+import { hasSolution, useActive, useApp } from '../store';
+import { useUi } from '../store-extra';
+import { CarTop } from '../ui-2d/CarTop';
+import { crushFieldFor, fieldFromDamage } from '../ui-3d/deformation';
+import { degStr, kmhStr } from '../units';
+import { BaseLayer, type ViewTx } from './BaseLayer';
+import { TILE_SOURCES } from './geo';
+
+interface ViewBox {
+  cx: number;
+  cy: number;
+  k: number;
+}
+
+type Drag =
+  | { kind: 'pan'; x0: number; y0: number; vb: ViewBox; moved: boolean }
+  | { kind: 'wreck'; i: number; dx: number; dy: number }
+  | { kind: 'rotate'; i: number }
+  | { kind: 'impact' }
+  | { kind: 'radius' }
+  | { kind: 'heading'; i: number }
+  | { kind: 'evidence'; i: number };
+
+const DEFAULT_HEADING = [0, Math.PI / 2];
+const HANDLE_DIST = 11;
+
+export function MapPlan() {
+  const app = useApp();
+  const active = useActive();
+  const { mode, caseData, step } = app;
+  const simple = mode === 'simple';
+  const solved = hasSolution(app);
+  const replay = !simple || (step === 'result' && solved);
+  const setMapCenter = useUi((s) => s.setMapCenter);
+
+  const ref = useRef<SVGSVGElement>(null);
+  const [size, setSize] = useState({ w: 900, h: 600 });
+  const [vb, setVb] = useState<ViewBox | null>(null);
+  const drag = useRef<Drag | null>(null);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const ro = new ResizeObserver(() => setSize({ w: el.clientWidth, h: el.clientHeight }));
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  // Fit when the case/scenario identity changes.
+  const fitKey = simple ? `${caseData.title}|${caseData.site.lat}|${caseData.site.lon}` : app.scenario.name;
+  const fit = useMemo((): ViewBox => {
+    const pts: Array<{ x: number; y: number }> = [];
+    if (simple) {
+      caseData.vehicles.forEach((v) => v.rest && pts.push(v.rest));
+      if (caseData.impact) pts.push(caseData.impact);
+    } else if (active) {
+      pts.push(...active.outcome.poi, ...active.outcome.rest);
+    }
+    if (pts.length === 0) pts.push({ x: -25, y: -18 }, { x: 25, y: 18 });
+    const xs = pts.map((p) => p.x);
+    const ys = pts.map((p) => p.y);
+    const pad = 9;
+    const x0 = Math.min(...xs) - pad;
+    const x1 = Math.max(...xs) + pad;
+    const y0 = Math.min(...ys) - pad;
+    const y1 = Math.max(...ys) + pad;
+    return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, k: Math.min(size.w / (x1 - x0), size.h / (y1 - y0), 40) };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [fitKey, size.w, size.h]);
+  useEffect(() => setVb(null), [fitKey]);
+  const view = vb ?? fit;
+  useEffect(() => setMapCenter({ x: view.cx, y: view.cy }), [view.cx, view.cy, setMapCenter]);
+
+  const sx = (x: number) => size.w / 2 + (x - view.cx) * view.k;
+  const sy = (y: number) => size.h / 2 - (y - view.cy) * view.k;
+  const toM = (px: number, py: number) => ({ x: view.cx + (px - size.w / 2) / view.k, y: view.cy - (py - size.h / 2) / view.k });
+  const bounds = useMemo(() => {
+    const a = { x: view.cx - size.w / 2 / view.k, y: view.cy + size.h / 2 / view.k };
+    const b = { x: view.cx + size.w / 2 / view.k, y: view.cy - size.h / 2 / view.k };
+    return { x0: a.x, x1: b.x, y0: b.y, y1: a.y };
+  }, [view, size]);
+  const tx: ViewTx = { sx, sy, k: view.k, bounds };
+  const path = (pts: Array<{ x: number; y: number }>) => pts.map((p, i) => `${i ? 'L' : 'M'}${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join('');
+  const mouse = (e: React.PointerEvent | React.WheelEvent) => {
+    const r = ref.current!.getBoundingClientRect();
+    return toM(e.clientX - r.left, e.clientY - r.top);
+  };
+
+  // ---------- interactions ----------
+  const start = (e: React.PointerEvent, d: Drag) => {
+    e.stopPropagation();
+    (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
+    drag.current = d;
+  };
+  const onMove = (e: React.PointerEvent) => {
+    const d = drag.current;
+    if (!d) return;
+    if (d.kind === 'pan') {
+      const dx = (e.clientX - d.x0) / d.vb.k;
+      const dy = (e.clientY - d.y0) / d.vb.k;
+      if (Math.abs(e.clientX - d.x0) + Math.abs(e.clientY - d.y0) > 4) d.moved = true;
+      setVb({ ...d.vb, cx: d.vb.cx - dx, cy: d.vb.cy + dy });
+      return;
+    }
+    const m = mouse(e);
+    const r1 = (v: number) => Math.round(v * 20) / 20;
+    if (d.kind === 'wreck') app.updateCase((c) => void (c.vehicles[d.i].rest = { ...c.vehicles[d.i].rest!, x: r1(m.x - d.dx), y: r1(m.y - d.dy) }));
+    else if (d.kind === 'rotate')
+      app.updateCase((c) => {
+        const r = c.vehicles[d.i].rest!;
+        c.vehicles[d.i].rest = { ...r, psi: Math.round(Math.atan2(m.y - r.y, m.x - r.x) / (Math.PI / 180)) * (Math.PI / 180) };
+      });
+    else if (d.kind === 'impact') app.updateCase((c) => void (c.impact = { x: r1(m.x), y: r1(m.y) }));
+    else if (d.kind === 'radius') app.updateCase((c) => void (c.impactRadius = Math.max(0.3, Math.min(15, Math.round(Math.hypot(m.x - c.impact!.x, m.y - c.impact!.y) * 10) / 10))));
+    else if (d.kind === 'heading')
+      app.updateCase((c) => {
+        const P = c.impact!;
+        c.vehicles[d.i].heading = Math.round(Math.atan2(P.y - m.y, P.x - m.x) / (Math.PI / 180)) * (Math.PI / 180);
+      });
+    else if (d.kind === 'evidence')
+      app.update((sc) => {
+        const ev = sc.evidence.rest[d.i];
+        if (ev) Object.assign(ev, { x: r1(m.x), y: r1(m.y) });
+      });
+  };
+  const onUp = (e: React.PointerEvent) => {
+    const d = drag.current;
+    drag.current = null;
+    if (d?.kind === 'pan' && !d.moved && simple && step === 'impact') {
+      const m = mouse(e);
+      app.updateCase((c) => void (c.impact = { x: Math.round(m.x * 20) / 20, y: Math.round(m.y * 20) / 20 }));
+    }
+  };
+  const onWheel = (e: React.WheelEvent) => {
+    const m = mouse(e);
+    const f = Math.exp(-e.deltaY * 0.0015);
+    const k = Math.max(0.5, Math.min(200, view.k * f));
+    const ff = k / view.k;
+    setVb({ k, cx: m.x - (m.x - view.cx) / ff, cy: m.y - (m.y - view.cy) / ff });
+  };
+
+  // ---------- derived drawing data ----------
+  const vparams = useMemo(() => caseData.vehicles.map(caseVehicleParams), [caseData.vehicles]);
+  const damageFields = useMemo(
+    () =>
+      caseData.vehicles.map((v, i) => {
+        const d = damageSpec(v);
+        const p = vparams[i];
+        return d && p ? fieldFromDamage(p, d) : null;
+      }),
+    [caseData.vehicles, vparams],
+  );
+  const preview = useMemo(() => {
+    const lp = simple ? layoutPreview(caseData) : null;
+    return lp ? { ...lp, geom: layoutGeometry(lp.vehicles, lp.layout, NEUTRAL_VALUES) } : null;
+  }, [simple, caseData]);
+
+  const t = app.time;
+  const sc = active?.scenario;
+  const out = active?.outcome;
+  const poses = replay && sc && out ? posesAt(sc, out, t) : null;
+  const tracks = useMemo(() => (replay && sc && out ? [0, 1].map((i) => wheelPaths(sc.vehicles[i], out, i)) : null), [replay, sc, out]);
+  const replayFields = useMemo(() => {
+    if (!sc || !out) return [null, null];
+    if (simple && sc.layout) return sc.layout.damage.map((d, i) => fieldFromDamage(sc.vehicles[i], d));
+    const S = out.impact.S;
+    return [0, 1].map((i) => crushFieldFor(sc.vehicles[i], out.poi[i], out.contactPoint, i === 0 ? { x: -S.x, y: -S.y } : S, out.energy[i]));
+  }, [simple, sc, out]);
+  const cloud = app.solver.posterior && !app.solver.stale ? app.solver.posterior.restCloud : [];
+  const hint = simple ? HINTS[step] : null;
+
+  // Scale bar
+  const target = 110 / view.k;
+  const nice = [1, 2, 5, 10, 20, 50, 100, 200, 500].find((n) => n >= target * 0.6) ?? 500;
+
+  return (
+    <div className="plan">
+      <svg
+        ref={ref}
+        className={`plan-svg ${simple && step === 'impact' ? 'crosshair' : ''}`}
+        onWheel={onWheel}
+        onPointerDown={(e) => start(e, { kind: 'pan', x0: e.clientX, y0: e.clientY, vb: view, moved: false })}
+        onPointerMove={onMove}
+        onPointerUp={onUp}
+        data-testid="plan2d"
+      >
+        <defs>
+          {VEH_COLORS.map((c, i) => (
+            <marker key={i} id={`arr${i}`} viewBox="0 0 10 10" refX="8" refY="5" markerWidth="5" markerHeight="5" orient="auto-start-reverse">
+              <path d="M0,0 L10,5 L0,10 z" fill={c} />
+            </marker>
+          ))}
+        </defs>
+        <BaseLayer basemap={simple ? caseData.basemap : 'none'} site={caseData.site} tx={tx} size={size} />
+
+        {/* uncertainty cloud of rest positions */}
+        {replay &&
+          cloud.map((c, k) => (
+            <g key={k} opacity={0.35}>
+              <circle cx={sx(c.x1)} cy={sy(c.y1)} r={2} fill={VEH_COLORS[0]} />
+              <circle cx={sx(c.x2)} cy={sy(c.y2)} r={2} fill={VEH_COLORS[1]} />
+            </g>
+          ))}
+
+        {/* tyre marks + CoG paths */}
+        {replay &&
+          tracks &&
+          sc &&
+          out &&
+          tracks.map((ws, i) =>
+            ws.map((p, j) => (
+              <path
+                key={`${i}-${j}`}
+                d={path(p)}
+                fill="none"
+                stroke={sc.wheels[i][j].mode === 'rolling' ? '#9aa0a6' : '#0c0d0f'}
+                strokeWidth={sc.wheels[i][j].mode === 'rolling' ? 1 : Math.max(1.5, 0.18 * view.k)}
+                opacity={0.8}
+              />
+            )),
+          )}
+        {replay &&
+          out &&
+          [0, 1].map((i) => (
+            <path key={`cog${i}`} d={path((out.post?.trajectory ?? []).map((q) => ({ x: q.s[i][0], y: q.s[i][1] })))} fill="none" stroke={VEH_COLORS[i]} strokeWidth={2} strokeDasharray="6 4" />
+          ))}
+
+        {/* ------------ simple-mode editing layers ------------ */}
+        {simple && !replay && preview && (
+          <g opacity={step === 'impact' ? 1 : 0.55}>
+            {[0, 1].map((i) => (
+              <CarTop key={`poi${i}`} v={preview.vehicles[i]} pose={preview.geom.poi[i]} color={VEH_COLORS[i]} variant="ghost" crush={damageFields[i]} sx={sx} sy={sy} k={view.k} title={`Ustawienie w chwili zderzenia: ${vehicleName(caseData.vehicles[i], i)}`} />
+            ))}
+          </g>
+        )}
+
+        {/* wrecks (rest positions) */}
+        {simple &&
+          caseData.vehicles.map((v, i) => {
+            const p = vparams[i];
+            if (!v.rest || !p) return null;
+            const editable = step === 'wrecks' || step === 'vehicles';
+            const f = p.lf + p.frontOverhang;
+            const handle = toWorld(v.rest, f + 1.4, 0);
+            return (
+              <g key={`wreck${i}`}>
+                <CarTop
+                  v={p}
+                  pose={v.rest}
+                  color={VEH_COLORS[i]}
+                  variant={replay ? 'outline' : 'wreck'}
+                  crush={damageFields[i]}
+                  sx={sx}
+                  sy={sy}
+                  k={view.k}
+                  onPointerDown={editable ? (e) => start(e, { kind: 'wreck', i, dx: mouse(e).x - v.rest!.x, dy: mouse(e).y - v.rest!.y }) : undefined}
+                  title={`Wrak ${vehicleName(v, i)} — miejsce zatrzymania${editable ? ' (przeciągnij)' : ''}`}
+                  testId={`wreck${i}`}
+                />
+                {editable && (
+                  <g onPointerDown={(e) => start(e, { kind: 'rotate', i })} className="handle" data-testid={`rotate${i}`}>
+                    <line x1={sx(toWorld(v.rest, f, 0).x)} y1={sy(toWorld(v.rest, f, 0).y)} x2={sx(handle.x)} y2={sy(handle.y)} stroke="#fff" strokeWidth={1.5} />
+                    <circle cx={sx(handle.x)} cy={sy(handle.y)} r={9} fill="#fff" stroke={VEH_COLORS[i]} strokeWidth={3} />
+                    <text x={sx(handle.x)} y={sy(handle.y) + 4} textAnchor="middle" className="handle-icon">
+                      ↻
+                    </text>
+                    <title>Obróć wrak (przeciągnij) — {degStr(v.rest.psi)}</title>
+                  </g>
+                )}
+                <text x={sx(v.rest.x)} y={sy(v.rest.y) + 4} className="veh-badge" textAnchor="middle">
+                  P{i + 1}
+                </text>
+              </g>
+            );
+          })}
+
+        {/* impact region + heading arrows */}
+        {simple && caseData.impact && (
+          <g>
+            <circle cx={sx(caseData.impact.x)} cy={sy(caseData.impact.y)} r={caseData.impactRadius * view.k} className="impact-region" />
+            {step === 'impact' &&
+              caseData.vehicles.map((v, i) => {
+                const P = caseData.impact!;
+                const h = v.heading ?? DEFAULT_HEADING[i];
+                const hx = P.x - HANDLE_DIST * Math.cos(h);
+                const hy = P.y - HANDLE_DIST * Math.sin(h);
+                const set = v.heading !== null;
+                return (
+                  <g key={`hd${i}`} opacity={set ? 1 : 0.6} data-testid={`heading${i}`}>
+                    <line x1={sx(hx)} y1={sy(hy)} x2={sx(P.x - 1.2 * Math.cos(h))} y2={sy(P.y - 1.2 * Math.sin(h))} stroke={VEH_COLORS[i]} strokeWidth={4} markerEnd={`url(#arr${i})`} strokeDasharray={set ? undefined : '8 6'} />
+                    <g
+                      className="handle"
+                      onPointerDown={(e) => {
+                        if (!set) app.updateCase((c) => void (c.vehicles[i].heading = h));
+                        start(e, { kind: 'heading', i });
+                      }}
+                    >
+                      <circle cx={sx(hx)} cy={sy(hy)} r={13} fill={VEH_COLORS[i]} stroke="#fff" strokeWidth={2} />
+                      <text x={sx(hx)} y={sy(hy) + 4} textAnchor="middle" className="handle-label">
+                        {set ? `P${i + 1}` : '?'}
+                      </text>
+                      <title>{`Skąd jechał ${vehicleName(v, i)} — przeciągnij`}</title>
+                    </g>
+                  </g>
+                );
+              })}
+            <g className="handle" onPointerDown={(e) => step === 'impact' && start(e, { kind: 'impact' })} data-testid="impact">
+              <circle cx={sx(caseData.impact.x)} cy={sy(caseData.impact.y)} r={9} fill="#ffd54a" stroke="#000" strokeWidth={1.5} />
+              <text x={sx(caseData.impact.x)} y={sy(caseData.impact.y) + 4} textAnchor="middle" className="handle-icon dark">
+                ✸
+              </text>
+              <title>Miejsce zderzenia</title>
+            </g>
+            {step === 'impact' && (
+              <circle
+                className="handle"
+                cx={sx(caseData.impact.x + caseData.impactRadius)}
+                cy={sy(caseData.impact.y)}
+                r={6}
+                fill="#ffd54a"
+                onPointerDown={(e) => start(e, { kind: 'radius' })}
+              >
+                <title>Promień niepewności miejsca zderzenia: {caseData.impactRadius.toFixed(1)} m (przeciągnij)</title>
+              </circle>
+            )}
+          </g>
+        )}
+
+        {/* ------------ replay layers ------------ */}
+        {replay && sc && out && (
+          <>
+            {!simple &&
+              sc.evidence.rest.map((r, i) =>
+                r ? (
+                  <g key={`ev${i}`} className="ev" onPointerDown={(e) => start(e, { kind: 'evidence', i })}>
+                    <circle cx={sx(r.x)} cy={sy(r.y)} r={Math.max(4, r.sigmaPos * view.k)} className="sigma" />
+                    <CarTop v={sc.vehicles[i]} pose={r} color={EVIDENCE_COLOR} variant="outline" sx={sx} sy={sy} k={view.k} title={`Dowód: pozycja końcowa P${i + 1} (przeciągnij)`} />
+                  </g>
+                ) : null,
+              )}
+            {!simple &&
+              out.poi.map((p, i) => (
+                <polygon key={`poi${i}`} points={bodyCorners(sc.vehicles[i]).map((c) => toWorld(p, c.x, c.y)).map((q) => `${sx(q.x)},${sy(q.y)}`).join(' ')} fill="none" stroke={VEH_COLORS[i]} strokeWidth={1.2} strokeDasharray="2 3" />
+              ))}
+            {poses &&
+              poses.map((p, i) => (
+                <CarTop key={`cur${i}`} v={sc.vehicles[i]} pose={p} color={VEH_COLORS[i]} crush={replayFields[i]} progress={Math.max(0, Math.min(1, t / 0.12))} sx={sx} sy={sy} k={view.k} testId={`car${i}`} />
+              ))}
+            {out.status !== 'NO_CONTACT' && !simple && (
+              <g>
+                {out.impact.dv.map((dv, i) => (
+                  <line key={i} x1={sx(out.poi[i].x)} y1={sy(out.poi[i].y)} x2={sx(out.poi[i].x + dv.x * 0.43)} y2={sy(out.poi[i].y + dv.y * 0.43)} stroke={VEH_COLORS[i]} strokeWidth={3} markerEnd={`url(#arr${i})`}>
+                    <title>{`Δv${i + 1} = ${kmhStr(Math.hypot(dv.x, dv.y))}`}</title>
+                  </line>
+                ))}
+                <line
+                  x1={sx(out.contactPoint.x - 1.2 * out.impact.t.x)}
+                  y1={sy(out.contactPoint.y - 1.2 * out.impact.t.y)}
+                  x2={sx(out.contactPoint.x + 1.2 * out.impact.t.x)}
+                  y2={sy(out.contactPoint.y + 1.2 * out.impact.t.y)}
+                  stroke="#ffd54a"
+                  strokeWidth={1.5}
+                  strokeDasharray="3 2"
+                />
+              </g>
+            )}
+            <circle cx={sx(out.contactPoint.x)} cy={sy(out.contactPoint.y)} r={5} fill="#ffd54a" stroke="#000">
+              <title>Obliczony punkt zderzenia</title>
+            </circle>
+          </>
+        )}
+      </svg>
+
+      {/* overlays */}
+      <div className="map-overlay top-right">
+        <button className="icon-btn" title="Dopasuj widok" onClick={() => setVb(null)}>
+          ⤢
+        </button>
+        <button className="icon-btn" title="Przybliż" onClick={() => setVb({ ...view, k: view.k * 1.4 })}>
+          +
+        </button>
+        <button className="icon-btn" title="Oddal" onClick={() => setVb({ ...view, k: view.k / 1.4 })}>
+          −
+        </button>
+        <div className="north" title="Północ">
+          N<br />▲
+        </div>
+      </div>
+      <div className="map-overlay bottom-left scalebar">
+        <div style={{ width: nice * view.k }} />
+        <span>{nice} m</span>
+      </div>
+      {simple && (caseData.basemap === 'osm' || caseData.basemap === 'satellite') && <div className="map-overlay bottom-right attribution">{TILE_SOURCES[caseData.basemap].attribution}</div>}
+      {hint && !replay && <div className="map-overlay top-left map-hint">{hint}</div>}
+    </div>
+  );
+}
+
+const HINTS: Record<string, string | null> = {
+  place: 'Przesuń mapę do miejsca wypadku (przeciągnij, kółko myszy = zoom) albo wyszukaj adres po lewej.',
+  vehicles: 'Wybrane pojazdy pojawią się na mapie — w następnym kroku ustawisz je tam, gdzie się zatrzymały.',
+  wrecks: 'Przeciągnij wraki tam, gdzie się zatrzymały. Biały uchwyt ↻ obraca pojazd.',
+  damage: 'Zaznacz uszkodzenia po lewej — na wrakach zobaczysz je na czerwono.',
+  impact: 'Kliknij miejsce zderzenia. Przeciągnij kolorowe uchwyty, aby wskazać, skąd jechały pojazdy. Półprzezroczyste sylwetki pokazują ustawienie w chwili zderzenia.',
+  conditions: null,
+  result: null,
+};
+
+export type { Pose };

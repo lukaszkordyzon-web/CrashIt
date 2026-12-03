@@ -17,7 +17,15 @@ export function useSolver() {
   const abort = useRef<AbortController | null>(null);
 
   const start = async (s: SolverSettings) => {
-    const { scenario, setSolver } = useApp.getState();
+    const st0 = useApp.getState();
+    const simple = st0.mode === 'simple';
+    const scenario = simple ? st0.built?.scenario : st0.scenario;
+    const caseAtStart = st0.caseData;
+    const { setSolver } = st0;
+    if (!scenario) {
+      setSolver({ error: 'Opis zdarzenia jest niekompletny.' });
+      return;
+    }
     if (!scenario.unknowns.length) {
       setSolver({ error: 'Zaznacz co najmniej jeden nieznany parametr.' });
       return;
@@ -42,12 +50,18 @@ export function useSolver() {
       });
       const posterior = computePosterior(result);
       const app = useApp.getState();
-      // Apply the winning scenario (only if the user did not edit the scenario meanwhile).
-      if (app.scenario === scenario && result.bestX.length) {
-        app.setScenario({ ...scenario, values: result.bestValues }, true);
+      // Apply the winning scenario (only if the user did not edit the scenario/case meanwhile).
+      let stale: boolean;
+      if (simple) {
+        stale = app.caseData !== caseAtStart;
+        if (!stale && result.bestX.length) app.applyCaseSolution(result.bestValues);
+      } else {
+        stale = app.scenario !== scenario;
+        if (!stale && result.bestX.length) app.setScenario({ ...scenario, values: result.bestValues }, true);
       }
-      useApp.getState().setSolver({ running: false, result, posterior, elapsed: (performance.now() - t0) / 1000, stale: app.scenario !== scenario });
+      useApp.getState().setSolver({ running: false, result, posterior, elapsed: (performance.now() - t0) / 1000, stale });
       useApp.getState().setTime(-1);
+      if (simple && !stale) useApp.getState().setPlaying(true);
     } catch (e) {
       useApp.getState().setSolver({ running: false, error: e instanceof Error ? e.message : String(e) });
     } finally {

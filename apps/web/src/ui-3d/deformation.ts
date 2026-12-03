@@ -1,4 +1,4 @@
-import { cogToFront, cogToRear, type Pose, smoothstep, toLocal, uniformCrushFromEnergy, type Vec2, type VehicleParams } from '@crashit/physics-core';
+import { cogToFront, cogToRear, type DamageSpec, faceInward, type Pose, smoothstep, toLocal, uniformCrushFromEnergy, type Vec2, type VehicleParams } from '@crashit/physics-core';
 
 export type Face = 'front' | 'rear' | 'left' | 'right';
 
@@ -129,4 +129,24 @@ export function computeDisplacements(field: CrushField, positions: ArrayLike<num
     out[3 * i + 2] = -0.04 * amount * (pz / height);
   }
   return out;
+}
+
+/** Crush field directly from a user-marked damage zone (what the user sees on the wreck). */
+export function fieldFromDamage(v: VehicleParams, d: DamageSpec): CrushField {
+  const out = FACES.find((f) => f.face === d.face)!.outward;
+  const tangent = { x: -out.y, y: out.x };
+  // DamageSpec.center is body y for front/rear, body x for the sides; convert to s = p·tangent.
+  const sCenter = d.face === 'front' || d.face === 'rear' ? d.center * tangent.y : d.center * tangent.x;
+  const inw = faceInward(d.face);
+  return {
+    face: d.face,
+    outward: out,
+    offset: faceOffset(v, d.face),
+    sCenter,
+    halfWidth: d.width / 2,
+    peak: d.depth / 0.75,
+    mean: d.depth,
+    dir: inw,
+    alpha: 0,
+  };
 }
