@@ -50,10 +50,9 @@ export function DamageDiagram({ cv, color, onChange }: { cv: CaseVehicle; color:
   };
 
   return (
+    <div className="dd-wrap">
+    <div className="dd-label">widok z góry · przód auta po prawej ▶</div>
     <svg width={W} height={H} className="damage-diagram" data-testid="damage-diagram">
-      <text x={W - 4} y={14} className="dd-label" textAnchor="end">
-        przód ▶
-      </text>
       <CarTop v={v} pose={{ x: 0, y: 0, psi: 0 }} color={color} variant="wreck" crush={field} sx={sx} sy={sy} k={k} />
       {zones.map((z) => {
         const on = d?.face === z.face && d.zones.includes(z.i);
@@ -65,5 +64,6 @@ export function DamageDiagram({ cv, color, onChange }: { cv: CaseVehicle; color:
         );
       })}
     </svg>
+    </div>
   );
 }

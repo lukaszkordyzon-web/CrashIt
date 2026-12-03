@@ -228,7 +228,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 .dz rect { fill: #ffffff08; stroke: #5a6068; stroke-dasharray: 3 3; cursor: pointer; }
 .dz:hover rect { fill: #ffffff18; stroke: #c9ccd1; }
 .dz.on rect { fill: #e5484d55; stroke: #ff6b6b; stroke-dasharray: none; }
-.dd-label { fill: var(--text-secondary); font-size: 11px; }
+.dd-label { color: var(--text-secondary); font-size: 11px; text-align: center; }
 .hint-box { background: #13263d; border: 1px solid #1f4470; border-radius: 8px; padding: 7px 10px; font-size: 12.5px; }
 .results { display: flex; flex-direction: column; gap: 3px; }
 .result { text-align: left; font-size: 12px; }

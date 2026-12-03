@@ -32,7 +32,7 @@ function loft(rings: number[][][], colors?: number[][][]): THREE.BufferGeometry 
       const b = i * K + ((k + 1) % K);
       const c = (i + 1) * K + k;
       const d = (i + 1) * K + ((k + 1) % K);
-      idx.push(a, c, b, b, c, d);
+      idx.push(a, b, c, b, d, c);
     }
   }
   // caps (fan around centroid)
@@ -50,8 +50,8 @@ function loft(rings: number[][][], colors?: number[][][]): THREE.BufferGeometry 
     for (let k = 0; k < K; k++) {
       const a = ri * K + k;
       const b = ri * K + ((k + 1) % K);
-      if (flip) idx.push(ci, a, b);
-      else idx.push(ci, b, a);
+      if (flip) idx.push(ci, b, a);
+      else idx.push(ci, a, b);
     }
   }
   const g = new THREE.BufferGeometry();
@@ -63,11 +63,20 @@ function loft(rings: number[][][], colors?: number[][][]): THREE.BufferGeometry 
 }
 
 export interface CarGeometry {
+  /** Lower body with vertex colours (paint, black trim, wheel arches, grille). */
   body: THREE.BufferGeometry;
+  /** Greenhouse with vertex colours (roof in paint, glass dark). */
   cabin: THREE.BufferGeometry | null;
-  lights: Array<{ x: number; y: number; z: number; front: boolean }>;
+  lights: Array<{ x: number; y: number; z: number; front: boolean; w: number; h: number }>;
   wheels: Array<{ x: number; y: number; r: number }>;
+  mirrors: Array<{ x: number; y: number; z: number }>;
+  grille: { x: number; z: number; w: number; h: number };
+  plates: Array<{ x: number; z: number; front: boolean }>;
 }
+
+const TRIM = new THREE.Color('#1c1e21');
+const ARCH = new THREE.Color('#08090a');
+const GLASS = new THREE.Color('#1a2533');
 
 /**
  * Parametric car body (lofted superellipse sections along a body-type side profile), scaled to the real
@@ -77,68 +86,85 @@ export function buildCarGeometry(v: VehicleParams, bodyColor: THREE.Color): CarG
   const p = profileOf(v);
   const H = v.height;
   const W = v.width;
-  const N = 72;
-  const K = 28;
+  const L = v.length;
+  const N = 96;
+  const K = 36;
   const zc = p.clearance;
+  const wr = v.wheelRadius ?? p.wheelRadius;
+  const wheelX = [v.lf, -v.lr];
   const rings: number[][][] = [];
+  const cols: number[][][] = [];
   for (let i = 0; i <= N; i++) {
     const u = i / N;
     const x = xAt(v, u);
+    // rounded bumpers: sections shrink smoothly over the last ~15 cm at both ends
+    const dEnd = Math.min(u, 1 - u) * L;
+    const e = Math.min(1, dEnd / 0.16);
+    const round = Math.sqrt(Math.max(0, 1 - (1 - e) * (1 - e)));
     const zb = profileAt(p.belt, u, p.belt[0][1]) * H;
-    const a = (widthFactor(p, u) * W) / 2;
-    const zm = (zc + zb) / 2;
-    const b = (zb - zc) / 2;
+    const a = ((widthFactor(p, u) * W) / 2) * (0.62 + 0.38 * round);
+    const zLow = zc + (1 - round) * 0.08;
+    const zTop = zb - (1 - round) * 0.06;
+    const zm = (zLow + zTop) / 2;
+    const b = (zTop - zLow) / 2;
     const ring: number[][] = [];
+    const col: number[][] = [];
     for (let k = 0; k < K; k++) {
-      const [cy, sz] = se((2 * Math.PI * k) / K - Math.PI / 2, 4.5);
-      ring.push([x, a * cy * (sz < 0 ? 0.94 : 1), zm + b * sz]);
+      const [cy, sz] = se((2 * Math.PI * k) / K - Math.PI / 2, 5);
+      const y = a * cy * (sz < 0 ? 0.95 : 1);
+      const z = zm + b * sz;
+      ring.push([x, y, z]);
+      let c = bodyColor;
+      if (z < zc + 0.13 || ((u > 0.975 || u < 0.02) && z < zm - b * 0.2)) c = TRIM;
+      for (const wx of wheelX) if ((x - wx) ** 2 + (z - wr) ** 2 < (wr + 0.06) ** 2 && Math.abs(y) > a * 0.8) c = ARCH;
+      col.push([c.r, c.g, c.b]);
     }
     rings.push(ring);
+    cols.push(col);
   }
-  const body = loft(rings);
+  const body = loft(rings, cols);
 
   // Greenhouse where the roof is above the belt line.
   const r0 = p.roof[0][0];
   const r1 = p.roof[p.roof.length - 1][0];
-  const M = 48;
+  const M = 56;
   const gRings: number[][][] = [];
   const gCols: number[][][] = [];
-  const glass = new THREE.Color('#2b3b4f');
   for (let i = 0; i <= M; i++) {
     const u = r0 + ((r1 - r0) * i) / M;
     const x = xAt(v, u);
     const zb = profileAt(p.belt, u, 0) * H - 0.02;
     const zt = Math.max(zb + 0.005, profileAt(p.roof, u, zb / H) * H);
-    const a = (widthFactor(p, u) * W * 0.95) / 2;
+    const a = (widthFactor(p, u) * W * 0.93) / 2;
     const ring: number[][] = [];
-    const cols: number[][] = [];
+    const cols2: number[][] = [];
+    const pillar = i <= 1 || i >= M - 1;
     for (let k = 0; k < K; k++) {
       const [cy, sz] = se((2 * Math.PI * k) / K - Math.PI / 2, 3);
       const z = zb + ((sz + 1) / 2) * (zt - zb);
       const f = (z - zb) / Math.max(1e-6, zt - zb);
       const y = a * cy * (1 - (1 - p.tumble) * f);
       ring.push([x, y, z]);
-      // Roof panel in body colour, windows dark.
-      const roof = f > 0.93 && Math.abs(y) < a * p.tumble * 0.9;
-      const c = roof ? bodyColor : glass;
-      cols.push([c.r, c.g, c.b]);
+      // roof skin in paint (top of the section, only where the roof is high), glass elsewhere
+      const roof = (sz > 0.9 && zt > H * 0.93) || pillar;
+      const c = roof ? bodyColor : GLASS;
+      cols2.push([c.r, c.g, c.b]);
     }
     gRings.push(ring);
-    gCols.push(cols);
+    gCols.push(cols2);
   }
   const cabin = r1 > r0 ? loft(gRings, gCols) : null;
 
   const f = cogToFront(v);
   const r = -cogToRear(v);
-  const zl = profileAt(p.belt, 0.97, 0.6) * H - 0.12;
-  const zt = profileAt(p.belt, 0.02, 0.6) * H - 0.1;
+  const zl = profileAt(p.belt, 0.97, 0.6) * H - 0.1;
+  const zt = profileAt(p.belt, 0.03, 0.6) * H - 0.1;
   const lights = [
-    { x: f - 0.04, y: W * 0.33, z: zl, front: true },
-    { x: f - 0.04, y: -W * 0.33, z: zl, front: true },
-    { x: r + 0.03, y: W * 0.37, z: zt, front: false },
-    { x: r + 0.03, y: -W * 0.37, z: zt, front: false },
+    { x: f - 0.09, y: W * 0.33, z: zl, front: true, w: 0.36, h: 0.09 },
+    { x: f - 0.09, y: -W * 0.33, z: zl, front: true, w: 0.36, h: 0.09 },
+    { x: r + 0.06, y: W * 0.36, z: zt, front: false, w: 0.3, h: 0.1 },
+    { x: r + 0.06, y: -W * 0.36, z: zt, front: false, w: 0.3, h: 0.1 },
   ];
-  const wr = v.wheelRadius ?? p.wheelRadius;
   const ht = v.track / 2;
   const wheels = [
     { x: v.lf, y: ht, r: wr },
@@ -146,29 +172,16 @@ export function buildCarGeometry(v: VehicleParams, bodyColor: THREE.Color): CarG
     { x: -v.lr, y: ht, r: wr },
     { x: -v.lr, y: -ht, r: wr },
   ];
-  return { body, cabin, lights, wheels };
-}
-
-/** Top-view outline polygon (body frame) and greenhouse/roof polygons for 2D drawing. */
-export function topView(v: VehicleParams, n = 40): { body: Array<[number, number]>; glass: Array<[number, number]>; roof: Array<[number, number]> } {
-  const p = profileOf(v);
-  const left: Array<[number, number]> = [];
-  for (let i = 0; i <= n; i++) {
-    const u = i / n;
-    left.push([xAt(v, u), (widthFactor(p, u) * v.width) / 2]);
-  }
-  const body = [...left, ...left.slice().reverse().map(([x, y]) => [x, -y] as [number, number])];
-  const r0 = p.roof[0][0];
-  const r1 = p.roof[p.roof.length - 1][0];
-  const g: Array<[number, number]> = [];
-  const rf: Array<[number, number]> = [];
-  for (let i = 0; i <= n; i++) {
-    const u = r0 + ((r1 - r0) * i) / n;
-    const hb = (widthFactor(p, u) * v.width * 0.95) / 2;
-    g.push([xAt(v, u), hb * 0.93]);
-    const zr = profileAt(p.roof, u, 0);
-    if (zr > 0.95) rf.push([xAt(v, u), hb * p.tumble * 0.85]);
-  }
-  const mirror = (pts: Array<[number, number]>) => [...pts, ...pts.slice().reverse().map(([x, y]) => [x, -y] as [number, number])];
-  return { body, glass: mirror(g), roof: rf.length > 1 ? mirror(rf) : [] };
+  const mx = xAt(v, r1) - 0.1;
+  const mz = profileAt(p.belt, r1, 0.6) * H + 0.04;
+  const mirrors = [
+    { x: mx, y: (widthFactor(p, r1) * W) / 2 + 0.06, z: mz },
+    { x: mx, y: -(widthFactor(p, r1) * W) / 2 - 0.06, z: mz },
+  ];
+  const grille = { x: f - 0.04, z: zc + 0.28, w: W * 0.42, h: 0.16 };
+  const plates = [
+    { x: f - 0.02, z: zc + 0.16, front: true },
+    { x: r + 0.02, z: zc + 0.32, front: false },
+  ];
+  return { body, cabin, lights, wheels, mirrors, grille, plates };
 }
