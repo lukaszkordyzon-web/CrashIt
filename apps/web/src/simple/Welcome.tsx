@@ -3,7 +3,7 @@ import { emptyCase } from './case';
 import { demoCase } from './demo';
 
 export function Welcome() {
-  const { setWelcome, setCase, setStep } = useApp();
+  const { setWelcome, setCase, setStep, setAutoSolve } = useApp();
   return (
     <div className="modal-bg">
       <div className="modal welcome" data-testid="welcome">
@@ -28,6 +28,7 @@ export function Welcome() {
             onClick={() => {
               setCase(demoCase());
               setStep('result');
+              setAutoSolve(true);
               setWelcome(false);
             }}
             data-testid="welcome-demo"

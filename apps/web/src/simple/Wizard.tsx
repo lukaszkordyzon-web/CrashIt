@@ -1,5 +1,5 @@
 import { findModel } from '@crashit/vehicle-db';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { VEH_COLORS } from '../colors';
 import { ConfirmButton } from '../components/fields';
 import { geocode, localToLonLat } from '../map/geo';
@@ -105,7 +105,7 @@ export function Wizard() {
 /* ------------------------------- steps ------------------------------- */
 
 function StepPlace() {
-  const { caseData, updateCase, setCase, setStep } = useApp();
+  const { caseData, updateCase, setCase, setStep, setAutoSolve } = useApp();
   const [q, setQ] = useState('');
   const [res, setRes] = useState<Array<{ label: string; lat: number; lon: number }> | null>(null);
   const [busy, setBusy] = useState(false);
@@ -200,6 +200,7 @@ function StepPlace() {
           onClick={() => {
             setCase(demoCase());
             setStep('result');
+            setAutoSolve(true);
           }}
         >
           ★ Wczytaj przykład
@@ -400,6 +401,14 @@ function StepResult() {
   const maxIter = 30;
   const last = solver.history[solver.history.length - 1];
   const solve = () => start({ samples: 400, maxIter, seed: 1, workers: defaultWorkers() });
+  useEffect(() => {
+    const st = useApp.getState();
+    if (st.autoSolve && !st.solver.running && missingFor(st.caseData).length === 0) {
+      st.setAutoSolve(false);
+      solve();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   if (missing.length)
     return (
@@ -421,7 +430,7 @@ function StepResult() {
     <div className="stack">
       {!solver.running && (!caseValues || solver.stale || !solver.result) && (
         <div className="cta">
-          <p className="lead">{solver.stale ? 'Opis zmienił się od ostatniego obliczenia.' : 'Wszystko gotowe. Program sprawdzi tysiące możliwych przebiegów i wybierze te, które pasują do śladów.'}</p>
+          <p className="lead">{solver.stale ? 'Opis zmienił się od ostatniego obliczenia.' : 'Wszystko gotowe. Program sprawdzi tysiące możliwych przebiegów i wybierze te, które pasują do śladów. Animacja przebiegu pojawi się na mapie po obliczeniu (ok. 10 s).'}</p>
           <button className="primary big-btn" onClick={solve} data-testid="solve">
             ▶ Oblicz przebieg wypadku
           </button>

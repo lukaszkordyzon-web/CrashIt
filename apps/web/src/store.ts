@@ -33,6 +33,8 @@ interface AppState {
   caseValues: ParamValues | null;
   built: Built | null;
   welcome: boolean;
+  /** Start computing as soon as the result step is shown (example case). */
+  autoSolve: boolean;
   // expert mode
   scenario: Scenario;
   outcome: SimOutcome;
@@ -48,6 +50,7 @@ interface AppState {
   updateCase: (fn: (draft: SimpleCase) => void) => void;
   applyCaseSolution: (values: ParamValues) => void;
   setWelcome: (w: boolean) => void;
+  setAutoSolve: (a: boolean) => void;
   setScenario: (sc: Scenario, keepResult?: boolean) => void;
   update: (fn: (draft: Scenario) => void) => void;
   setView: (v: View) => void;
@@ -89,6 +92,7 @@ export const useApp = create<AppState>((set, get) => ({
   caseValues: saved?.caseValues ?? null,
   built: build(initialCase, saved?.caseValues ?? null),
   welcome: !saved,
+  autoSolve: false,
   scenario: initialExpert,
   outcome: run(initialExpert),
   view: '2d',
@@ -119,6 +123,7 @@ export const useApp = create<AppState>((set, get) => ({
     set({ caseValues: values, built: build(c, values), time: -PRE_IMPACT_T });
   },
   setWelcome: (welcome) => set({ welcome }),
+  setAutoSolve: (autoSolve) => set({ autoSolve }),
   setScenario: (sc, keepResult = false) =>
     set({
       scenario: sc,
