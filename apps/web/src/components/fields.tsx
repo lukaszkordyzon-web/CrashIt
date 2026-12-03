@@ -68,3 +68,26 @@ export function Tabs<T extends string>({ tabs, value, onChange }: { tabs: Array<
     </div>
   );
 }
+
+/** Two-step button (no window.confirm — it is blocked in sandboxed frames): first click arms, second confirms. */
+export function ConfirmButton({ label, confirmLabel, onConfirm, className }: { label: string; confirmLabel: string; onConfirm: () => void; className?: string }) {
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    if (!armed) return;
+    const t = setTimeout(() => setArmed(false), 3500);
+    return () => clearTimeout(t);
+  }, [armed]);
+  return (
+    <button
+      className={`${className ?? ''} ${armed ? 'danger' : ''}`}
+      onClick={() => {
+        if (armed) {
+          setArmed(false);
+          onConfirm();
+        } else setArmed(true);
+      }}
+    >
+      {armed ? confirmLabel : label}
+    </button>
+  );
+}

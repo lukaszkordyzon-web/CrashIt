@@ -92,7 +92,6 @@ try {
 
   // ---------- 1b. example case solved in the browser ----------
   await page.click('[data-testid=step-place]');
-  page.once('dialog', (d: any) => d.accept());
   await page.click('text=★ Wczytaj przykład');
   await page.click('[data-testid=solve]');
   await page.waitForSelector('[data-testid=report]', { timeout: 180_000 });

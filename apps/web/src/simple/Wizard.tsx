@@ -1,6 +1,7 @@
 import { findModel } from '@crashit/vehicle-db';
 import { useState } from 'react';
 import { VEH_COLORS } from '../colors';
+import { ConfirmButton } from '../components/fields';
 import { geocode, localToLonLat } from '../map/geo';
 import { defaultWorkers, useSolver } from '../solver/useSolver';
 import { useApp } from '../store';
@@ -203,13 +204,7 @@ function StepPlace() {
         >
           ★ Wczytaj przykład
         </button>
-        <button
-          onClick={() => {
-            if (confirm('Rozpocząć nową, pustą sprawę? Obecna zostanie zastąpiona.')) setCase(emptyCase());
-          }}
-        >
-          Nowa sprawa
-        </button>
+        <ConfirmButton label="Nowa sprawa" confirmLabel="Na pewno? Kliknij ponownie" onConfirm={() => setCase(emptyCase())} />
       </div>
     </div>
   );

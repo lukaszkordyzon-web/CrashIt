@@ -1,7 +1,7 @@
 import { PRESETS, type Scenario } from '@crashit/physics-core';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { VEH_COLORS } from './colors';
-import { Tabs } from './components/fields';
+import { ConfirmButton, Tabs } from './components/fields';
 import { EvidenceEditor } from './editor/EvidenceEditor';
 import { GeometryEditor } from './editor/GeometryEditor';
 import { ParamsEditor } from './editor/ParamsEditor';
@@ -46,7 +46,7 @@ export function App() {
         setMode('expert');
       }
     } catch (e) {
-      alert(`Nie można wczytać pliku: ${e}`);
+      app.setSolver({ error: `Nie można wczytać pliku: ${e}` });
     }
   };
 
@@ -77,16 +77,14 @@ export function App() {
             </select>
           )}
           {simple && (
-            <button
-              onClick={() => {
-                if (confirm('Rozpocząć nową, pustą sprawę? Obecna zostanie zastąpiona.')) {
-                  setCase(emptyCase());
-                  app.setStep('place');
-                }
+            <ConfirmButton
+              label="Nowa sprawa"
+              confirmLabel="Na pewno? Kliknij ponownie"
+              onConfirm={() => {
+                setCase(emptyCase());
+                app.setStep('place');
               }}
-            >
-              Nowa sprawa
-            </button>
+            />
           )}
           <button onClick={save}>Zapisz</button>
           <button onClick={() => fileRef.current?.click()}>Wczytaj</button>
