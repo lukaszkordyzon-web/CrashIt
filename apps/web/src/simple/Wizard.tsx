@@ -5,7 +5,7 @@ import { PAINTS, paintOf, VEH_COLORS } from '../colors';
 import { modelParts, saveModel } from '../ui-3d/customModel';
 import { ConfirmButton } from '../components/fields';
 import { LiveLog } from './LiveLog';
-import { makeRoad, ROAD_KINDS, type RoadKind, roadLabel, ROUNDABOUTS, polyLen } from './roads';
+import { type Arm, CORNER_R, rebuildRoad, type Road, ROAD_KINDS, type RoadKind, type RoadOpts, roadLabel, roundaboutDefaults, ROUNDABOUTS, polyLen } from './roads';
 import { geocode, localToLonLat } from '../map/geo';
 import { defaultWorkers, useSolver } from '../solver/useSolver';
 import { useApp } from '../store';
@@ -657,8 +657,9 @@ const KERBS: Array<[number, string, string]> = [[0, 'brak (pobocze)', 'droga zam
 /** Roads from templates: straight, curve, crossroads, T-junction, roundabout, freehand — kerbs come with them. */
 function Roads() {
   const { caseData, updateCase } = useApp();
-  const { roadDraw, setRoadDraw } = useUi();
+  const { roadDraw, setRoadDraw, selRoad, setSelRoad } = useUi();
   const roads = caseData.roads ?? [];
+  const sel = selRoad !== null ? roads[selRoad] : undefined;
   const [opts, setOpts] = useState({ width: 7, kerb: 0.12, radius: 18 });
   useEffect(() => () => setRoadDraw(null), [setRoadDraw]);
   const set = (o: Partial<typeof opts>) => {
@@ -666,8 +667,11 @@ function Roads() {
     setOpts(n);
     if (roadDraw) setRoadDraw({ ...roadDraw, ...n });
   };
-  const pick = (k: RoadKind) => setRoadDraw(roadDraw?.kind === k ? null : { kind: k, pts: [], ...opts });
-  void makeRoad;
+  const pick = (k: RoadKind) => {
+    if (roadDraw?.kind === k) return setRoadDraw(null);
+    setSelRoad(null);
+    setRoadDraw({ kind: k, pts: [], ...opts });
+  };
   return (
     <section className="card" data-testid="roads">
       <div className="veh-head">
@@ -698,16 +702,39 @@ function Roads() {
       {roads.length > 0 && (
         <ul className="curb-list">
           {roads.map((r, k) => (
-            <li key={k}>
+            <li key={k} className={selRoad === k ? 'sel' : ''}>
               <span>
                 #{k + 1} · {roadLabel(r)}
               </span>
-              <button className="link" onClick={() => updateCase((c) => void c.roads!.splice(k, 1))}>
+              <button className="link" onClick={() => setSelRoad(selRoad === k ? null : k)} data-testid={`road-edit${k}`}>
+                {selRoad === k ? 'zamknij' : 'edytuj'}
+              </button>
+              <button
+                className="link"
+                onClick={() => {
+                  setSelRoad(null);
+                  updateCase((c) => void c.roads!.splice(k, 1));
+                }}
+              >
                 usuń
               </button>
             </li>
           ))}
         </ul>
+      )}
+      {sel && selRoad !== null && <RoadEditor key={selRoad} i={selRoad} road={sel} />}
+      {roads.length > 0 && (
+        <p className="muted small">
+          Kliknij drogę na mapie, by ją edytować. Niebieskie kółka w narożnikach to promienie łuków — przeciągnij, by zmienić (pomarańczowe = ustawione ręcznie, dwuklik przywraca automatyczny).
+          {Object.keys(caseData.corners ?? {}).length > 0 && (
+            <>
+              {' '}
+              <button className="link" onClick={() => updateCase((c) => void (c.corners = {}))} data-testid="corners-reset">
+                Przywróć automatyczne promienie
+              </button>
+            </>
+          )}
+        </p>
       )}
       {roads.length > 0 && (
         <div className="row">
@@ -716,6 +743,193 @@ function Roads() {
       )}
       <p className="muted small">Krawężniki dróg powstają same i są przerywane tam, gdzie drogi się łączą (wloty skrzyżowań, rondo). Pojedyncze krawężniki (zatoki, wysepki) dorysujesz niżej.</p>
     </section>
+  );
+}
+
+/** Number field committing every valid value (min / max clamp). */
+function Num({ value, onChange, step = 0.5, min = 0, max = 999, testId, unit }: { value: number; onChange: (v: number) => void; step?: number; min?: number; max?: number; testId?: string; unit?: string }) {
+  const [txt, setTxt] = useState(String(value));
+  useEffect(() => setTxt(String(value)), [value]);
+  return (
+    <span className="num">
+      <input
+        type="number"
+        value={txt}
+        step={step}
+        min={min}
+        max={max}
+        data-testid={testId}
+        onChange={(e) => {
+          setTxt(e.target.value);
+          const v = parseFloat(e.target.value.replace(',', '.'));
+          if (Number.isFinite(v)) onChange(Math.max(min, Math.min(max, v)));
+        }}
+      />
+      {unit && <span className="muted"> {unit}</span>}
+    </span>
+  );
+}
+
+/** Editor of one road after it was placed: widths, kerbs, corner radii, rotation, the arms, roundabout geometry. */
+function RoadEditor({ i, road }: { i: number; road: Road }) {
+  const { updateCase } = useApp();
+  const o: RoadOpts = road.opts ?? { width: road.strips[0]?.width ?? 7, kerb: road.kerb };
+  const set = (p: Partial<RoadOpts>) => updateCase((c) => void (c.roads![i] = rebuildRoad(c.roads![i], p)));
+  const arms = o.arms ?? [];
+  const setArm = (k: number, p: Partial<Arm>) => set({ arms: arms.map((a, j) => (j === k ? { ...a, ...p } : a)) });
+  const rb = road.kind === 'roundabout';
+  const junction = road.kind === 'cross' || road.kind === 'tee' || rb;
+  const [a, b] = road.ctrl;
+  const rot = Math.round((Math.atan2(b.y - a.y, b.x - a.x) * 180) / Math.PI);
+  const rotate = (deg: number) =>
+    updateCase((c) => {
+      const r = c.roads![i];
+      const L = Math.hypot(b.x - a.x, b.y - a.y);
+      const t = (deg * Math.PI) / 180;
+      c.roads![i] = rebuildRoad({ ...r, ctrl: [a, { x: a.x + L * Math.cos(t), y: a.y + L * Math.sin(t) }, ...r.ctrl.slice(2)] }, {});
+    });
+  const R = o.radius ?? 18;
+  return (
+    <div className="road-editor" data-testid="road-editor">
+      <h4>
+        Edycja: #{i + 1} {ROAD_KINDS[road.kind].label}
+      </h4>
+      <div className="grid2">
+        {!rb && (
+          <>
+            <span>Szerokość jezdni</span>
+            <Num value={o.width} min={3} max={30} unit="m" testId="re-width" onChange={(w) => set(junction ? { width: w, arms: arms.map((x) => ({ ...x, width: w })) } : { width: w })} />
+          </>
+        )}
+        <span>Krawężnik</span>
+        <Chips<number> value={o.kerb} onChange={(k) => set({ kerb: k })} options={KERBS} />
+        <span>Promień narożników</span>
+        <span>
+          <Num value={o.cornerR ?? CORNER_R} min={0} max={60} unit="m" testId="re-cornerR" onChange={(v) => set({ cornerR: v })} />{' '}
+          <span className="muted small">(styk z innymi drogami{junction && !rb ? ' i między wlotami' : ''}; 0 = ostry)</span>
+        </span>
+        {junction && (
+          <>
+            <span>Obrót</span>
+            <Num value={rot} step={1} min={-360} max={360} unit="°" testId="re-rot" onChange={rotate} />
+          </>
+        )}
+        {rb && (
+          <>
+            <span>Średnica zewnętrzna</span>
+            <span>
+              <Num
+                value={2 * R}
+                step={1}
+                min={14}
+                max={120}
+                unit="m"
+                testId="re-diam"
+                onChange={(d) => set({ radius: d / 2 })}
+              />{' '}
+              {ROUNDABOUTS.map(([r, l]) => (
+                <button key={r} className="link" onClick={() => set({ ...roundaboutDefaults(r, o.kerb), arms: arms.length ? arms : roundaboutDefaults(r, o.kerb).arms, radius: r })}>
+                  {l.split(' ')[0]}
+                </button>
+              ))}
+            </span>
+            <span>Jezdnia ronda</span>
+            <Num value={o.ring ?? 7} min={4} max={16} unit="m" testId="re-ring" onChange={(v) => set({ ring: v })} />
+            <span>Opaska (przejezdna)</span>
+            <Num value={o.apron ?? 0} min={0} max={6} unit="m" testId="re-apron" onChange={(v) => set({ apron: v })} />
+            <span>Krawężnik opaski</span>
+            <Num value={Math.round((o.apronKerb ?? 0.05) * 100)} step={1} min={0} max={20} unit="cm" onChange={(v) => set({ apronKerb: v / 100 })} />
+            <span>Krawężnik wyspy środkowej</span>
+            <Num value={Math.round((o.islandKerb ?? 0.15) * 100)} step={1} min={0} max={40} unit="cm" onChange={(v) => set({ islandKerb: v / 100 })} />
+            <span>Wyspy dzielące</span>
+            <span>
+              dł. <Num value={o.splitLen ?? 12} min={3} max={40} unit="m" onChange={(v) => set({ splitLen: v })} /> szer. <Num value={o.splitWidth ?? 2.5} min={0.8} max={6} unit="m" onChange={(v) => set({ splitWidth: v })} />
+            </span>
+            <span className="muted small" style={{ gridColumn: '1 / -1' }}>
+              Wyspa środkowa Ø {(2 * (R - (o.ring ?? 7) - (o.apron ?? 0))).toFixed(1)} m
+            </span>
+          </>
+        )}
+      </div>
+      {junction && (
+        <>
+          <table data-testid="arms">
+            <thead>
+              <tr>
+                <th>wlot</th>
+                <th>kąt °</th>
+                <th>szer. m</th>
+                <th>dł. m</th>
+                {rb && (
+                  <>
+                    <th title="wyspa dzieląca">wyspa</th>
+                    <th title="promień wjazdu">R wjazdu</th>
+                    <th title="promień wyjazdu">R wyjazdu</th>
+                  </>
+                )}
+                <th />
+              </tr>
+            </thead>
+            <tbody>
+              {arms.map((arm, k) => (
+                <tr key={k}>
+                  <td>{k + 1}</td>
+                  <td>
+                    <Num value={arm.angle} step={5} min={-360} max={360} testId={`arm-angle${k}`} onChange={(v) => setArm(k, { angle: v })} />
+                  </td>
+                  <td>
+                    <Num value={arm.width} min={3} max={30} testId={`arm-width${k}`} onChange={(v) => setArm(k, { width: v })} />
+                  </td>
+                  <td>
+                    <Num value={arm.length} step={5} min={5} max={300} onChange={(v) => setArm(k, { length: v })} />
+                  </td>
+                  {rb && (
+                    <>
+                      <td>
+                        <input type="checkbox" checked={!!arm.splitter} onChange={(e) => setArm(k, { splitter: e.target.checked })} data-testid={`arm-split${k}`} />
+                      </td>
+                      <td>
+                        <Num value={arm.entryR ?? 12} min={0} max={60} testId={`arm-entry${k}`} onChange={(v) => setArm(k, { entryR: v })} />
+                      </td>
+                      <td>
+                        <Num value={arm.exitR ?? 15} min={0} max={60} testId={`arm-exit${k}`} onChange={(v) => setArm(k, { exitR: v })} />
+                      </td>
+                    </>
+                  )}
+                  <td>
+                    {arms.length > 1 && (
+                      <button className="link" onClick={() => set({ arms: arms.filter((_, j) => j !== k) })} title="usuń wlot">
+                        ✕
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <div className="row">
+            <button
+              data-testid="arm-add"
+              onClick={() => {
+                // new arm in the middle of the widest gap
+                const angs = arms.map((x) => ((x.angle % 360) + 360) % 360).sort((p, q) => p - q);
+                let best = 0;
+                let at = 45;
+                angs.forEach((x, k) => {
+                  const nx = k + 1 < angs.length ? angs[k + 1] : angs[0] + 360;
+                  if (nx - x > best) (best = nx - x), (at = (x + (nx - x) / 2) % 360);
+                });
+                const base = arms[0] ?? { width: o.width, length: 45 };
+                set({ arms: [...arms, { ...base, angle: Math.round(at) }] });
+              }}
+            >
+              + wlot
+            </button>
+          </div>
+          <p className="muted small">Kąt liczony od kierunku wskazanego przy wstawianiu (przeciwnie do zegara). Końce wlotów można też przeciągać na mapie.</p>
+        </>
+      )}
+    </div>
   );
 }
 

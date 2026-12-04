@@ -1,7 +1,7 @@
 import type { Vec2 } from '@crashit/physics-core';
 import { useMemo } from 'react';
 import * as THREE from 'three';
-import { type Road, roadCentreLines, roadEdgeLines, roadIslands, stripEdges } from '../simple/roads';
+import { offsetLine, type Road, roadGeometry, stripEdges } from '../simple/roads';
 import { noiseTexture } from './textures';
 
 /** Triangle strip between two polylines of equal length at heights za / zb; uv = world metres / 5. */
@@ -37,16 +37,16 @@ function ribbon(a: Vec2[], b: Vec2[], za: number, zb: number, closed = false): T
   return g;
 }
 
-/** Offset a polyline to its left by d (per-vertex averaged normals). */
-function offsetLeft(p: Vec2[], d: number): Vec2[] {
-  return p.map((q, i) => {
-    const a = p[Math.max(0, i - 1)];
-    const b = p[Math.min(p.length - 1, i + 1)];
-    const dx = b.x - a.x;
-    const dy = b.y - a.y;
-    const l = Math.hypot(dx, dy) || 1;
-    return { x: q.x - (dy / l) * d, y: q.y + (dx / l) * d };
-  });
+const offsetLeft = offsetLine;
+
+/** Flat polygon (any orientation) as a mesh geometry. */
+function flat(p: Vec2[]): THREE.BufferGeometry {
+  const g = new THREE.ShapeGeometry(new THREE.Shape(p.map((q) => new THREE.Vector2(q.x, q.y))), 1);
+  const uv: number[] = [];
+  const pos = g.getAttribute('position');
+  for (let i = 0; i < pos.count; i++) uv.push(pos.getX(i) / 5, pos.getY(i) / 5);
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  return g;
 }
 
 /**
@@ -54,12 +54,13 @@ function offsetLeft(p: Vec2[], d: number): Vec2[] {
  * islands, dashed centre lines and edge lines of roads without kerbs. Kerb stones themselves are drawn by the scene
  * (from the same kerbs the physics uses).
  */
-export function Roads3D({ roads, snow = false, wet = false }: { roads: Road[]; snow?: boolean; wet?: boolean }) {
+export function Roads3D({ roads, radii, snow = false, wet = false }: { roads: Road[]; radii?: Record<string, number>; snow?: boolean; wet?: boolean }) {
   const tex = useMemo(
     () => ({
       asphalt: noiseTexture(snow ? '#7d8084' : '#45484d', 0.16, 1, 7),
       grass: noiseTexture(snow ? '#e9ecef' : '#5b7146', 0.2, 160, 11),
       pavement: noiseTexture(snow ? '#dfe2e5' : '#b4b2ac', 0.07, 1, 3, 4),
+      pavers: noiseTexture(snow ? '#e4e2df' : '#9a8a78', 0.12, 1, 5, 6),
     }),
     [snow],
   );
@@ -70,16 +71,20 @@ export function Roads3D({ roads, snow = false, wet = false }: { roads: Road[]; s
         return ribbon(e.left, e.right, 0.004, 0.004, s.closed);
       }),
     );
-    const edges = roadEdgeLines(roads);
-    const walks = edges.filter((e) => e.kerb).map((e) => ribbon(e.pts, offsetLeft(e.pts, Math.min(3, e.depth)), e.height, e.height));
-    const islands = roadIslands(roads).map((p) => {
-      const sh = new THREE.Shape(p.map((q) => new THREE.Vector2(q.x, q.y)));
-      return new THREE.ShapeGeometry(sh, 24);
-    });
-    const islandH = roads.find((r) => r.kind === 'roundabout')?.kerb ?? 0.12;
+    const G = roadGeometry(roads, radii);
+    const edges = G.edges;
+    carriage.push(...G.fills.map(flat));
+    const walks = edges
+      .filter((e) => e.kerb && !e.island && !e.noWalk)
+      .map((e) => ribbon(e.pts, offsetLeft(e.pts, Math.min(3, e.depth, e.radius !== undefined ? e.radius * 0.9 : 3)), e.height, e.height));
+    const ring = roads.find((r) => r.kind === 'roundabout')?.opts;
+    const islands = [
+      ...G.discs.map((p) => ({ g: flat(p.pts), h: (p.kind === 'apron' ? (ring?.apronKerb ?? 0.05) : (ring?.islandKerb ?? 0.15)) + 0.004, mat: p.kind === 'apron' ? 'pavers' : 'grass' })),
+      ...G.islands.map((p) => ({ g: flat(p.pts), h: p.height + 0.002, mat: p.kind === 'splitter' ? 'pavement' : 'grass' })),
+    ] as Array<{ g: THREE.BufferGeometry; h: number; mat: 'pavers' | 'grass' | 'pavement' }>;
     // markings: centre dashes (3 m on, 4 m off) and edge lines of roads without kerbs
     const dashes: Array<{ x: number; y: number; a: number; l: number }> = [];
-    for (const line of roadCentreLines(roads)) {
+    for (const line of G.centre) {
       let carry = 0;
       for (let i = 0; i + 1 < line.length; i++) {
         const a = line[i];
@@ -94,8 +99,8 @@ export function Roads3D({ roads, snow = false, wet = false }: { roads: Road[]; s
       }
     }
     const edgeLines = edges.filter((e) => !e.kerb).map((e) => ribbon(offsetLeft(e.pts, -0.15), offsetLeft(e.pts, -0.3), 0.007, 0.007));
-    return { carriage, walks, islands, islandH, dashes, edgeLines };
-  }, [roads]);
+    return { carriage, walks, islands, dashes, edgeLines };
+  }, [roads, radii]);
   return (
     <group>
       <mesh position={[0, 0, -0.01]} receiveShadow>
@@ -112,9 +117,9 @@ export function Roads3D({ roads, snow = false, wet = false }: { roads: Road[]; s
           <meshStandardMaterial map={tex.pavement} roughness={0.85} />
         </mesh>
       ))}
-      {geo.islands.map((g, k) => (
-        <mesh key={`i${k}`} geometry={g} position={[0, 0, geo.islandH]} receiveShadow>
-          <meshStandardMaterial map={tex.grass} roughness={1} />
+      {geo.islands.map((i, k) => (
+        <mesh key={`i${k}`} geometry={i.g} position={[0, 0, i.h]} receiveShadow>
+          <meshStandardMaterial map={tex[i.mat]} roughness={i.mat === 'grass' ? 1 : 0.85} />
         </mesh>
       ))}
       {geo.dashes.map((d, k) => (

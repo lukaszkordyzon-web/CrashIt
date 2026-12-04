@@ -408,3 +408,12 @@ ul.parts li b { font-weight: 600; }
 .plan-check li { padding: 2px 0; }
 .plan-check li.ok { color: #8fe3a2; }
 .plan-check li.bad { color: #f0a35e; }
+.plan .corner-label { fill: #1d4ed8; font-size: 11px; font-weight: 700; pointer-events: none; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
+.plan .arm-label { fill: #fff; font-size: 9.5px; font-weight: 700; pointer-events: none; }
+.road-editor { border: 1px solid var(--line, #d0d4da); border-radius: 8px; padding: 8px 10px; margin: 8px 0; background: rgba(37, 99, 235, 0.04); }
+.road-editor h4 { margin: 0 0 6px; font-size: 13px; }
+.road-editor .grid2 { display: grid; grid-template-columns: auto 1fr; gap: 4px 8px; align-items: center; font-size: 12.5px; }
+.road-editor input[type='number'] { width: 70px; }
+.road-editor table { border-collapse: collapse; font-size: 12px; margin-top: 6px; width: 100%; }
+.road-editor th, .road-editor td { padding: 2px 3px; text-align: left; }
+.road-editor td input[type='number'] { width: 52px; }

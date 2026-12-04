@@ -685,7 +685,7 @@ export function Scene3D() {
       </directionalLight>
       <GroundFirst>
       {roads.length > 0 ? (
-        <Roads3D roads={roads} snow={c.surface === 'snow' || wx?.sky === 'snow'} wet={c.surface === 'wet' || wx?.sky === 'rain' || wx?.sky === 'heavyRain'} />
+        <Roads3D roads={roads} radii={c.corners} snow={c.surface === 'snow' || wx?.sky === 'snow'} wet={c.surface === 'wet' || wx?.sky === 'rain' || wx?.sky === 'heavyRain'} />
       ) : basemap === 'schema' ? <SchemaGround curbH={schemaKerb.length ? Math.max(...schemaKerb.map((k) => k.height)) : 0} /> : basemap === 'osm' || basemap === 'satellite' ? <TileGround c={c} /> : <GridGround />}
       </GroundFirst>
       <RoadObjects3D obstacles={(simple ? c.obstacles : active?.scenario.obstacles) ?? []} focus={focus} active={replay ? active : null} />

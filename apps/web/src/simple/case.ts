@@ -16,7 +16,7 @@ import {
   type WheelConfig,
 } from '@crashit/physics-core';
 import { findModel, modelLabel, stiffnessFor, toVehicleParams } from '@crashit/vehicle-db';
-import { polyLen, type Road, roadKerbs } from './roads';
+import { geoKerbs, polyLen, type Road, type RoadGeometry, roadGeometry } from './roads';
 
 /* ------------------------------------------------------------------ *
  * "Case" = what a non-expert user describes. Everything else derives. *
@@ -183,6 +183,8 @@ export interface SimpleCase {
   obstacles?: Obstacle[];
   /** Roads built from templates or drawn; their kerbs join the drawn ones. */
   roads?: Road[];
+  /** Junction corner radii set by hand [m] (key = corner point, see cornerKey). */
+  corners?: Record<string, number>;
   /** Weather and light at the time of the accident. */
   weather?: Weather;
   /** Vehicle ↔ infrastructure contacts found at the scene. */
@@ -198,12 +200,21 @@ export const CURB_HEIGHTS: Array<[number, string, string]> = [
 /** Kerbs of the schematic intersection (carriageways 7 m). */
 export const schemaCurbs = (height = 0.12): Curb[] => intersectionCurbs(3.5, height, 400);
 /** Kerbs used by the physics for a case. */
-const roadKerbCache = new WeakMap<Road[], Curb[]>();
+const roadGeoCache = new WeakMap<Road[], { radii: Record<string, number> | undefined; geo: RoadGeometry; kerbs: Curb[] }>();
+/** Geometry of the case's road network (cached per roads + corner radii). */
+export const caseRoadGeometry = (c: SimpleCase): RoadGeometry | null => {
+  if (!c.roads?.length) return null;
+  let e = roadGeoCache.get(c.roads);
+  if (!e || e.radii !== c.corners) {
+    const geo = roadGeometry(c.roads, c.corners);
+    e = { radii: c.corners, geo, kerbs: geoKerbs(geo) };
+    roadGeoCache.set(c.roads, e);
+  }
+  return e.geo;
+};
 export const caseRoadKerbs = (c: SimpleCase): Curb[] => {
-  if (!c.roads?.length) return [];
-  let k = roadKerbCache.get(c.roads);
-  if (!k) roadKerbCache.set(c.roads, (k = roadKerbs(c.roads)));
-  return k;
+  if (!caseRoadGeometry(c)) return [];
+  return roadGeoCache.get(c.roads!)!.kerbs;
 };
 export const caseCurbs = (c: SimpleCase): Curb[] => [...(c.curbs ?? []), ...caseRoadKerbs(c)];
 

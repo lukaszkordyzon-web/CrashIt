@@ -13,13 +13,54 @@ export interface Curb {
 }
 
 /** Ground height [m] at a point: the highest kerb strip containing it, 0 on the carriageway. */
+/** Packed kerb data for the fast ground-height query: ax, ay, ex, ey, len, depth, height, cx, cy, reach². */
+const PACK = 10;
+const packCache = new WeakMap<readonly Curb[], Float64Array>();
+function packed(curbs: readonly Curb[]): Float64Array {
+  let a = packCache.get(curbs);
+  if (a) return a;
+  a = new Float64Array(curbs.length * PACK);
+  curbs.forEach((c, i) => {
+    const dx = c.b.x - c.a.x;
+    const dy = c.b.y - c.a.y;
+    const len = Math.hypot(dx, dy);
+    const depth = Math.min(c.depth ?? 1e6, 1e6);
+    const o = i * PACK;
+    a![o] = c.a.x;
+    a![o + 1] = c.a.y;
+    a![o + 2] = len > 1e-9 ? dx / len : 0;
+    a![o + 3] = len > 1e-9 ? dy / len : 0;
+    a![o + 4] = len > 1e-9 ? len : -1;
+    a![o + 5] = depth;
+    a![o + 6] = c.height;
+    // bounding circle of the raised rectangle (face × depth)
+    const ex = len > 1e-9 ? dx / len : 0;
+    const ey = len > 1e-9 ? dy / len : 0;
+    a![o + 7] = c.a.x + dx / 2 - (ey * depth) / 2;
+    a![o + 8] = c.a.y + dy / 2 + (ex * depth) / 2;
+    const r = Math.hypot(len / 2, depth / 2) + 1e-6;
+    a![o + 9] = r * r;
+  });
+  packCache.set(curbs, a);
+  return a;
+}
+
+/** Height of the ground at p: the highest kerb strip containing it (0 = carriageway). */
 export function groundHeight(curbs: readonly Curb[] | undefined, p: Vec2): number {
-  if (!curbs) return 0;
+  if (!curbs || !curbs.length) return 0;
+  const a = packed(curbs);
   let h = 0;
-  for (const c of curbs) {
-    if (c.height <= h) continue;
-    const s = curbLocal(c, p);
-    if (s && s.d >= 0 && s.d <= (c.depth ?? Infinity)) h = c.height;
+  for (let o = 0; o < a.length; o += PACK) {
+    if (a[o + 6] <= h || a[o + 4] < 0) continue;
+    const qx = p.x - a[o + 7];
+    const qy = p.y - a[o + 8];
+    if (qx * qx + qy * qy > a[o + 9]) continue;
+    const px = p.x - a[o];
+    const py = p.y - a[o + 1];
+    const t = px * a[o + 2] + py * a[o + 3];
+    if (t < 0 || t > a[o + 4]) continue;
+    const d = -px * a[o + 3] + py * a[o + 2];
+    if (d >= 0 && d <= a[o + 5]) h = a[o + 6];
   }
   return h;
 }

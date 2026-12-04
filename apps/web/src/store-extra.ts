@@ -36,6 +36,9 @@ export const useUi = create<{
   /** Placing a road template / drawing a road (clicked points so far). */
   roadDraw: RoadDraw | null;
   setRoadDraw: (d: RoadDraw | null) => void;
+  /** Road selected for editing (index in the case's roads). */
+  selRoad: number | null;
+  setSelRoad: (i: number | null) => void;
   /** Drawing tyre / scrape marks of a vehicle. */
   skidDraw: SkidDraw | null;
   setSkidDraw: (d: SkidDraw | null) => void;
@@ -52,6 +55,8 @@ export const useUi = create<{
   clearLive: () => set({ live: [] }),
   roadDraw: null,
   setRoadDraw: (roadDraw) => set({ roadDraw }),
+  selRoad: null,
+  setSelRoad: (selRoad) => set({ selRoad }),
   skidDraw: null,
   setSkidDraw: (skidDraw) => set({ skidDraw }),
   rollDraw: null,

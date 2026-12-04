@@ -104,7 +104,28 @@ try {
   await page.mouse.click(rb.x + rb.width * 0.7, rb.y + rb.height * 0.5);
   await page.click('[data-testid=road-cross]');
   st = await state();
-  check(st.caseData.roads?.length === 1 && st.caseData.roads[0].strips.length === 2 && (st.built?.scenario.curbs?.length ?? 0) === 8, 'crossroads placed from a template, its 8 kerbs used by the physics');
+  const k0 = st.built?.scenario.curbs?.length ?? 0;
+  check(st.caseData.roads?.length === 1 && st.caseData.roads[0].strips.length === 4 && k0 > 20, `crossroads placed from a template, its kerbs with rounded corners used by the physics (${k0} pieces)`);
+  // the new road opens in the editor: corner radius for all its corners, then one corner dragged by hand
+  check(await page.locator('[data-testid=road-editor]').isVisible(), 'placed road opens in the road editor');
+  await page.fill('[data-testid=re-cornerR]', '12');
+  await page.waitForTimeout(200);
+  const corner = page.locator('[data-testid^=corner-]').first();
+  check((await page.locator('[data-testid^=corner-]').count()) === 4, 'four corner handles on the crossroads');
+  const cTitle = await corner.locator('title').textContent();
+  check(/R 12\.0 m/.test(cTitle ?? ''), `corner radius set for the road (${cTitle})`);
+  const cb = (await corner.locator('circle').nth(1).boundingBox())!;
+  await page.mouse.move(cb.x + cb.width / 2, cb.y + cb.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(cb.x + cb.width / 2 + 25, cb.y + cb.height / 2 + 25, { steps: 5 });
+  await page.mouse.up();
+  st = await state();
+  const manual = Object.values(st.caseData.corners ?? {}) as number[];
+  check(manual.length === 1 && manual[0] !== 12, `one corner radius dragged by hand (${manual[0]} m)`);
+  await page.click('[data-testid=corners-reset]');
+  st = await state();
+  check(Object.keys(st.caseData.corners ?? {}).length === 0, 'corner radii back to automatic');
+  const k1 = st.built?.scenario.curbs?.length ?? 0;
   await page.click('[data-testid=curb-draw]');
   const kb = (await page.locator('[data-testid=plan2d]').boundingBox())!;
   await page.mouse.click(kb.x + kb.width * 0.2, kb.y + kb.height * 0.15);
@@ -114,7 +135,7 @@ try {
   await page.click('[data-testid=curb-draw]');
   st = await state();
   const cs = st.caseData.curbs ?? [];
-  check(cs.length === 2 && cs[0].b.x === cs[1].a.x && cs[0].b.y === cs[1].a.y && st.built?.scenario.curbs?.length === 10, 'kerb drawn on the map as one continuous run, used by the physics');
+  check(cs.length === 2 && cs[0].b.x === cs[1].a.x && cs[0].b.y === cs[1].a.y && st.built?.scenario.curbs?.length === k1 + 2, 'kerb drawn on the map as one continuous run, used by the physics');
   // roadside objects: a lamp post (one click) and a steel barrier (two clicks)
   await page.click('[data-testid=obj-lamp]');
   await page.mouse.click(kb.x + kb.width * 0.3, kb.y + kb.height * 0.85);

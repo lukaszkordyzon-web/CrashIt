@@ -2,8 +2,8 @@ import { bodyCorners, impactGeometry, layoutGeometry, NEUTRAL_VALUES, type Obsta
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EVIDENCE_COLOR, VEH_COLORS } from '../colors';
 import { crushProgress, posesAt, smoothPath, toWorld, wheelPaths } from '../playback';
-import { caseVehicleParams, CONTACT_EFFECT, damageSpec, layoutPreview, REST_ATTITUDE, SKID_KINDS, vehicleName } from '../simple/case';
-import { makeRoad, polyLen, ROAD_KINDS } from '../simple/roads';
+import { caseRoadGeometry, caseVehicleParams, CONTACT_EFFECT, damageSpec, layoutPreview, REST_ATTITUDE, SKID_KINDS, vehicleName } from '../simple/case';
+import { type Corner, makeRoad, onStrip, polyLen, rebuildRoad, ROAD_KINDS } from '../simple/roads';
 import { RoadLayer } from './RoadLayer';
 import { hasSolution, useActive, useApp } from '../store';
 import { useUi } from '../store-extra';
@@ -26,7 +26,11 @@ type Drag =
   | { kind: 'impact' }
   | { kind: 'radius' }
   | { kind: 'heading'; i: number }
-  | { kind: 'evidence'; i: number };
+  | { kind: 'evidence'; i: number }
+  | { kind: 'corner'; c: Corner }
+  | { kind: 'arm'; road: number; arm: number }
+  | { kind: 'ctrl'; road: number; k: number }
+  | { kind: 'roadMove'; road: number; x0: number; y0: number; ctrl: Array<{ x: number; y: number }> };
 
 const DEFAULT_HEADING = [0, Math.PI / 2];
 const HANDLE_DIST = 11;
@@ -49,6 +53,8 @@ export function MapPlan() {
   const setRoadDraw = useUi((s) => s.setRoadDraw);
   const skidDraw = useUi((s) => s.skidDraw);
   const setSkidDraw = useUi((s) => s.setSkidDraw);
+  const selRoad = useUi((s) => s.selRoad);
+  const setSelRoad = useUi((s) => s.setSelRoad);
   const rollDraw = useUi((s) => s.rollDraw);
   const setRollDraw = useUi((s) => s.setRollDraw);
   /** Plan sytuacyjny: a line drawing on paper while the accident is described (the map is only a faint reference). */
@@ -147,7 +153,11 @@ export function MapPlan() {
   const finishRoad = (pts: Array<{ x: number; y: number }>) => {
     if (!roadDraw) return;
     const r = makeRoad(roadDraw.kind, pts, { width: roadDraw.width, kerb: roadDraw.kerb, radius: roadDraw.radius });
-    if (r) app.updateCase((c) => void (c.roads = [...(c.roads ?? []), r]));
+    if (r) {
+      const n = caseData.roads?.length ?? 0;
+      app.updateCase((c) => void (c.roads = [...(c.roads ?? []), r]));
+      if (roadDraw.kind !== 'free') setSelRoad(n);
+    }
   };
   const finishSkid = () => {
     if (!skidDraw) return;
@@ -167,6 +177,72 @@ export function MapPlan() {
     return { x0: a.x, x1: b.x, y0: b.y, y1: a.y };
   }, [view, size]);
   const tx: ViewTx = { sx, sy, k: view.k, bounds };
+  const roadGeo = simple ? caseRoadGeometry(caseData) : null;
+  /** Handles of the road network: corner radii (drag along the bisector, double click = automatic), and for the selected road its arms / points. */
+  const roadHandles = () => {
+    const roads = caseData.roads ?? [];
+    const sel = selRoad !== null ? roads[selRoad] : undefined;
+    return (
+      <g data-testid="road-handles">
+        {roadGeo?.corners.map((c) => {
+          const mid = c.arc[Math.floor(c.arc.length / 2)];
+          const manual = caseData.corners?.[c.key] !== undefined;
+          return (
+            <g
+              key={c.key}
+              className="handle"
+              data-testid={`corner-${c.key}`}
+              onPointerDown={(e) => start(e, { kind: 'corner', c })}
+              onDoubleClick={() =>
+                app.updateCase((cs) => {
+                  const o = { ...(cs.corners ?? {}) };
+                  delete o[c.key];
+                  cs.corners = o;
+                })
+              }
+            >
+              <title>{`Promień narożnika R ${c.R.toFixed(1)} m (auto ${c.Rauto} m, max ${c.Rmax.toFixed(0)} m). Przeciągnij, by zmienić; dwuklik = automatyczny.`}</title>
+              <circle cx={sx(mid.x)} cy={sy(mid.y)} r={9} fill="transparent" />
+              <circle cx={sx(mid.x)} cy={sy(mid.y)} r={4.5} fill={manual ? '#f59e0b' : '#fff'} stroke="#2563eb" strokeWidth={1.6} />
+              {view.k > 4 && (
+                <text x={sx(mid.x) + 7} y={sy(mid.y) - 6} className="corner-label">
+                  R{(Math.round(c.R * 10) / 10).toLocaleString('pl-PL')}
+                </text>
+              )}
+            </g>
+          );
+        })}
+        {sel && selRoad !== null && (sel.kind === 'cross' || sel.kind === 'tee' || sel.kind === 'roundabout')
+          ? [
+              <g key="mv" className="handle" data-testid="road-move" onPointerDown={(e) => start(e, { kind: 'roadMove', road: selRoad, x0: mouse(e).x, y0: mouse(e).y, ctrl: sel.ctrl })}>
+                <title>Przesuń</title>
+                <rect x={sx(sel.ctrl[0].x) - 6} y={sy(sel.ctrl[0].y) - 6} width={12} height={12} fill="#2563eb" stroke="#fff" strokeWidth={1.5} />
+              </g>,
+              ...sel.strips
+                .filter((s) => s.arm !== undefined)
+                .map((s) => {
+                  const e = s.pts[s.pts.length - 1];
+                  return (
+                    <g key={`arm${s.arm}`} className="handle" data-testid={`arm-${s.arm}`} onPointerDown={(ev) => start(ev, { kind: 'arm', road: selRoad, arm: s.arm! })}>
+                      <title>{`Wlot ${s.arm! + 1}: przeciągnij, by zmienić kierunek i długość`}</title>
+                      <circle cx={sx(e.x)} cy={sy(e.y)} r={7} fill="#2563eb" stroke="#fff" strokeWidth={1.5} />
+                      <text x={sx(e.x)} y={sy(e.y) + 3.5} textAnchor="middle" className="arm-label">
+                        {s.arm! + 1}
+                      </text>
+                    </g>
+                  );
+                }),
+            ]
+          : sel &&
+            selRoad !== null &&
+            sel.ctrl.map((p, k) => (
+              <g key={`ct${k}`} className="handle" data-testid={`ctrl-${k}`} onPointerDown={(e) => start(e, { kind: 'ctrl', road: selRoad, k })}>
+                <circle cx={sx(p.x)} cy={sy(p.y)} r={6} fill="#2563eb" stroke="#fff" strokeWidth={1.5} />
+              </g>
+            ))}
+      </g>
+    );
+  };
   const path = (pts: Array<{ x: number; y: number }>) => pts.map((p, i) => `${i ? 'L' : 'M'}${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join('');
   const mouse = (e: React.PointerEvent | React.WheelEvent) => {
     const r = ref.current!.getBoundingClientRect();
@@ -205,6 +281,38 @@ export function MapPlan() {
         const P = c.impact!;
         c.vehicles[d.i].heading = Math.round(Math.atan2(P.y - m.y, P.x - m.x) / (Math.PI / 180)) * (Math.PI / 180);
       });
+    else if (d.kind === 'corner') {
+      const { c } = d;
+      // distance from the sharp corner to the middle of the arc = R (1 / sin(α/2) − 1)
+      const dd = Math.max(0, (m.x - c.C.x) * c.bis.x + (m.y - c.C.y) * c.bis.y);
+      const R = Math.max(0, Math.min(c.Rmax, Math.round((dd / (1 / Math.sin(c.alpha / 2) - 1)) * 2) / 2));
+      app.updateCase((cs) => void (cs.corners = { ...(cs.corners ?? {}), [c.key]: R }));
+    } else if (d.kind === 'arm')
+      app.updateCase((cs) => {
+        const r = cs.roads?.[d.road];
+        const arms = r?.opts?.arms;
+        if (!r || !arms) return;
+        const [a, b] = r.ctrl;
+        const a0 = Math.atan2(b.y - a.y, b.x - a.x);
+        const ang = Math.round((((Math.atan2(m.y - a.y, m.x - a.x) - a0) * 180) / Math.PI + 720) % 360);
+        const R0 = r.kind === 'roundabout' ? (r.opts?.radius ?? 18) : 0;
+        const length = Math.max(8, Math.round(Math.hypot(m.x - a.x, m.y - a.y) - R0));
+        cs.roads![d.road] = rebuildRoad(r, { arms: arms.map((x, k) => (k === d.arm ? { ...x, angle: ang, length } : x)) });
+      });
+    else if (d.kind === 'ctrl')
+      app.updateCase((cs) => {
+        const r = cs.roads?.[d.road];
+        if (!r) return;
+        cs.roads![d.road] = rebuildRoad({ ...r, ctrl: r.ctrl.map((p, k) => (k === d.k ? { x: r1(m.x), y: r1(m.y) } : p)) }, {});
+      });
+    else if (d.kind === 'roadMove')
+      app.updateCase((cs) => {
+        const r = cs.roads?.[d.road];
+        if (!r) return;
+        const dx = r1(m.x - d.x0);
+        const dy = r1(m.y - d.y0);
+        cs.roads![d.road] = rebuildRoad({ ...r, ctrl: d.ctrl.map((p) => ({ x: p.x + dx, y: p.y + dy })) }, {});
+      });
     else if (d.kind === 'evidence')
       app.update((sc) => {
         const ev = sc.evidence.rest[d.i];
@@ -231,6 +339,17 @@ export function MapPlan() {
         setRoadDraw({ ...roadDraw, pts: [] });
         setHover(null);
       } else setRoadDraw({ ...roadDraw, pts: next });
+      return;
+    }
+    if (d?.kind === 'pan' && !d.moved && simple && step === 'roads' && !drawing) {
+      // pick a road to edit (the topmost one under the click)
+      const m = mouse(e);
+      const roads = caseData.roads ?? [];
+      let hit: number | null = null;
+      roads.forEach((r, k) => {
+        if (r.strips.some((s) => onStrip(s, m))) hit = k;
+      });
+      setSelRoad(hit);
       return;
     }
     if (d?.kind === 'pan' && !d.moved && simple && skidDraw) {
@@ -406,11 +525,14 @@ export function MapPlan() {
         {simple && (!!caseData.roads?.length || roadDraw) && (
           <RoadLayer
             roads={caseData.roads ?? []}
+            radii={caseData.corners}
+            selected={step === 'roads' ? selRoad : null}
             tx={tx}
             sketch={sketch}
             draft={roadDraw && roadDraw.pts.length && hover ? makeRoad(roadDraw.kind, [...roadDraw.pts, hover], { width: roadDraw.width, kerb: roadDraw.kerb, radius: roadDraw.radius }) : null}
           />
         )}
+        {simple && step === 'roads' && !drawing && roadHandles()}
         {simple && roadDraw?.pts.map((p, k) => <circle key={`rp${k}`} cx={sx(p.x)} cy={sy(p.y)} r={4} fill="#7aa7ff" stroke="#fff" strokeWidth={1.5} />)}
         {simple && <CurbLayer curbs={caseData.curbs ?? []} tx={tx} sketch={sketch} draft={curbDraw?.a ? { a: curbDraw.a, b: hover ?? curbDraw.a, height: curbDraw.height } : null} />}
 
