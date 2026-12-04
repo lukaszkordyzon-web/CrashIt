@@ -83,7 +83,7 @@ export interface CaseVehicle {
   /** Body paint id (colors.ts PAINTS); default per slot. */
   paint?: string;
   /** User-supplied 3D model (.glb kept in the browser's IndexedDB under `key`). */
-  model3d?: { key: string; name: string; flip: boolean };
+  model3d?: { key: string; name: string; flip: boolean; part?: number };
 }
 
 export type Basemap = 'osm' | 'satellite' | 'schema' | 'none';

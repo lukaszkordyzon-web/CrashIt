@@ -14,6 +14,50 @@ function se(t: number, n: number): [number, number] {
   return [Math.sign(c) * Math.abs(c) ** (2 / n), Math.sign(s) * Math.abs(s) ** (2 / n)];
 }
 
+/**
+ * Rounded-rectangle section, K points spaced evenly along the perimeter (so flat sides get as many points as the
+ * corners and wheel arches cut cleanly), starting at the bottom centre, counter-clockwise seen from the front.
+ * Returns unit offsets: y/a ∈ [−1, 1], z/b ∈ [−1, 1]. rTop / rBot are absolute radii [m].
+ */
+function rrect(a: number, b: number, rTop: number, rBot: number, K: number): Array<[number, number]> {
+  rTop = Math.min(rTop, a * 0.98, b * 0.98);
+  rBot = Math.min(rBot, a * 0.98, b * 0.98);
+  // segments: bottom half, bottom-right arc, right side, top-right arc, top, top-left arc, left side, bottom-left arc, bottom half
+  const segs: Array<{ len: number; at: (f: number) => [number, number] }> = [];
+  const line = (y0: number, z0: number, y1: number, z1: number) => segs.push({ len: Math.hypot(y1 - y0, z1 - z0), at: (f) => [y0 + (y1 - y0) * f, z0 + (z1 - z0) * f] });
+  const arc = (cy: number, cz: number, r: number, t0: number) => segs.push({ len: (r * Math.PI) / 2, at: (f) => [cy + r * Math.cos(t0 + (f * Math.PI) / 2), cz + r * Math.sin(t0 + (f * Math.PI) / 2)] });
+  line(0, -b, a - rBot, -b);
+  arc(a - rBot, -b + rBot, rBot, -Math.PI / 2);
+  line(a, -b + rBot, a, b - rTop);
+  arc(a - rTop, b - rTop, rTop, 0);
+  line(a - rTop, b, -a + rTop, b);
+  arc(-a + rTop, b - rTop, rTop, Math.PI / 2);
+  line(-a, b - rTop, -a, -b + rBot);
+  arc(-a + rBot, -b + rBot, rBot, Math.PI);
+  line(-a + rBot, -b, 0, -b);
+  const total = segs.reduce((s, g) => s + g.len, 0);
+  const out: Array<[number, number]> = [];
+  let si = 0;
+  let acc = 0;
+  for (let k = 0; k < K; k++) {
+    const d = (k / K) * total;
+    while (si < segs.length - 1 && acc + segs[si].len < d) acc += segs[si++].len;
+    const [y, z] = segs[si].at(segs[si].len > 0 ? (d - acc) / segs[si].len : 0);
+    out.push([y / a, z / b]);
+  }
+  return out;
+}
+
+/** Is (y, z) inside a rounded rectangle of half sizes a, b centred at zm? */
+function inRRect(a: number, b: number, rTop: number, rBot: number, y: number, dz: number): boolean {
+  const ay = Math.abs(y);
+  if (ay > a || Math.abs(dz) > b) return false;
+  const r = Math.min(dz > 0 ? rTop : rBot, a * 0.98, b * 0.98);
+  const ey = ay - (a - r);
+  const ez = Math.abs(dz) - (b - r);
+  return ey <= 0 || ez <= 0 || ey * ey + ez * ez <= r * r;
+}
+
 /** Material slots of the lower body. */
 export const BODY = { paint: 0, trim: 1, well: 2, head: 3, tail: 4, seam: 5, grille: 6 } as const;
 /** Material slots of the greenhouse. */
@@ -101,7 +145,7 @@ export function buildCarGeometry(v: VehicleParams): CarGeometry {
   const H = v.height;
   const W = v.width;
   const L = v.length;
-  const K = 64;
+  const K = 112;
   const zc = p.clearance;
   const wr = v.wheelRadius ?? p.wheelRadius;
   const ht = v.track / 2;
@@ -111,11 +155,14 @@ export function buildCarGeometry(v: VehicleParams): CarGeometry {
   const r0 = p.roof[0][0];
   const r1 = p.roof[p.roof.length - 1][0];
   const fourDoor = v.bodyType !== 'van' && v.bodyType !== 'city';
+  const van = v.bodyType === 'van';
 
   // door shut lines (x positions) — front door starts just behind the A-pillar base
   const xA = xAt(v, r1) - 0.04;
   const seams = [xA, xA - 1.05];
   if (fourDoor && xA - 1.95 > -v.lr + wr * 0.6) seams.push(xA - 1.95);
+  // van: sliding side door behind the cab door
+  if (v.bodyType === 'van') seams.push(xA - 2.3);
   const gap = 0.0045;
 
   // ring stations: uniform + a pair around every shut line
@@ -133,9 +180,8 @@ export function buildCarGeometry(v: VehicleParams): CarGeometry {
   const zT = profileAt(p.belt, 0.03, 0.6) * H - 0.12; // tail-light level
   const inWell = (x: number, z: number) => wheelX.some((wx) => (x - wx) ** 2 + (z - wr) ** 2 < (wr + 0.075) ** 2);
 
-  // cross-section exponent: high = flat sides / flat bonnet with tight radii (vans are boxes)
-  const NX = v.bodyType === 'van' ? 10 : 6.5;
-  // section of the lower body at station u: centre x, half width a, centre height zm, half height b
+  // edge radii in metres (not a fraction of the size): a van is a box with crisp edges, cars have a softer shoulder
+  // section of the lower body at station u: centre x, half width a, centre height zm, half height b, radii
   const section = (u: number) => {
     const x = xAt(v, u);
     const dEnd = Math.min(u, 1 - u) * L;
@@ -146,28 +192,48 @@ export function buildCarGeometry(v: VehicleParams): CarGeometry {
     const a = ((widthFactor(p, u) * W) / 2) * (0.9 + 0.1 * round);
     const zLow = zc + (1 - round) * 0.05;
     const zTop = zb - (1 - round) * 0.03;
-    return { x, a, zm: (zLow + zTop) / 2, b: (zTop - zLow) / 2 };
+    const b = (zTop - zLow) / 2;
+    // the bonnet / boot lid meets the wings in a soft shoulder; a van's cargo box is crisper
+    const rTop = van ? 0.03 : 0.11;
+    return { x, a, zm: (zLow + zTop) / 2, b, rTop, rBot: 0.05 };
   };
+  /** Gentle side bulge (widest at mid height) and tumblehome / sill tuck, as a factor on the half width. */
+  const sideShape = (sz: number) => (1 + 0.025 * (1 - sz * sz)) * (sz < -0.7 ? 1 - 0.1 * (-sz - 0.7) : 1) * (sz > 0.45 ? 1 - (van ? 0.03 : 0.07) * (sz - 0.45) : 1);
   const rings: number[][][] = [];
   const ringA: number[] = [];
   const secs = stations.map(section);
+  const archR = wr + 0.075;
+  // perimeter spacing of the ring points (the cut snaps the last row of skin vertices onto the arch)
+  const ARCH_SNAP = Math.max(0.04, (2 * (W + H)) / K);
   for (const sc of secs) {
     const { x, a, zm, b } = sc;
     const ring: number[][] = [];
-    for (let k = 0; k < K; k++) {
-      const [cy, sz] = se((2 * Math.PI * k) / K - Math.PI / 2, NX);
-      // tumblehome above the shoulder, slight tuck under the sill
-      let y = a * cy * (sz < -0.7 ? 1 - 0.1 * (-sz - 0.7) : 1) * (sz > 0.45 ? 1 - 0.07 * (sz - 0.45) : 1);
-      const z = zm + b * sz;
-      // wheel well: pull the side skin in behind the tyre
-      if (Math.abs(y) > a * 0.55 && inWell(x, z)) y = Math.sign(y) * Math.min(Math.abs(y), ht - 0.13);
-      ring.push([x, y, z]);
+    for (const [cy, sz] of rrect(a, b, sc.rTop, sc.rBot, K)) {
+      let y = a * cy * sideShape(sz);
+      let z = zm + b * sz;
+      let xx = x;
+      if (Math.abs(y) > a * 0.55) {
+        let wx = wheelX[0];
+        for (const w of wheelX) if (Math.abs(x - w) < Math.abs(x - wx)) wx = w;
+        const dw = Math.hypot(x - wx, z - wr);
+        if (dw < archR - ARCH_SNAP) y = Math.sign(y) * Math.min(Math.abs(y), ht - 0.13);
+        else if (dw < archR) {
+          // the skin vertex nearest the cut moves onto the arch circle: a clean round edge instead of grid steps
+          const k2 = (archR + 0.001) / Math.max(1e-6, dw);
+          xx = wx + (x - wx) * k2;
+          z = wr + (z - wr) * k2;
+        } else if (dw < archR + 0.06) y *= 1 + 0.012 * Math.sin((Math.PI * (dw - archR)) / 0.06);
+      }
+      ring.push([xx, y, z]);
     }
     rings.push(ring);
     ringA.push(a);
   }
   /** Body surface x at (y, z) on the front (+1) or rear (−1) end; null when (y, z) is outside the body. */
-  const inside = (q: { a: number; zm: number; b: number }, y: number, z: number) => Math.abs(y / q.a) ** NX + Math.abs((z - q.zm) / q.b) ** NX <= 1;
+  const inside = (q: { a: number; zm: number; b: number; rTop: number; rBot: number }, y: number, z: number) => {
+    const sz = (z - q.zm) / q.b;
+    return inRRect(q.a * sideShape(Math.max(-1, Math.min(1, sz))), q.b, q.rTop, q.rBot, y, z - q.zm);
+  };
   const surfaceX = (y: number, z: number, end: 1 | -1): number | null => {
     const n = secs.length;
     const mid = Math.floor(n / 2);
@@ -181,7 +247,7 @@ export function buildCarGeometry(v: VehicleParams): CarGeometry {
         let hi = 1;
         const A = secs[prev];
         const B = secs[i];
-        const lerp = (f: number) => ({ a: A.a + (B.a - A.a) * f, zm: A.zm + (B.zm - A.zm) * f, b: A.b + (B.b - A.b) * f });
+        const lerp = (f: number) => ({ a: A.a + (B.a - A.a) * f, zm: A.zm + (B.zm - A.zm) * f, b: A.b + (B.b - A.b) * f, rTop: A.rTop, rBot: A.rBot });
         for (let it = 0; it < 18; it++) {
           const f = (lo + hi) / 2;
           if (inside(lerp(f), y, z)) hi = f;
@@ -233,10 +299,12 @@ export function buildCarGeometry(v: VehicleParams): CarGeometry {
     const x = xAt(v, u);
     const zb = profileAt(p.belt, u, 0) * H - 0.02;
     const zt = Math.max(zb + 0.005, profileAt(p.roof, u, zb / H) * H);
-    const a = (widthFactor(p, u) * W * 0.93) / 2;
+    const a = (widthFactor(p, u) * W * (van ? 0.985 : 0.93)) / 2;
     const ring: number[][] = [];
+    // a van's upper body is a box continuing the sides; a car's glasshouse is a softer dome
+    const unit = van ? rrect(a, Math.max(0.01, (zt - zb) / 2), 0.12, 0.02, K) : null;
     for (let k = 0; k < K; k++) {
-      const [cy, sz] = se((2 * Math.PI * k) / K - Math.PI / 2, 3.2);
+      const [cy, sz] = unit ? unit[k] : se((2 * Math.PI * k) / K - Math.PI / 2, 3.2);
       const z = zb + ((sz + 1) / 2) * (zt - zb);
       const f = (z - zb) / Math.max(1e-6, zt - zb);
       ring.push([x, a * cy * (1 - (1 - p.tumble) * f), z]);
@@ -254,6 +322,18 @@ export function buildCarGeometry(v: VehicleParams): CarGeometry {
             const g = gInfo[q.i];
             const [x, y, z] = centroid(tri);
             const f = (z - g.zb) / Math.max(1e-6, g.zt - g.zb);
+            if (van) {
+              if (q.i === 0 || q.i >= M - 1 || f < 0.05) return f < 0.05 && q.i > 0 && q.i < M - 1 ? CABIN.trim : CABIN.paint;
+              // outward normal of the quad: the raked front is the windscreen, the cab doors carry the side windows
+              const [A, B, C] = tri;
+              const n = new THREE.Vector3(B[0] - A[0], B[1] - A[1], B[2] - A[2]).cross(new THREE.Vector3(C[0] - A[0], C[1] - A[1], C[2] - A[2])).normalize();
+              const aw = Math.abs(y) / ((W * 0.985) / 2);
+              if (Math.abs(n.x) > 0.45 && x > 0 && aw < 0.86 && f > 0.06 && f < 0.97) return CABIN.glass;
+              const zt = g.zt;
+              if (Math.abs(n.y) > 0.8 && x > seams[1] + 0.07 && x < xA - 0.1 - Math.max(0, z - (zt - 0.75)) * 0.3 && z > g.zb + 0.07 && z < zt - 0.16) return CABIN.glass;
+              if (Math.abs(n.y) > 0.8 && Math.abs(x - seams[1]) < 0.006) return CABIN.trim;
+              return CABIN.paint;
+            }
             const t = (2 * Math.PI * (q.k + 0.5)) / K - Math.PI / 2;
             const fromTop = Math.abs(((((t - Math.PI / 2 + Math.PI) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI)) - Math.PI); // 0 at the top
             const side = fromTop > 0.75;

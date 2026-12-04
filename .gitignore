@@ -5,3 +5,4 @@ coverage
 .vite
 test-results
 dist-single
+.carlab

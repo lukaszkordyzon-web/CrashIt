@@ -62,10 +62,11 @@ export const BODY_PROFILES: Record<BodyType, BodyProfile> = {
     [[0.02, 0.66], [0.06, 0.97], [0.5, 1], [0.69, 0.63]],
     { clearance: 0.2, wheelRadius: 0.36, tumble: 0.82, taperAmount: 0.12 },
   ),
+  // panel van: one roof line from the rear doors to a raked windscreen, short sloping bonnet
   van: P(
-    [[0, 0.97], [0.76, 0.97], [0.79, 0.55], [0.94, 0.5], [1, 0.4]],
-    [[0.76, 0.97], [0.8, 0.98], [0.9, 0.55]],
-    { clearance: 0.2, wheelRadius: 0.34, tumble: 0.92, taperAmount: 0.08, taperFront: 0.08, taperRear: 0.03 },
+    [[0, 0.5], [0.015, 0.53], [0.885, 0.53], [0.96, 0.47], [1, 0.37]],
+    [[0, 0.53], [0.006, 0.97], [0.02, 0.99], [0.72, 0.99], [0.765, 0.95], [0.885, 0.54]],
+    { clearance: 0.2, wheelRadius: 0.34, tumble: 0.96, taperAmount: 0.07, taperFront: 0.07, taperRear: 0.02 },
   ),
 };
 

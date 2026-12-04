@@ -1,7 +1,7 @@
 import { findModel } from '@crashit/vehicle-db';
 import { useEffect, useState } from 'react';
 import { PAINTS, paintOf, VEH_COLORS } from '../colors';
-import { saveModel } from '../ui-3d/customModel';
+import { modelParts, saveModel } from '../ui-3d/customModel';
 import { ConfirmButton } from '../components/fields';
 import { geocode, localToLonLat } from '../map/geo';
 import { defaultWorkers, useSolver } from '../solver/useSolver';
@@ -12,6 +12,7 @@ import {
   BRAKING,
   type Braking,
   type CaseVehicle,
+  caseVehicleParams,
   CURB_HEIGHTS,
   damageEes,
   schemaCurbs,
@@ -256,12 +257,25 @@ function StepVehicles() {
   );
 }
 
-/** Paint colour and an optional own 3D model (.glb) of the vehicle — visual only, physics uses the database data. */
+/** Paint colour and an optional own 3D model of the vehicle — visual only, physics uses the database data. */
 function Looks({ i, cv }: { i: number; cv: CaseVehicle }) {
   const { updateCase } = useApp();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const cur = paintOf(cv.paint, i);
+  // objects in the file (a downloaded pack holds many vehicles): picker
+  const [parts, setParts] = useState<{ parts: Array<{ label: string; size: [number, number, number] }>; auto: number } | null>(null);
+  const key = cv.model3d?.key;
+  useEffect(() => {
+    let live = true;
+    setParts(null);
+    const v = caseVehicleParams(cv);
+    if (key && v) modelParts(key, v).then((p) => live && setParts(p)).catch(() => live && setParts(null));
+    return () => {
+      live = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key, cv.modelId]);
   const upload = async (f: File | undefined) => {
     if (!f) return;
     setErr(null);
@@ -270,7 +284,7 @@ function Looks({ i, cv }: { i: number; cv: CaseVehicle }) {
       const key = await saveModel(await f.arrayBuffer());
       updateCase((c) => void (c.vehicles[i].model3d = { key, name: f.name, flip: false }));
     } catch {
-      setErr('Nie udało się wczytać pliku — potrzebny jest model w formacie .glb (glTF binarny).');
+      setErr('Nie udało się wczytać pliku. Obsługiwane: .glb, .fbx, .obj albo pobrane archiwum .zip z modelem (z materiałami i teksturami).');
     } finally {
       setBusy(false);
     }
@@ -294,14 +308,15 @@ function Looks({ i, cv }: { i: number; cv: CaseVehicle }) {
         </div>
       </div>
       <div className="field">
-        <span>Własny model 3D (.glb)</span>
+        <span>Własny model 3D (.glb, .fbx, .obj, .zip)</span>
         <p className="muted small">
-          Plik zostaje w tej przeglądarce. Model zostanie dopasowany do wymiarów pojazdu z bazy i odkształcony w strefie uszkodzeń. Darmowe modele aut znajdziesz np. w serwisach z modelami 3D na licencji CC.
+          Wskaż plik pobrany z serwisu z modelami (np. CGTrader, Sketchfab, free3d) — może to być całe archiwum .zip. Plik zostaje w tej przeglądarce. Model zostanie dopasowany do wymiarów pojazdu
+          z bazy i odkształcony w strefie uszkodzeń. Sprawdź licencję modelu, jeśli raport ma trafić do innych osób.
         </p>
         <div className="row wrap">
           <label className="button">
-            {busy ? 'Wczytywanie…' : cv.model3d ? 'Zmień plik' : 'Wybierz plik .glb'}
-            <input type="file" accept=".glb,model/gltf-binary" hidden onChange={(e) => void upload(e.target.files?.[0])} data-testid={`glb${i}`} />
+            {busy ? 'Wczytywanie…' : cv.model3d ? 'Zmień plik' : 'Wybierz plik modelu'}
+            <input type="file" accept=".glb,.gltf,.fbx,.obj,.zip,model/gltf-binary,application/zip" hidden onChange={(e) => void upload(e.target.files?.[0])} data-testid={`glb${i}`} />
           </label>
           {cv.model3d && (
             <>
@@ -312,6 +327,30 @@ function Looks({ i, cv }: { i: number; cv: CaseVehicle }) {
             </>
           )}
         </div>
+        {cv.model3d && parts && parts.parts.length > 1 && (
+          <label className="field">
+            <span>Który obiekt z pliku ({parts.parts.length})</span>
+            <select
+              aria-label="obiekt z pliku"
+              value={cv.model3d.part ?? parts.auto}
+              onChange={(e) => updateCase((c) => void (c.vehicles[i].model3d = { ...c.vehicles[i].model3d!, part: Number(e.target.value) }))}
+            >
+              {parts.parts.map((p, k) => {
+                // model units are often metres; the ratios matter, the model is fitted to the database dimensions anyway
+                const d = (x: number) => x.toLocaleString('pl-PL', { maximumSignificantDigits: 3 });
+                // sizes relative to the object picked as best matching the vehicle (unknown model units)
+                const ref = parts.parts[parts.auto].size[0];
+                const kind = p.size[0] < 0.4 * ref ? 'koło / drobny element' : p.size[0] > 1.6 * ref ? 'ciężarówka / autobus' : p.size[0] / p.size[2] > 2.9 ? 'osobowy' : 'SUV / dostawczy';
+                return (
+                  <option key={k} value={k} title={p.label}>
+                    {k + 1}. {kind} — {d(p.size[0])} × {d(p.size[1])} × {d(p.size[2])}
+                    {k === parts.auto ? ' (pasuje najlepiej)' : ''}
+                  </option>
+                );
+              })}
+            </select>
+          </label>
+        )}
         {err && <p className="error small">{err}</p>}
       </div>
     </details>

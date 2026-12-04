@@ -26,7 +26,7 @@ interface CarSpec {
   /** Fixed pose (wreck view before solving); null = animated from the active outcome. */
   staticPose: Pose | null;
   paint: Paint;
-  model3d?: { key: string; flip: boolean };
+  model3d?: { key: string; flip: boolean; part?: number };
   /** Wheels bent / jammed by the crush (replay only). */
   wheelDmg?: WheelDamage[];
   /** Outcome being replayed (crush grows with the contact phase of the detailed model). */
@@ -147,7 +147,7 @@ function Car({ spec, index, tStart }: { spec: CarSpec; index: number; tStart: nu
       <group ref={body} position={[0, 0, hc]}>
         <group position={[0, 0, -hc]}>
           {custom ? (
-            custom.meshes.map((m, k) => <mesh key={k} geometry={parts[k].geom} material={m.material} castShadow receiveShadow />)
+            custom.meshes.map((m, k) => <mesh key={k} geometry={parts[k].geom} material={m.paintable ? paint : m.material} castShadow receiveShadow />)
           ) : (
             <>
               <mesh geometry={parts[0].geom} material={bodyMats} castShadow receiveShadow />
