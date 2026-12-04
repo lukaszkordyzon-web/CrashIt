@@ -1,5 +1,5 @@
 import { Line, OrbitControls, RoundedBox, Sky } from '@react-three/drei';
-import { EffectComposer, N8AO } from '@react-three/postprocessing';
+import { Bloom, EffectComposer, N8AO } from '@react-three/postprocessing';
 import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
 import { bodyCorners, cogHeightOf, type Curb, type WheelDamage, groundHeight, type Pose, type Scenario, type SimOutcome, type VehicleParams } from '@crashit/physics-core';
 import { type default as React, Suspense, useEffect, useMemo, useRef } from 'react';
@@ -10,7 +10,7 @@ import { crushProgress, posesAt, staticAttitude, suspensionTrack, wheelPaths } f
 import { caseVehicleParams, damageSpec, type SimpleCase } from '../simple/case';
 import { getActive, hasSolution, PRE_IMPACT_T, useActive, useApp } from '../store';
 import { useCustomModel } from './customModel';
-import { buildCarGeometry } from './carShape';
+import { type LampMat, buildCarGeometry } from './carShape';
 import { computeDisplacements, type CrushField, crushFieldFor, fieldFromDamage, fieldFromProfile } from './deformation';
 
 
@@ -51,6 +51,20 @@ const MAT = {
   plateEu: new THREE.MeshStandardMaterial({ color: '#1d4fb8', roughness: 0.5 }),
 };
 
+/** Lamp materials: lit parts are HDR (not tone-mapped) so that the bloom pass makes them glow. */
+const glow = (hex: string, k: number) => new THREE.MeshBasicMaterial({ color: new THREE.Color(hex).multiplyScalar(k), toneMapped: false });
+const LAMP: Record<LampMat, THREE.Material> = {
+  // chrome reflector bowl behind a clear lens
+  housing: new THREE.MeshPhysicalMaterial({ color: '#b8c2cc', metalness: 1, roughness: 0.08, clearcoat: 1, clearcoatRoughness: 0 }),
+  drl: glow('#eef6ff', 4),
+  beam: glow('#fff1d2', 2.4),
+  indicator: new THREE.MeshPhysicalMaterial({ color: '#d98a1c', roughness: 0.2, clearcoat: 1, emissive: new THREE.Color('#ff8a00'), emissiveIntensity: 0.25 }),
+  tail: new THREE.MeshPhysicalMaterial({ color: '#5c070b', roughness: 0.12, metalness: 0.1, clearcoat: 1, clearcoatRoughness: 0, emissive: new THREE.Color('#ff1a10'), emissiveIntensity: 0.55 }),
+  tailLed: glow('#ff2414', 3.2),
+  grille: new THREE.MeshPhysicalMaterial({ color: '#0b0c0e', metalness: 0.3, roughness: 0.28, clearcoat: 0.8 }),
+  intake: new THREE.MeshStandardMaterial({ color: '#0a0a0b', roughness: 0.7 }),
+};
+
 const paintMaterial = (p: Paint) =>
   new THREE.MeshPhysicalMaterial({
     color: p.hex,
@@ -72,7 +86,12 @@ function Car({ spec, index, tStart }: { spec: CarSpec; index: number; tStart: nu
   const paint = useMemo(() => paintMaterial(spec.paint), [spec.paint]);
   const custom = useCustomModel(spec.model3d, spec.v);
   const parts = useMemo(
-    () => crushParts(custom ? custom.meshes.map((m) => m.geometry) : [geo.body, geo.cabin].filter((g): g is THREE.BufferGeometry => !!g), spec.field, spec.v.height),
+    () =>
+      crushParts(
+        custom ? custom.meshes.map((m) => m.geometry) : [geo.body, geo.cabin ?? new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([], 3)), ...geo.lamps.map((l) => l.geom)],
+        spec.field,
+        spec.v.height,
+      ),
     [geo, custom, spec.field, spec.v.height],
   );
   const curbs = useApp((s) => (s.mode === 'simple' ? s.caseData.curbs : undefined));
@@ -132,7 +151,10 @@ function Car({ spec, index, tStart }: { spec: CarSpec; index: number; tStart: nu
           ) : (
             <>
               <mesh geometry={parts[0].geom} material={bodyMats} castShadow receiveShadow />
-              {parts[1] && <mesh geometry={parts[1].geom} material={cabinMats} castShadow />}
+              {geo.cabin && <mesh geometry={parts[1].geom} material={cabinMats} castShadow />}
+              {geo.lamps.map((l, k) => (
+                <mesh key={`l${k}`} geometry={parts[2 + k].geom} material={LAMP[l.mat]} />
+              ))}
               {geo.plates.map((p, k) => (
                 <group key={`p${k}`} position={[p.x, 0, p.z]}>
                   <mesh material={MAT.plate}>
@@ -652,6 +674,7 @@ export function Scene3D() {
       {specs.map((s, i) => s && <Car key={`${i}-${replay}`} spec={s} index={i} tStart={-PRE_IMPACT_T} />)}
       <EffectComposer multisampling={4}>
         <N8AO aoRadius={0.9} intensity={2.2} distanceFalloff={0.6} halfRes quality="medium" />
+        <Bloom luminanceThreshold={1.2} luminanceSmoothing={0.2} intensity={0.9} mipmapBlur radius={0.55} />
       </EffectComposer>
       <OrbitControls target={center} makeDefault maxPolarAngle={Math.PI / 2 - 0.08} minDistance={3} maxDistance={150} enableDamping />
     </Canvas>

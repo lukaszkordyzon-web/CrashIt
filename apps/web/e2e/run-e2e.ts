@@ -92,9 +92,12 @@ try {
   const kb = (await page.locator('[data-testid=plan2d]').boundingBox())!;
   await page.mouse.click(kb.x + kb.width * 0.2, kb.y + kb.height * 0.15);
   await page.mouse.click(kb.x + kb.width * 0.8, kb.y + kb.height * 0.15);
+  await page.mouse.click(kb.x + kb.width * 0.8, kb.y + kb.height * 0.3);
+  await page.keyboard.press('Escape');
   await page.click('[data-testid=curb-draw]');
   st = await state();
-  check(st.caseData.curbs?.length === 1 && st.built?.scenario.curbs?.length === 1, 'kerb drawn on the map, used by the physics');
+  const cs = st.caseData.curbs ?? [];
+  check(cs.length === 2 && cs[0].b.x === cs[1].a.x && cs[0].b.y === cs[1].a.y && st.built?.scenario.curbs?.length === 2, 'kerb drawn on the map as one continuous run, used by the physics');
   await page.click('[data-testid=step-result]');
   check(await page.locator('[data-testid=solve]').isVisible(), 'complete case is ready to compute');
   check(st.built !== null && st.built.scenario.unknowns.length === 10, 'physics scenario built from the case');

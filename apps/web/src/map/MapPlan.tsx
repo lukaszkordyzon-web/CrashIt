@@ -76,6 +76,18 @@ export function MapPlan() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitKey, size.w, size.h]);
   useEffect(() => setVb(null), [fitKey]);
+  // Esc ends the kerb run being drawn (Enter too); the drawing mode stays on
+  useEffect(() => {
+    if (!curbDraw?.a) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.key === 'Enter') {
+        setCurbDraw({ ...curbDraw, a: null });
+        setHover(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [curbDraw, setCurbDraw]);
   const view = vb ?? fit;
   useEffect(() => setMapCenter({ x: view.cx, y: view.cy }), [view.cx, view.cy, setMapCenter]);
 
@@ -137,13 +149,27 @@ export function MapPlan() {
     drag.current = null;
     if (d?.kind === 'pan' && !d.moved && simple && curbDraw) {
       const m = mouse(e);
-      const q = { x: Math.round(m.x * 10) / 10, y: Math.round(m.y * 10) / 10 };
+      let q = { x: Math.round(m.x * 10) / 10, y: Math.round(m.y * 10) / 10 };
+      // snap to an existing kerb end so a new run joins the old one without a gap
+      const snapR = Math.max(0.3, 12 / view.k);
+      let best = snapR;
+      for (const cb of caseData.curbs ?? [])
+        for (const p of [cb.a, cb.b]) {
+          const d = Math.hypot(p.x - m.x, p.y - m.y);
+          if (d < best) (best = d), (q = { x: p.x, y: p.y });
+        }
       if (!curbDraw.a) setCurbDraw({ ...curbDraw, a: q });
       else {
         const a = curbDraw.a;
-        if (Math.hypot(q.x - a.x, q.y - a.y) > 0.3) app.updateCase((c) => void (c.curbs = [...(c.curbs ?? []), { a, b: q, height: curbDraw.height }]));
-        setCurbDraw({ ...curbDraw, a: null });
-        setHover(null);
+        // clicking the last point again (or a double click) ends the run
+        if (Math.hypot(q.x - a.x, q.y - a.y) <= 0.3) {
+          setCurbDraw({ ...curbDraw, a: null });
+          setHover(null);
+          return;
+        }
+        app.updateCase((c) => void (c.curbs = [...(c.curbs ?? []), { a, b: q, height: curbDraw.height }]));
+        // keep drawing: the end of this segment starts the next one
+        setCurbDraw({ ...curbDraw, a: q });
       }
       return;
     }

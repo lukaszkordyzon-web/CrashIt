@@ -482,8 +482,13 @@ function Curbs() {
       </div>
       <div className="row wrap">
         <button className={curbDraw ? 'primary' : ''} onClick={() => setCurbDraw(curbDraw ? null : { height: h, a: null })} data-testid="curb-draw">
-          {curbDraw ? (curbDraw.a ? 'Kliknij koniec krawężnika…' : 'Kliknij początek krawężnika…') : '✎ Narysuj krawężnik'}
+          {curbDraw ? (curbDraw.a ? 'Gotowe (zakończ rysowanie)' : 'Kliknij początek krawężnika…') : '✎ Narysuj krawężnik'}
         </button>
+        {curbDraw?.a && (
+          <button onClick={() => setCurbDraw({ ...curbDraw, a: null })} data-testid="curb-end">
+            Zakończ ten ciąg
+          </button>
+        )}
         {caseData.basemap === 'schema' && (
           <button onClick={() => updateCase((c) => void (c.curbs = schemaCurbs(h)))} data-testid="curb-schema">
             Krawężniki skrzyżowania
@@ -491,6 +496,12 @@ function Curbs() {
         )}
         {curbs.length > 0 && <button onClick={() => updateCase((c) => void (c.curbs = []))}>Usuń wszystkie</button>}
       </div>
+      {curbDraw && (
+        <p className="muted small">
+          Klikaj kolejne punkty — krawężnik rysuje się jako jeden ciąg (łuki wyklikaj kilkoma krótkimi odcinkami). Koniec ciągu: kliknij ostatni punkt drugi raz, Esc albo „Zakończ ten ciąg”. Nowy ciąg zaczęty
+          przy końcu istniejącego dołącza się do niego.
+        </p>
+      )}
       {curbDraw && <p className="muted small">Chodnik (strona podniesiona) jest po lewej stronie, idąc od początku do końca linii — zobaczysz to po zakreskowaniu.</p>}
       {curbs.length > 0 && (
         <ul className="curb-list">

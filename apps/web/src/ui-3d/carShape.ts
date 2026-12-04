@@ -85,7 +85,11 @@ export interface CarGeometry {
   plates: Array<{ x: number; z: number; front: boolean }>;
   /** Roof rails (SUV, estate): x0, x1, z, |y|. */
   rails: { x0: number; x1: number; z: number; y: number } | null;
+  /** Lamps, grille and intakes: thin shells fitted onto the body surface. */
+  lamps: Array<{ geom: THREE.BufferGeometry; mat: LampMat }>;
 }
+
+export type LampMat = 'housing' | 'drl' | 'beam' | 'tail' | 'tailLed' | 'grille' | 'intake' | 'indicator';
 
 /**
  * Parametric car body (lofted superellipse sections along a body-type side profile) at the real dimensions of the
@@ -97,8 +101,7 @@ export function buildCarGeometry(v: VehicleParams): CarGeometry {
   const H = v.height;
   const W = v.width;
   const L = v.length;
-  const K = 40;
-  const NE = 5;
+  const K = 64;
   const zc = p.clearance;
   const wr = v.wheelRadius ?? p.wheelRadius;
   const ht = v.track / 2;
@@ -117,7 +120,7 @@ export function buildCarGeometry(v: VehicleParams): CarGeometry {
 
   // ring stations: uniform + a pair around every shut line
   const us = new Set<number>();
-  const N = 120;
+  const N = 160;
   for (let i = 0; i <= N; i++) us.add(i / N);
   for (const s of seams) {
     const u = (s - xr) / L;
@@ -130,23 +133,31 @@ export function buildCarGeometry(v: VehicleParams): CarGeometry {
   const zT = profileAt(p.belt, 0.03, 0.6) * H - 0.12; // tail-light level
   const inWell = (x: number, z: number) => wheelX.some((wx) => (x - wx) ** 2 + (z - wr) ** 2 < (wr + 0.075) ** 2);
 
-  const rings: number[][][] = [];
-  const ringA: number[] = [];
-  for (const u of stations) {
+  // cross-section exponent: high = flat sides / flat bonnet with tight radii (vans are boxes)
+  const NX = v.bodyType === 'van' ? 10 : 6.5;
+  // section of the lower body at station u: centre x, half width a, centre height zm, half height b
+  const section = (u: number) => {
     const x = xAt(v, u);
     const dEnd = Math.min(u, 1 - u) * L;
-    const e = Math.min(1, dEnd / 0.16);
+    // only the last few centimetres of the bumper roll under / over; the plan-view corners come from widthFactor
+    const e = Math.min(1, dEnd / 0.07);
     const round = Math.sqrt(Math.max(0, 1 - (1 - e) * (1 - e)));
     const zb = profileAt(p.belt, u, p.belt[0][1]) * H;
-    const a = ((widthFactor(p, u) * W) / 2) * (0.62 + 0.38 * round);
-    const zLow = zc + (1 - round) * 0.08;
-    const zTop = zb - (1 - round) * 0.06;
-    const zm = (zLow + zTop) / 2;
-    const b = (zTop - zLow) / 2;
+    const a = ((widthFactor(p, u) * W) / 2) * (0.9 + 0.1 * round);
+    const zLow = zc + (1 - round) * 0.05;
+    const zTop = zb - (1 - round) * 0.03;
+    return { x, a, zm: (zLow + zTop) / 2, b: (zTop - zLow) / 2 };
+  };
+  const rings: number[][][] = [];
+  const ringA: number[] = [];
+  const secs = stations.map(section);
+  for (const sc of secs) {
+    const { x, a, zm, b } = sc;
     const ring: number[][] = [];
     for (let k = 0; k < K; k++) {
-      const [cy, sz] = se((2 * Math.PI * k) / K - Math.PI / 2, NE);
-      let y = a * cy * (sz < 0 ? 0.96 : 1) * (sz > 0.6 ? 1 - 0.05 * (sz - 0.6) : 1); // slight shoulder
+      const [cy, sz] = se((2 * Math.PI * k) / K - Math.PI / 2, NX);
+      // tumblehome above the shoulder, slight tuck under the sill
+      let y = a * cy * (sz < -0.7 ? 1 - 0.1 * (-sz - 0.7) : 1) * (sz > 0.45 ? 1 - 0.07 * (sz - 0.45) : 1);
       const z = zm + b * sz;
       // wheel well: pull the side skin in behind the tyre
       if (Math.abs(y) > a * 0.55 && inWell(x, z)) y = Math.sign(y) * Math.min(Math.abs(y), ht - 0.13);
@@ -155,6 +166,33 @@ export function buildCarGeometry(v: VehicleParams): CarGeometry {
     rings.push(ring);
     ringA.push(a);
   }
+  /** Body surface x at (y, z) on the front (+1) or rear (−1) end; null when (y, z) is outside the body. */
+  const inside = (q: { a: number; zm: number; b: number }, y: number, z: number) => Math.abs(y / q.a) ** NX + Math.abs((z - q.zm) / q.b) ** NX <= 1;
+  const surfaceX = (y: number, z: number, end: 1 | -1): number | null => {
+    const n = secs.length;
+    const mid = Math.floor(n / 2);
+    let prev = end > 0 ? n - 1 : 0;
+    for (let k = 0; k <= mid; k++) {
+      const i = end > 0 ? n - 1 - k : k;
+      if (inside(secs[i], y, z)) {
+        if (k === 0) return secs[i].x;
+        // bisect between the outside station and this one
+        let lo = 0;
+        let hi = 1;
+        const A = secs[prev];
+        const B = secs[i];
+        const lerp = (f: number) => ({ a: A.a + (B.a - A.a) * f, zm: A.zm + (B.zm - A.zm) * f, b: A.b + (B.b - A.b) * f });
+        for (let it = 0; it < 18; it++) {
+          const f = (lo + hi) / 2;
+          if (inside(lerp(f), y, z)) hi = f;
+          else lo = f;
+        }
+        return A.x + (B.x - A.x) * hi;
+      }
+      prev = i;
+    }
+    return null;
+  };
   const aAt = (x: number) => {
     const u = Math.min(1, Math.max(0, (x - xr) / L));
     return ((widthFactor(p, u) * W) / 2) * 0.98;
@@ -178,11 +216,9 @@ export function buildCarGeometry(v: VehicleParams): CarGeometry {
         if (isSeam && ay > a * 0.8 && z > zc + 0.1 && z < zb - 0.015 && !inWell(x, z)) return BODY.seam;
       }
       if (z < zc + 0.075 || (ay > a * 0.85 && z < zc + 0.12)) return BODY.trim;
-      if (df < 0.42 && ay > a * 0.42 && ay < a * 0.97 && z > zH - 0.055 && z < zH + 0.04) return BODY.head;
-      if (df < 0.12 && ay < a * 0.4 && z > zc + 0.19 && z < zH + 0.02) return BODY.grille;
-      if (df < 0.12 && ay < a * 0.62 && z > zc + 0.06 && z < zc + 0.15) return BODY.grille;
-      if (dr < 0.3 && ay > a * 0.5 && z > zT - 0.06 && z < zT + 0.045) return BODY.tail;
-      if (dr < 0.12 && z < zc + 0.2) return BODY.trim;
+      // lower rear valance and front splitter in black plastic
+      if (dr < 0.1 && z < zc + 0.16) return BODY.trim;
+      if (df < 0.08 && z < zc + 0.06) return BODY.trim;
       return BODY.paint;
     },
     7,
@@ -257,5 +293,67 @@ export function buildCarGeometry(v: VehicleParams): CarGeometry {
     { x: xr - 0.005, z: zT - 0.2, front: false },
   ];
   const rails = v.bodyType === 'suv' || v.bodyType === 'kombi' ? { x0: xAt(v, r0) + 0.25, x1: xAt(v, r1) - 0.45, z: H + 0.01, y: (W * 0.93 * p.tumble) / 2 - 0.06 } : null;
-  return { body, cabin, wheels, mirrors, handles, plates, rails };
+  // ---- lamps, grille and intakes: grids projected onto the front / rear surface, slightly proud of the skin
+  const hw = W / 2;
+  const lamps: CarGeometry['lamps'] = [];
+  const shell = (end: 1 | -1, y0: number, y1: number, zr: (f: number) => [number, number], off: number, mat: LampMat, mirror = true, nS = 14, nT = 4) => {
+    for (const sg of mirror ? [1, -1] : [1]) {
+      const pos: number[] = [];
+      const idx: number[] = [];
+      let ok = true;
+      for (let i = 0; i <= nS; i++) {
+        const f = i / nS;
+        const y = y0 + (y1 - y0) * f;
+        const [za, zb] = zr(f);
+        for (let j = 0; j <= nT; j++) {
+          const z = za + ((zb - za) * j) / nT;
+          const x = surfaceX(y, z, end);
+          if (x === null) {
+            ok = false;
+            break;
+          }
+          pos.push(x + end * off, sg * y, z);
+        }
+        if (!ok) break;
+      }
+      if (!ok) continue;
+      for (let i = 0; i < nS; i++)
+        for (let j = 0; j < nT; j++) {
+          const a = i * (nT + 1) + j;
+          const b = a + nT + 1;
+          // outward-facing winding for each end and side
+          if ((end > 0) === (sg > 0)) idx.push(a, b, a + 1, b, b + 1, a + 1);
+          else idx.push(a, a + 1, b, b, a + 1, b + 1);
+        }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      lamps.push({ geom: g, mat });
+    }
+  };
+  const tall = v.bodyType === 'van' || v.bodyType === 'suv';
+  // headlamps: wedge-shaped, top edge sweeping up towards the corner, wrapping round it
+  const hIn = 0.4 * hw;
+  const hOut = 0.95 * hw;
+  const hh = tall ? 0.13 : 0.1;
+  shell(1, hIn, hOut, (f) => [zH - hh * (0.55 - 0.25 * f), zH + hh * (0.45 + 0.1 * f)], 0.006, 'housing');
+  // daytime-running LED strip along the top edge
+  shell(1, hIn + 0.01, hOut - 0.01, (f) => [zH + hh * (0.45 + 0.1 * f) - 0.024, zH + hh * (0.45 + 0.1 * f) - 0.01], 0.01, 'drl', true, 16, 1);
+  // low-beam projector lens (on)
+  shell(1, hIn + 0.05, hIn + 0.16, () => [zH - hh * 0.35, zH + hh * 0.2], 0.011, 'beam', true, 4, 3);
+  // amber indicator at the outer end
+  shell(1, hOut - 0.09, hOut - 0.015, (f) => [zH - hh * (0.3 - 0.1 * f), zH + hh * 0.15], 0.011, 'indicator', true, 3, 2);
+  // grille between the lamps and the lower intake
+  shell(1, 0, hIn - 0.04, (f) => [zc + (tall ? 0.3 : 0.24), zH + hh * (0.2 - 0.15 * f)], 0.005, 'grille', true, 6, 4);
+  shell(1, 0, 0.62 * hw, (f) => [zc + 0.08, zc + 0.17 - 0.03 * f * f], 0.005, 'intake', true, 8, 2);
+  // tail lamps: wide units wrapping round the rear corners, red LED contour inside
+  const tIn = 0.45 * hw;
+  const tOut = 0.96 * hw;
+  const th = tall ? 0.16 : 0.1;
+  shell(-1, tIn, tOut, (f) => [zT - th * 0.5, zT + th * (0.5 - 0.15 * f)], 0.006, 'tail');
+  shell(-1, tIn + 0.02, tOut - 0.01, (f) => [zT + th * (0.5 - 0.15 * f) - 0.03, zT + th * (0.5 - 0.15 * f) - 0.015], 0.01, 'tailLed', true, 16, 1);
+  shell(-1, tIn + 0.02, tIn + 0.04 + 0.3 * (tOut - tIn), () => [zT - th * 0.4, zT - th * 0.3], 0.01, 'tailLed', true, 6, 1);
+
+  return { body, cabin, wheels, mirrors, handles, plates, rails, lamps };
 }
