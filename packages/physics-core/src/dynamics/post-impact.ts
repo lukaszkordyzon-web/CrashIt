@@ -4,6 +4,7 @@ import { bodyCorners, type VehicleParams } from '../model/vehicle';
 import { polygonPenetration } from './contact';
 import { type WheelConfig, staticNormalLoads, wheelPositions } from '../model/wheel';
 import { type Curb, crossedCurb, groundHeight } from '../model/curb';
+import { type Obstacle, type ObstacleEvent, OBSTACLE_PROPS, ditchDepthAt, obstacleOutline, restOrientation, type RollGeom, rollCorners } from '../model/obstacle';
 
 /**
  * Per-vehicle state layout: [x, y, ψ, u, v, r, W, aₓ, a_y] — W = accumulated friction work [J]; aₓ, a_y = body-frame
@@ -54,6 +55,25 @@ export interface PostImpactOptions {
   curbs?: readonly Curb[];
   /** Dynamic (quasi-static) load transfer from longitudinal/lateral acceleration. Default true. */
   loadTransfer?: boolean;
+  /**
+   * Roadside objects: posts, trees, shelters (yielding / breaking obstacles), steel and concrete barriers, ditches
+   * (lower ground, soft soil, trip the car when it slides into them).
+   */
+  obstacles?: readonly Obstacle[];
+  /** Roll-over (tripping on kerbs, ditches and barriers, rolling on the body). Default true. */
+  rollover?: boolean;
+}
+
+/** Roll-over summary of one vehicle. */
+export interface RollSummary {
+  /** Largest |roll| reached [rad]. */
+  maxRoll: number;
+  /** Number of quarter turns completed (0 = stayed on its wheels). */
+  quarterTurns: number;
+  /** Orientation at rest. */
+  rest: 'wheels' | 'side' | 'roof';
+  /** Roll angle at rest [rad]. */
+  phi: number;
 }
 
 export interface CurbEvent {
@@ -99,6 +119,10 @@ export interface PostImpactResult {
   secondary: SecondaryImpact[];
   /** Kerb strikes (only with options.curbs). */
   curbEvents: CurbEvent[];
+  /** Impacts with roadside objects (only with options.obstacles). */
+  obstacleEvents: ObstacleEvent[];
+  /** Roll-over of each vehicle. */
+  roll: [RollSummary, RollSummary];
 }
 
 /** Pre-computed per-vehicle constants for the hot loop. */
@@ -122,6 +146,11 @@ interface VehCtx {
   /** μ·muFactor per wheel. */
   muW: Float64Array;
   transfer: boolean;
+  /** Tyre-force scale (0 while the car is on its side / roof) and body sliding friction (μ·g) then. */
+  tyre: number;
+  slide: number;
+  /** Extra rolling resistance per wheel (soft soil in a ditch). */
+  soil: Float64Array;
 }
 
 /** CoG height used when the vehicle does not give one [m]. */
@@ -150,6 +179,9 @@ function makeCtx(v: VehicleParams, wheels: WheelConfig[], mu: number, g: number,
     ky: new Float64Array(4),
     muW: new Float64Array(4),
     transfer,
+    tyre: 1,
+    slide: 0,
+    soil: new Float64Array(4),
   };
   for (let j = 0; j < 4; j++) {
     const w = wheels[j];
@@ -216,7 +248,8 @@ function vehicleRhs(c: VehCtx, s: Float64Array, o: number, out: Float64Array, ep
       fy = (-muN * wy) / den;
     } else {
       const sgn = wx / Math.sqrt(wx * wx + eps2);
-      fx = c.mode[j] === MODE_BRAKED ? -c.kb[j] * muN * sgn : -c.fr * c.N[j] * sgn;
+      fx = c.mode[j] === MODE_BRAKED ? -c.kb[j] * muN * sgn : -(c.fr + c.soil[j]) * c.N[j] * sgn;
+      if (c.soil[j] > 0 && fx * fx > muN * muN) fx = -muN * sgn;
       const awx = Math.abs(wx);
       const alpha = Math.atan2(wy, awx > vEps ? awx : vEps);
       fy = -c.cAlpha * alpha;
@@ -225,12 +258,23 @@ function vehicleRhs(c: VehCtx, s: Float64Array, o: number, out: Float64Array, ep
       if (fy > lim) fy = lim;
       else if (fy < -lim) fy = -lim;
     }
-    const fbx = cd * fx - sd * fy;
-    const fby = sd * fx + cd * fy;
+    const fbx = c.tyre * (cd * fx - sd * fy);
+    const fby = c.tyre * (sd * fx + cd * fy);
     Fx += fbx;
     Fy += fby;
     M += aj * fby - bj * fbx;
-    P += fx * wx + fy * wy;
+    P += c.tyre * (fx * wx + fy * wy);
+  }
+  if (c.slide > 0) {
+    // on its side / roof: the body slides on the ground
+    const sp2 = Math.sqrt(u * u + v * v + eps2);
+    const F = c.slide * c.m;
+    const Mf = -(c.slide * c.I * r) / Math.sqrt(r * r + 0.01);
+    Fx -= (F * u) / sp2;
+    Fy -= (F * v) / sp2;
+    M += Mf;
+    // power of the sliding friction (negative: dissipated)
+    P += (-F * (u * u + v * v)) / sp2 + Mf * r;
   }
   out[o + IX] = u * cp - v * sp;
   out[o + IY] = u * sp + v * cp;
@@ -301,10 +345,18 @@ export function simulatePostImpact(
 
   const recordDt = opts.recordDt ?? 0;
   const traj: TrajectorySample[] | undefined = recordDt > 0 ? [] : undefined;
+  // roll state per vehicle (outside the RK state: it is driven by trip impulses and the rolling cross-section)
+  const rollOn = opts.rollover ?? true;
+  const roll = vehicles.map((v) => {
+    const h = cogHeightOf(v);
+    const g0: RollGeom = { b: v.track / 2 + 0.08, h, br: 0.36 * v.width, H: v.height };
+    const Ic = (v.mass * (v.width * v.width + v.height * v.height)) / 12;
+    return { g: g0, Ic, phi: 0, p: 0, active: false, max: 0, settled: true };
+  });
   const record = (t: number): void => {
     traj?.push({
       t,
-      s: [Array.from(s.subarray(0, 6)), Array.from(s.subarray(STATE_DIM, STATE_DIM + 6))],
+      s: [[...Array.from(s.subarray(0, 6)), roll[0].phi], [...Array.from(s.subarray(STATE_DIM, STATE_DIM + 6)), roll[1].phi]],
     });
   };
   let nextRecord = 0;
@@ -396,7 +448,7 @@ export function simulatePostImpact(
   const checkCurbs = (time: number): void => {
     if (!curbs) return;
     for (let i = 0; i < 2; i++) {
-      if (frozen[i]) continue;
+      if (frozen[i] || roll[i].active) continue;
       const o = i * STATE_DIM;
       const R = vehicles[i].wheelRadius ?? 0.31;
       for (let j = 0; j < 4; j++) {
@@ -414,9 +466,14 @@ export function simulatePostImpact(
             const w = s[o + IR];
             const vx = c * u - sn * v;
             const vy = sn * u + c * v;
-            const rx = p1.x - s[o + IX];
-            const ry = p1.y - s[o + IY];
             const { n } = hit;
+            // a wheel sliding sideways into the face cannot roll up it: the sidewall / rim is stopped (trip).
+            // Sliding sideways, both wheels of that side strike together: the impulse acts abreast of the CoG.
+            const along = Math.abs(c * n.x + sn * n.y);
+            const sideways = along < 0.6 && dh > 0.08 && Math.abs(v) > 1.5;
+            const bj = wpos[i][j].b;
+            const rx = sideways ? -sn * bj : p1.x - s[o + IX];
+            const ry = sideways ? c * bj : p1.y - s[o + IY];
             const vn = (vx - w * ry) * n.x + (vy + w * rx) * n.y;
             const rn = rx * n.y - ry * n.x;
             const mEff = 1 / (1 / ctx[i].m + (rn * rn) / ctx[i].I);
@@ -424,7 +481,7 @@ export function simulatePostImpact(
             const vc = Math.sqrt(2 * g * dh) * (1 + (2 * dh) / R);
             let vn2: number;
             let kind: CurbEvent['kind'];
-            if (vn > vc) {
+            if (vn > vc && !sideways) {
               vn2 = Math.sqrt(vn * vn - vc * vc);
               kind = 'climb';
             } else {
@@ -447,6 +504,8 @@ export function simulatePostImpact(
             s[o + IW] += dT;
             quiet[i] = 0;
             curbEvents.push({ t: time, vehicle: i, wheel: j, point: p1, kind, energy: dT });
+            // the kerb pushes at the ground: roll moment about the CoG
+            rollKick(i, J * n.x, J * n.y, cogHeightOf(vehicles[i]));
             if (kind === 'blocked') {
               for (let k = 0; k < 4; k++) {
                 prevW[i][k] = wheelWorld(i, k);
@@ -462,6 +521,265 @@ export function simulatePostImpact(
     }
   };
 
+  // ---- roll-over ----
+  /** Angular impulse about the roll axis from a horizontal impulse J (world) applied `lever` below the CoG. */
+  const rollKick = (i: number, Jx: number, Jy: number, lever: number): void => {
+    if (!rollOn || lever <= 0) return;
+    const o = i * STATE_DIM;
+    const R = roll[i];
+    const c = Math.cos(s[o + IPSI]);
+    const sn = Math.sin(s[o + IPSI]);
+    const Jlat = -sn * Jx + c * Jy; // body-lateral component
+    // about the edge it tips on: I_edge = I_c + m (b² + h²)
+    const Ie = R.Ic + ctx[i].m * (R.g.b * R.g.b + R.g.h * R.g.h);
+    const dp = (lever * Jlat) / Ie;
+    if (Math.abs(dp) < 0.05) return;
+    R.p += dp;
+    // tipping about the struck edge: the CoG moves with the rotation (no slip at the edge)
+    if (!R.active) {
+      const T0 = kineticOf(ctx[i], s, o);
+      s[o + IV] = -R.p * R.g.h;
+      s[o + IW] += T0 - kineticOf(ctx[i], s, o);
+    }
+    R.active = true;
+    R.settled = false;
+    frozen[i] = false;
+    quiet[i] = 0;
+  };
+  const MU_BODY = 0.5;
+  const stepRoll = (i: number): void => {
+    const R = roll[i];
+    const c = ctx[i];
+    if (!R.active) {
+      c.tyre = 1;
+      c.slide = 0;
+      return;
+    }
+    const o = i * STATE_DIM;
+    const m = c.m;
+    const corners = rollCorners(R.g, R.phi);
+    let zmin = Infinity;
+    for (const q of corners) zmin = Math.min(zmin, q.z);
+    // pivot: lowest corner; on a tie the one the rotation turns about (positive roll lifts the +y side)
+    let piv = 0;
+    let best = -Infinity;
+    corners.forEach((q, k) => {
+      if (q.z > zmin + 1e-4) return;
+      const key = R.p >= 0 ? -q.y : q.y;
+      if (key > best) (best = key), (piv = k);
+    });
+    const q = corners[piv];
+    const Ip = R.Ic + m * (q.y * q.y + q.z * q.z);
+    // gravity about the pivot, a little air/structure damping
+    R.p += ((m * g * q.y) / Ip) * h;
+    R.p *= 1 - 0.4 * h;
+    // ground friction at the contact couples roll and lateral sliding (rolling carries the car along)
+    const zc = -q.z;
+    const vLat = s[o + IV];
+    const slip = vLat + R.p * zc;
+    const mEff = 1 / (1 / m + (zc * zc) / R.Ic);
+    const T0 = kineticOf(c, s, o);
+    let dJ = -slip * mEff;
+    const lim = MU_BODY * m * g * h * (Math.abs(R.phi) > 0.25 ? 1 : 0.3);
+    if (dJ > lim) dJ = lim;
+    else if (dJ < -lim) dJ = -lim;
+    s[o + IV] += dJ / m;
+    R.p += (zc * dJ) / R.Ic;
+    const phi2 = R.phi + R.p * h;
+    // a new corner touching down: impact with the ground
+    const c2 = rollCorners(R.g, phi2);
+    let z2 = Infinity;
+    let k2 = piv;
+    c2.forEach((qq, k) => {
+      if (qq.z < z2 - 1e-6) (z2 = qq.z), (k2 = k);
+    });
+    let phiNew = phi2;
+    if (k2 !== piv && c2[k2].z < c2[piv].z - 1e-6) {
+      const wheelsDown = k2 === 0 || k2 === 3;
+      R.p *= wheelsDown ? 0.25 : 0.55;
+      if (Math.abs(R.p) < 0.6) {
+        // too slow to vault over the corner: the car comes to rest on this face (snap to the face lying flat)
+        const base = [
+          { y: R.g.b, z: -R.g.h },
+          { y: R.g.br, z: R.g.H - R.g.h },
+          { y: -R.g.br, z: R.g.H - R.g.h },
+          { y: -R.g.b, z: -R.g.h },
+        ];
+        const dy = base[k2].y - base[piv].y;
+        const dz = base[k2].z - base[piv].z;
+        let th = Math.atan2(-dz, dy);
+        // the face is flat at th + kπ: take the one nearest to the current angle with the face below the CoG
+        const cands = [-3, -2, -1, 0, 1, 2, 3].map((k) => th + k * Math.PI).filter((a) => rollCorners(R.g, a)[piv].z < 0);
+        th = cands.reduce((a, b) => (Math.abs(b - phi2) < Math.abs(a - phi2) ? b : a), cands[0] ?? phi2);
+        phiNew = th;
+        R.p = 0;
+      }
+    }
+    R.phi = phiNew;
+    R.max = Math.max(R.max, Math.abs(R.phi));
+    const dT = T0 - kineticOf(c, s, o);
+    s[o + IW] += dT;
+    // on the wheels and nearly level again: back to the tyre model
+    const wrapped = Math.atan2(Math.sin(R.phi), Math.cos(R.phi));
+    if (Math.abs(wrapped) < 0.02 && Math.abs(R.p) < 0.3) {
+      R.phi = R.phi - wrapped;
+      R.p = 0;
+      R.active = false;
+      R.settled = true;
+    } else if (Math.abs(R.p) < 0.08) {
+      // resting on a face: the gravity torque about the pivot pushes into the ground
+      const restoring = m * g * q.y * (R.p >= 0 ? 1 : -1) <= 0 || Math.abs(q.y) < 1e-3;
+      R.settled = restoring && Math.abs(R.p) < 0.08;
+      if (R.settled) R.p = 0;
+    } else R.settled = false;
+    const onWheels = Math.abs(wrapped) < 0.25;
+    c.tyre = onWheels ? Math.max(0, 1 - Math.abs(wrapped) / 0.25) : 0;
+    c.slide = onWheels ? 0 : MU_BODY * g;
+  };
+
+  // ---- roadside objects ----
+  const obstacles = opts.obstacles && opts.obstacles.length ? opts.obstacles : null;
+  const obsPoly = obstacles ? obstacles.map((o) => obstacleOutline(o)) : [];
+  const obsState = obstacles ? obstacles.map(() => ({ energy: 0, broken: false })) : [];
+  const obstacleEvents: ObstacleEvent[] = [];
+  const evOf = new Map<string, ObstacleEvent>();
+  const ditches = obstacles ? obstacles.filter((o) => o.kind === 'ditch') : [];
+  const prevDitch = [0, 1].map(() => [0, 0, 0, 0]);
+  const localOut = vehicles.map((v) => bodyCorners(v));
+  const outlineOf = (i: number) => {
+    const o = i * STATE_DIM;
+    const c = Math.cos(s[o + IPSI]);
+    const sn = Math.sin(s[o + IPSI]);
+    return localOut[i].map((p) => ({ x: s[o + IX] + c * p.x - sn * p.y, y: s[o + IY] + sn * p.x + c * p.y }));
+  };
+  const checkObstacles = (time: number): void => {
+    if (!obstacles) return;
+    for (let i = 0; i < 2; i++) {
+      if (frozen[i]) continue;
+      const o = i * STATE_DIM;
+      const v = vehicles[i];
+      const out = outlineOf(i);
+      const cx = s[o + IX];
+      const cy = s[o + IY];
+      for (let k = 0; k < obstacles.length; k++) {
+        const poly = obsPoly[k];
+        if (!poly || obsState[k].broken) continue;
+        // quick reject on distance
+        const P = OBSTACLE_PROPS[obstacles[k].kind];
+        const q0 = poly[0];
+        const reach = v.length + (P.line ? Infinity : 4);
+        if (!P.line && Math.hypot(q0.x - cx, q0.y - cy) > reach) continue;
+        const pen = polygonPenetration(out, poly);
+        if (pen.depth <= 0) continue;
+        const c = Math.cos(s[o + IPSI]);
+        const sn = Math.sin(s[o + IPSI]);
+        const u = s[o + IU];
+        const vv = s[o + IV];
+        const w = s[o + IR];
+        const vx = c * u - sn * vv;
+        const vy = sn * u + c * vv;
+        const rx = pen.point.x - cx;
+        const ry = pen.point.y - cy;
+        const pvx = vx - w * ry;
+        const pvy = vy + w * rx;
+        const n = pen.n; // vehicle → obstacle
+        const vn = pvx * n.x + pvy * n.y;
+        const key = `${i}:${k}`;
+        let ev = evOf.get(key);
+        if (!ev) {
+          ev = { t: time, vehicle: i, obstacle: k, point: pen.point, energy: 0, broken: false, deflection: 0 };
+          evOf.set(key, ev);
+          obstacleEvents.push(ev);
+        }
+        ev.deflection = Math.max(ev.deflection, pen.depth);
+        const rn = rx * n.y - ry * n.x;
+        const mEff = 1 / (1 / ctx[i].m + (rn * rn) / ctx[i].I);
+        let J = 0;
+        if (vn > 0) {
+          const Jstop = mEff * vn * (1 + P.e);
+          // force carried: the object's yield force or the car's local crush force, whichever is smaller
+          const wEff = P.line || obstacles[k].kind === 'shelter' ? Math.min(1.2, 0.4 + pen.depth) : 0.35;
+          const fCar = (v.crushA + v.crushB * pen.depth) * wEff;
+          const F = Math.min(P.fMax, fCar);
+          J = pen.depth > P.dMax ? Jstop : Math.min(Jstop, F * h);
+        }
+        if (pen.depth > P.dMax + 0.02) {
+          // bottomed out: no further intrusion
+          const back = pen.depth - P.dMax;
+          s[o + IX] -= back * n.x;
+          s[o + IY] -= back * n.y;
+        }
+        if (J <= 0) continue;
+        // friction along the face
+        const tx = pvx - vn * n.x;
+        const ty = pvy - vn * n.y;
+        const vt = Math.hypot(tx, ty);
+        let Jtx = 0;
+        let Jty = 0;
+        if (vt > 1e-6) {
+          const rt = (rx * ty - ry * tx) / vt;
+          const mT = 1 / (1 / ctx[i].m + (rt * rt) / ctx[i].I);
+          const Jt = Math.min(P.mu * J, mT * vt);
+          Jtx = (-Jt * tx) / vt;
+          Jty = (-Jt * ty) / vt;
+        }
+        const Jx = -J * n.x + Jtx;
+        const Jy = -J * n.y + Jty;
+        const T0 = kineticOf(ctx[i], s, o);
+        const nvx = vx + Jx / ctx[i].m;
+        const nvy = vy + Jy / ctx[i].m;
+        s[o + IU] = c * nvx + sn * nvy;
+        s[o + IV] = -sn * nvx + c * nvy;
+        s[o + IR] = w + (rx * Jy - ry * Jx) / ctx[i].I;
+        const dT = Math.max(0, T0 - kineticOf(ctx[i], s, o));
+        s[o + IW] += dT;
+        quiet[i] = 0;
+        ev.energy += dT;
+        obsState[k].energy += dT;
+        if (obsState[k].energy > P.eBreak) {
+          obsState[k].broken = true;
+          ev.broken = true;
+        }
+        // a barrier pushes low on the body: it tips the car (a concrete profile lifts the wheel)
+        if (P.line) rollKick(i, Jx, Jy, cogHeightOf(v) - (obstacles[k].kind === 'concrete' ? 0.25 : 0.5));
+      }
+    }
+  };
+  /** Wheels in a ditch: soft soil, and a car sliding sideways into it digs in and trips. */
+  const checkDitches = (): void => {
+    if (!ditches.length) return;
+    for (let i = 0; i < 2; i++) {
+      if (frozen[i]) continue;
+      const o = i * STATE_DIM;
+      for (let j = 0; j < 4; j++) {
+        const p = wheelWorld(i, j);
+        let d = 0;
+        let full = 0;
+        for (const dc of ditches) {
+          const dd = ditchDepthAt(dc, p);
+          if (dd > d) (d = dd), (full = dc.depth ?? 0.8);
+        }
+        ctx[i].soil[j] = d > 0 ? 0.25 : 0;
+        if (d > 0.05 && prevDitch[i][j] <= 0.05) {
+          const vLat = s[o + IV];
+          const c = Math.cos(s[o + IPSI]);
+          const sn = Math.sin(s[o + IPSI]);
+          // the leading side (the one sliding towards the ditch) digs in
+          const side = j % 2 === 0 ? 1 : -1;
+          if (vLat * side > 2) {
+            // the deeper the ditch, the harder the leading wheels dig into its far slope
+            const Jl = -0.6 * ctx[i].m * vLat * Math.min(1, full / 0.5);
+            const T0 = kineticOf(ctx[i], s, o);
+            s[o + IV] += Jl / ctx[i].m;
+            s[o + IW] += Math.max(0, T0 - kineticOf(ctx[i], s, o));
+            rollKick(i, -sn * Jl, c * Jl, cogHeightOf(vehicles[i]) + 0.5 * full);
+          }
+        }
+        prevDitch[i][j] = d;
+      }
+    }
+  };
+
   const rk = new Rk4(dim);
   let t = 0;
   let steps = 0;
@@ -472,10 +790,13 @@ export function simulatePostImpact(
     steps++;
     checkContact(t);
     checkCurbs(t);
+    checkObstacles(t);
+    checkDitches();
+    for (let i = 0; i < 2; i++) if (!frozen[i]) stepRoll(i);
     for (let i = 0; i < 2; i++) {
       if (frozen[i]) continue;
       const o = i * STATE_DIM;
-      if (Math.hypot(s[o + IU], s[o + IV]) < vStop && Math.abs(s[o + IR]) < rStop) {
+      if (Math.hypot(s[o + IU], s[o + IV]) < vStop && Math.abs(s[o + IR]) < rStop && (!roll[i].active || roll[i].settled)) {
         if (++quiet[i] >= hold) {
           frozen[i] = true;
           tStop[i] = t;
@@ -506,5 +827,7 @@ export function simulatePostImpact(
     trajectory: traj,
     secondary,
     curbEvents,
+    obstacleEvents,
+    roll: roll.map((R) => ({ maxRoll: R.max, quarterTurns: Math.floor(R.max / (Math.PI / 2) + 0.15), rest: restOrientation(R.phi), phi: R.phi })) as [RollSummary, RollSummary],
   };
 }

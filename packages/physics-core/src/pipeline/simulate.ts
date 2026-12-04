@@ -133,6 +133,7 @@ export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): 
     recordDt: opts.recordDt,
     contact: { e: pv.e, muC: pv.muC },
     curbs: sc.curbs,
+    obstacles: sc.obstacles,
   });
   if (def && post.trajectory && def.trajectory.length) {
     // replay: contact phase first, then the post-impact motion shifted by its length

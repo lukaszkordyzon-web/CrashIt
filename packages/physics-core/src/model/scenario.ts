@@ -3,6 +3,7 @@ import type { VehicleParams } from './vehicle';
 import type { WheelConfig } from './wheel';
 import type { ImpactLayout } from './layout';
 import type { Curb } from './curb';
+import type { Obstacle } from './obstacle';
 
 export interface Pose {
   x: number;
@@ -120,6 +121,8 @@ export interface Scenario {
    * the physics starts at the impact). null / missing: straight approach along the pre-impact velocity.
    */
   approach?: Array<Array<{ x: number; y: number }> | null>;
+  /** Roadside objects (posts, trees, shelters, barriers, ditches). */
+  obstacles?: Obstacle[];
   /** Ground truth (only for synthetic/twin scenarios). */
   truth?: ParamValues;
 }

@@ -8,6 +8,7 @@ export * from './model/wheel';
 export * from './model/scenario';
 export * from './model/layout';
 export * from './model/curb';
+export * from './model/obstacle';
 export * from './impact/kudlich-slibar';
 export * from './crush/crash3';
 export * from './dynamics/post-impact';
