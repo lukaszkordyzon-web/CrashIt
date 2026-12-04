@@ -27,9 +27,11 @@ HTML = Path(__file__).with_name("crashit.html")
 
 
 @st.cache_data
-def app_html() -> str:
+def app_html(stamp: tuple[int, int]) -> str:
+    # keyed on the file's mtime and size: a new build is served right after the repository updates
     return HTML.read_text(encoding="utf-8")
 
 
+stat = HTML.stat()
 height = st.sidebar.slider("Wysokość okna aplikacji [px]", 600, 1600, 900, 50)
-components.html(app_html(), height=height, scrolling=True)
+components.html(app_html((stat.st_mtime_ns, stat.st_size)), height=height, scrolling=True)
