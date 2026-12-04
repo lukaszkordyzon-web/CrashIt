@@ -1,5 +1,5 @@
 import { computeCost, type Marginal } from '@crashit/cem-solver';
-import { pdofToClock, speedBeforeBraking } from '@crashit/physics-core';
+import { OBSTACLE_PROPS, pdofToClock, speedBeforeBraking } from '@crashit/physics-core';
 import { VEH_COLORS } from '../colors';
 import { SafetyPanel } from '../components/Safety';
 import { useApp } from '../store';
@@ -85,6 +85,36 @@ export function Report() {
           Po zderzeniu pojazdy przemieściły się o {moved[0].toFixed(1)} m i {moved[1].toFixed(1)} m i zatrzymały się po {out.post?.tStop[0].toFixed(1)} s i {out.post?.tStop[1].toFixed(1)} s. Przyjęta
           przyczepność nawierzchni ({SURFACES[caseData.surface].label}): {mu.toFixed(2)}.
         </p>
+        {(out.post?.obstacleEvents.length ?? 0) > 0 && (
+          <p data-testid="obstacle-events">
+            {out.post!.obstacleEvents.map((ev, k) => {
+              const o = sc.obstacles?.[ev.obstacle];
+              if (!o) return null;
+              return (
+                <span key={k}>
+                  <b style={{ color: VEH_COLORS[ev.vehicle] }}>{vehicleName(caseData.vehicles[ev.vehicle], ev.vehicle)}</b> uderzył w obiekt: {OBSTACLE_PROPS[o.kind].label} (pochłonięte ok.{' '}
+                  {Math.round(ev.energy / 1000)} kJ{ev.deflection > 0.05 ? `, ugięcie i zgniot ok. ${Math.round(ev.deflection * 100)} cm` : ''}){ev.broken ? ' — obiekt został ścięty / przewrócony' : ''}.{' '}
+                </span>
+              );
+            })}
+          </p>
+        )}
+        {out.post?.roll.some((r) => r.quarterTurns > 0 || r.maxRoll > 0.35) && (
+          <p data-testid="rollover">
+            {out.post.roll.map((r, i) =>
+              r.quarterTurns > 0 ? (
+                <span key={i}>
+                  <b style={{ color: VEH_COLORS[i] }}>{vehicleName(caseData.vehicles[i], i)}</b> <b>dachował</b>: {r.quarterTurns} {r.quarterTurns === 1 ? 'ćwierćobrót' : r.quarterTurns < 5 ? 'ćwierćobroty' : 'ćwierćobrotów'}, zatrzymał się{' '}
+                  {r.rest === 'roof' ? 'na dachu' : r.rest === 'side' ? 'na boku' : 'na kołach'}.{' '}
+                </span>
+              ) : r.maxRoll > 0.35 ? (
+                <span key={i}>
+                  <b style={{ color: VEH_COLORS[i] }}>{vehicleName(caseData.vehicles[i], i)}</b> przechylił się o {Math.round((r.maxRoll * 180) / Math.PI)}° (uniósł koła), ale nie przewrócił się.{' '}
+                </span>
+              ) : null,
+            )}
+          </p>
+        )}
       </div>
 
       <table className="tbl">

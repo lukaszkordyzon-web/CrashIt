@@ -105,6 +105,16 @@ try {
   st = await state();
   const cs = st.caseData.curbs ?? [];
   check(cs.length === 2 && cs[0].b.x === cs[1].a.x && cs[0].b.y === cs[1].a.y && st.built?.scenario.curbs?.length === 2, 'kerb drawn on the map as one continuous run, used by the physics');
+  // roadside objects: a lamp post (one click) and a steel barrier (two clicks)
+  await page.click('[data-testid=obj-lamp]');
+  await page.mouse.click(kb.x + kb.width * 0.3, kb.y + kb.height * 0.85);
+  await page.click('[data-testid=obj-guardrail]');
+  await page.mouse.click(kb.x + kb.width * 0.6, kb.y + kb.height * 0.85);
+  await page.mouse.click(kb.x + kb.width * 0.9, kb.y + kb.height * 0.85);
+  await page.keyboard.press('Escape');
+  st = await state();
+  const ob = st.caseData.obstacles ?? [];
+  check(ob.length === 2 && ob[0].kind === 'lamp' && ob[1].kind === 'guardrail' && !!ob[1].b && st.built?.scenario.obstacles?.length === 2, 'lamp post and steel barrier placed on the map, used by the physics');
   await page.click('[data-testid=step-result]');
   check(await page.locator('[data-testid=solve]').isVisible(), 'complete case is ready to compute');
   check(st.built !== null && st.built.scenario.unknowns.length === 10, 'physics scenario built from the case');

@@ -1,3 +1,4 @@
+import { OBSTACLE_PROPS, type ObstacleKind } from '@crashit/physics-core';
 import { findModel } from '@crashit/vehicle-db';
 import { useEffect, useState } from 'react';
 import { PAINTS, paintOf, VEH_COLORS } from '../colors';
@@ -524,7 +525,101 @@ function StepConditions() {
       ))}
       <p className="muted small">Mocno uszkodzone koła program traktuje jako zablokowane — tak zwykle bywa po silnym uderzeniu.</p>
       <Curbs />
+      <RoadObjects />
     </div>
+  );
+}
+
+const OBJ_KINDS: Array<[ObstacleKind, string, string]> = [
+  ['lamp', 'Latarnia', '💡'],
+  ['utility', 'Słup energetyczny', '⚡'],
+  ['signal', 'Słup sygnalizacji', '🚦'],
+  ['tree', 'Drzewo', '🌳'],
+  ['shelter', 'Wiata przystanku', '🚏'],
+  ['guardrail', 'Bariera stalowa', '〰'],
+  ['concrete', 'Bariera betonowa', '▬'],
+  ['ditch', 'Rów', '⌄'],
+];
+const DITCHES: Array<[number, string, string]> = [
+  [0.5, 'płytki 0,5 m', 'szerokość 2 m'],
+  [1.0, 'głęboki 1 m', 'szerokość 3 m'],
+];
+
+/** Roadside objects: posts, trees, shelters, barriers and ditches — the car can hit them, break them or roll over. */
+function RoadObjects() {
+  const { caseData, updateCase } = useApp();
+  const { objDraw, setObjDraw } = useUi();
+  const objs = caseData.obstacles ?? [];
+  const [ditch, setDitch] = useState(0.5);
+  useEffect(() => () => setObjDraw(null), [setObjDraw]);
+  const line = objDraw && OBSTACLE_PROPS[objDraw.kind].line;
+  const pick = (k: ObstacleKind) =>
+    setObjDraw(objDraw?.kind === k ? null : { kind: k, a: null, ...(k === 'ditch' ? { depth: ditch, width: ditch >= 1 ? 3 : 2 } : {}) });
+  return (
+    <section className="card" data-testid="objects">
+      <div className="veh-head">
+        <b>Obiekty przy drodze</b> <span className="muted">{objs.length ? `${objs.length} na mapie` : 'brak'}</span>
+      </div>
+      <p className="muted small">
+        Słupy, drzewa, wiaty i bariery zatrzymują albo przekierowują pojazd po zderzeniu (lekki słup może zostać ścięty), a krawężnik, rów czy bariera uderzone bokiem mogą go
+        przewrócić — model liczy wtedy dachowanie.
+      </p>
+      <div className="row wrap obj-kinds">
+        {OBJ_KINDS.map(([k, label, icon]) => (
+          <button key={k} className={objDraw?.kind === k ? 'primary' : ''} onClick={() => pick(k)} data-testid={`obj-${k}`} title={OBSTACLE_PROPS[k].label}>
+            <span aria-hidden>{icon}</span> {label}
+          </button>
+        ))}
+      </div>
+      {objDraw?.kind === 'ditch' && (
+        <div className="field">
+          <span>Rów</span>
+          <Chips<number>
+            value={ditch}
+            onChange={(d) => {
+              setDitch(d);
+              setObjDraw({ ...objDraw, depth: d, width: d >= 1 ? 3 : 2 });
+            }}
+            options={DITCHES}
+          />
+        </div>
+      )}
+      {objDraw && (
+        <p className="muted small">
+          {line
+            ? 'Klikaj na mapie kolejne punkty — linia rysuje się jako jeden ciąg. Koniec: drugie kliknięcie w ostatni punkt albo Esc.'
+            : objDraw.kind === 'shelter'
+              ? 'Kliknij środek wiaty, potem punkt wyznaczający kierunek jej dłuższego boku (wzdłuż jezdni).'
+              : 'Klikaj na mapie, gdzie stoją — każde kliknięcie stawia jeden obiekt. Esc kończy.'}
+        </p>
+      )}
+      {objDraw && line && objDraw.a && (
+        <button onClick={() => setObjDraw({ ...objDraw, a: null })} data-testid="obj-end">
+          Zakończ ten ciąg
+        </button>
+      )}
+      {objs.length > 0 && (
+        <ul className="curb-list">
+          {objs.map((o, k) => (
+            <li key={k}>
+              <span>
+                #{k + 1} · {OBSTACLE_PROPS[o.kind].label}
+                {o.b && o.kind !== 'shelter' ? ` · ${Math.hypot(o.b.x - o.a.x, o.b.y - o.a.y).toFixed(1)} m` : ''}
+                {o.kind === 'ditch' ? ` · głęb. ${(o.depth ?? 0.8).toFixed(1)} m` : ''}
+              </span>
+              <button className="link" onClick={() => updateCase((c) => void c.obstacles!.splice(k, 1))}>
+                usuń
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {objs.length > 0 && (
+        <div className="row">
+          <ConfirmButton onConfirm={() => updateCase((c) => void (c.obstacles = []))} label="Usuń wszystkie obiekty" confirmLabel="Na pewno usunąć?" />
+        </div>
+      )}
+    </section>
   );
 }
 

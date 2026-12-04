@@ -1,4 +1,4 @@
-import { bodyCorners, impactGeometry, layoutGeometry, NEUTRAL_VALUES, type Pose } from '@crashit/physics-core';
+import { bodyCorners, impactGeometry, layoutGeometry, NEUTRAL_VALUES, type Obstacle, OBSTACLE_PROPS, type Pose } from '@crashit/physics-core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EVIDENCE_COLOR, VEH_COLORS } from '../colors';
 import { crushProgress, posesAt, smoothPath, toWorld, wheelPaths } from '../playback';
@@ -8,7 +8,7 @@ import { useUi } from '../store-extra';
 import { CarTop } from '../ui-2d/CarTop';
 import { crushFieldFor, fieldFromDamage, fieldFromProfile } from '../ui-3d/deformation';
 import { degStr, kmhStr } from '../units';
-import { BaseLayer, CurbLayer, type ViewTx } from './BaseLayer';
+import { BaseLayer, CurbLayer, ObstacleLayer, type ViewTx } from './BaseLayer';
 import { TILE_SOURCES } from './geo';
 
 interface ViewBox {
@@ -40,6 +40,8 @@ export function MapPlan() {
   const curbDraw = useUi((s) => s.curbDraw);
   const setCurbDraw = useUi((s) => s.setCurbDraw);
   const pathDraw = useUi((s) => s.pathDraw);
+  const objDraw = useUi((s) => s.objDraw);
+  const setObjDraw = useUi((s) => s.setObjDraw);
   const setPathDraw = useUi((s) => s.setPathDraw);
   const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
 
@@ -78,6 +80,18 @@ export function MapPlan() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitKey, size.w, size.h]);
   useEffect(() => setVb(null), [fitKey]);
+  // Esc ends placing objects (a line run first, then the mode)
+  useEffect(() => {
+    if (!objDraw) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.key === 'Enter') {
+        setObjDraw(objDraw.a ? { ...objDraw, a: null } : null);
+        setHover(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [objDraw, setObjDraw]);
   // Esc / Enter ends the path of travel being drawn
   useEffect(() => {
     if (pathDraw === null) return;
@@ -127,7 +141,7 @@ export function MapPlan() {
     drag.current = d;
   };
   const onMove = (e: React.PointerEvent) => {
-    if (curbDraw?.a || pathDraw !== null) setHover(mouse(e));
+    if (curbDraw?.a || pathDraw !== null || objDraw?.a) setHover(mouse(e));
     const d = drag.current;
     if (!d) return;
     if (d.kind === 'pan') {
@@ -185,6 +199,44 @@ export function MapPlan() {
         // keep drawing: the end of this segment starts the next one
         setCurbDraw({ ...curbDraw, a: q });
       }
+      return;
+    }
+    if (d?.kind === 'pan' && !d.moved && simple && objDraw) {
+      const m = mouse(e);
+      let q = { x: Math.round(m.x * 10) / 10, y: Math.round(m.y * 10) / 10 };
+      const P = OBSTACLE_PROPS[objDraw.kind];
+      const add = (o: Obstacle) => app.updateCase((c) => void (c.obstacles = [...(c.obstacles ?? []), o]));
+      if (!P.line && objDraw.kind !== 'shelter') {
+        add({ kind: objDraw.kind, a: q });
+        return;
+      }
+      // snap to the end of an existing line of the same kind (continuing a barrier)
+      const snapR = Math.max(0.3, 12 / view.k);
+      let best = snapR;
+      for (const o of caseData.obstacles ?? [])
+        if (o.kind === objDraw.kind && o.b)
+          for (const p of [o.a, o.b]) {
+            const dd = Math.hypot(p.x - m.x, p.y - m.y);
+            if (dd < best) (best = dd), (q = { x: p.x, y: p.y });
+          }
+      if (!objDraw.a) {
+        setObjDraw({ ...objDraw, a: q });
+        return;
+      }
+      const a = objDraw.a;
+      if (Math.hypot(q.x - a.x, q.y - a.y) <= 0.3) {
+        setObjDraw({ ...objDraw, a: null });
+        setHover(null);
+        return;
+      }
+      if (objDraw.kind === 'shelter') {
+        add({ kind: 'shelter', a, b: q });
+        setObjDraw({ ...objDraw, a: null });
+        setHover(null);
+        return;
+      }
+      add({ kind: objDraw.kind, a, b: q, ...(objDraw.kind === 'ditch' ? { width: objDraw.width ?? 2, depth: objDraw.depth ?? 0.5 } : {}) });
+      setObjDraw({ ...objDraw, a: q });
       return;
     }
     if (d?.kind === 'pan' && !d.moved && simple && pathDraw !== null) {
@@ -261,7 +313,7 @@ export function MapPlan() {
     <div className="plan">
       <svg
         ref={ref}
-        className={`plan-svg ${simple && (step === 'impact' || curbDraw || pathDraw !== null) ? 'crosshair' : ''}`}
+        className={`plan-svg ${simple && (step === 'impact' || curbDraw || pathDraw !== null || objDraw) ? 'crosshair' : ''}`}
         onWheel={onWheel}
         onPointerDown={(e) => start(e, { kind: 'pan', x0: e.clientX, y0: e.clientY, vb: view, moved: false })}
         onPointerMove={onMove}
@@ -309,6 +361,15 @@ export function MapPlan() {
           [0, 1].map((i) => (
             <path key={`cog${i}`} d={path((out.post?.trajectory ?? []).map((q) => ({ x: q.s[i][0], y: q.s[i][1] })))} fill="none" stroke={VEH_COLORS[i]} strokeWidth={2} strokeDasharray="6 4" />
           ))}
+
+        {simple && (
+          <ObstacleLayer
+            obstacles={caseData.obstacles ?? []}
+            tx={tx}
+            draft={objDraw?.a && hover ? { kind: objDraw.kind, a: objDraw.a, b: hover, width: objDraw.width, depth: objDraw.depth } : null}
+            broken={replay && out?.post ? out.post.obstacleEvents.filter((ev) => ev.broken && ev.t <= t).map((ev) => ev.obstacle) : []}
+          />
+        )}
 
         {/* drawn paths of travel before the impact */}
         {simple &&

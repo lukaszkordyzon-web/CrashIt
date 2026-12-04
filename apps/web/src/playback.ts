@@ -1,4 +1,4 @@
-import { groundHeight, type Pose, type RigidState, type Scenario, type SimOutcome, wheelPositions, type VehicleParams } from '@crashit/physics-core';
+import { groundHeight, obstacleGround, type Pose, type RigidState, type Scenario, type SimOutcome, wheelPositions, type VehicleParams } from '@crashit/physics-core';
 
 /** States at the start of the impact (first contact for the detailed model, the POI for the impulse model). */
 const preStates = (o: SimOutcome): [RigidState, RigidState] => o.impact.pre;
@@ -140,6 +140,23 @@ export function posesAt(sc: Scenario, o: SimOutcome, t: number): [Pose, Pose] {
 }
 
 const sampleToPose = (s: number[]): Pose => ({ x: s[0], y: s[1], psi: s[2] });
+
+/** Roll angle [rad] of vehicle i at replay time t (0 = on its wheels; roll-over from the physics). */
+export function rollAt(o: SimOutcome, t: number, i: number): number {
+  const tr = o.post?.trajectory;
+  if (!tr?.length || t <= 0) return 0;
+  if (t >= tr[tr.length - 1].t) return tr[tr.length - 1].s[i][6] ?? 0;
+  let lo = 0;
+  let hi = tr.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (tr[mid].t <= t) lo = mid;
+    else hi = mid;
+  }
+  const a = tr[lo].s[i][6] ?? 0;
+  const b = tr[hi].s[i][6] ?? 0;
+  return a + ((b - a) * (t - tr[lo].t)) / (tr[hi].t - tr[lo].t || 1);
+}
 
 /** Speed (m/s) of vehicle i at time t. */
 export function speedAt(sc: Scenario, o: SimOutcome, t: number, i: number): number {
@@ -283,7 +300,10 @@ export function suspensionTrack(sc: Scenario, o: SimOutcome, i: number, tStart: 
     const pose = posesAt(sc, o, t)[i];
     const c = Math.cos(pose.psi);
     const s = Math.sin(pose.psi);
-    const gz = wp.map((w) => groundHeight(sc.curbs, { x: pose.x + c * w.a - s * w.b, y: pose.y + s * w.a + c * w.b }));
+    const gz = wp.map((w) => {
+      const q = { x: pose.x + c * w.a - s * w.b, y: pose.y + s * w.a + c * w.b };
+      return groundHeight(sc.curbs, q) + obstacleGround(sc.obstacles, q);
+    });
     for (let j = 0; j < 4; j++) out.w[4 * k + j] = gz[j];
     const cur = bodyVel(t);
     let ax = 0;

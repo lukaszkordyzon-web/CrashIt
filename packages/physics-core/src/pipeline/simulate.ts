@@ -139,6 +139,7 @@ export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): 
     // replay: contact phase first, then the post-impact motion shifted by its length
     const tc = def.trajectory[def.trajectory.length - 1].t;
     post.trajectory = [...def.trajectory.slice(0, -1), ...post.trajectory.map((q) => ({ t: q.t + tc, s: q.s }))];
+    for (const ev of post.obstacleEvents) ev.t += tc;
   }
 
   const rest: [Pose, Pose] = [

@@ -1,5 +1,6 @@
 import {
   type Curb,
+  type Obstacle,
   intersectionCurbs,
   crash3Energy,
   type DamageSpec,
@@ -101,6 +102,8 @@ export interface SimpleCase {
   surface: Surface;
   /** Kerbs drawn on the map (raised side to the left of a→b). */
   curbs?: Curb[];
+  /** Roadside objects: posts, trees, shelters, barriers, ditches. */
+  obstacles?: Obstacle[];
 }
 
 /** Kerb heights offered in the UI [m]. */
@@ -290,6 +293,7 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
   };
   const curbs = caseCurbs(c);
   if (curbs.length) sc.curbs = curbs;
+  if (c.obstacles?.length) sc.obstacles = c.obstacles;
   if (c.vehicles.some((v) => v.path?.length)) sc.approach = c.vehicles.map((v) => (v.path?.length ? v.path : null));
   return { scenario: sc, ees };
 }

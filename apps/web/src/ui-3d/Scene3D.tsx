@@ -1,16 +1,17 @@
 import { Line, OrbitControls, RoundedBox, Sky } from '@react-three/drei';
 import { Bloom, EffectComposer, N8AO } from '@react-three/postprocessing';
 import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
-import { bodyCorners, cogHeightOf, type Curb, type WheelDamage, groundHeight, type Pose, type Scenario, type SimOutcome, type VehicleParams } from '@crashit/physics-core';
+import { bodyCorners, cogHeightOf, type Curb, type WheelDamage, groundHeight, type Pose, rollCogHeight, type Scenario, type SimOutcome, type VehicleParams } from '@crashit/physics-core';
 import { type default as React, Suspense, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { EVIDENCE_COLOR, type Paint, paintOf, VEH_COLORS } from '../colors';
 import { TILE_SOURCES, tilesFor } from '../map/geo';
-import { crushProgress, posesAt, replayStart, staticAttitude, suspensionTrack, wheelPaths } from '../playback';
+import { crushProgress, posesAt, replayStart, rollAt, staticAttitude, suspensionTrack, wheelPaths } from '../playback';
 import { caseVehicleParams, damageSpec, type SimpleCase } from '../simple/case';
 import { getActive, hasSolution, PRE_IMPACT_T, useActive, useApp } from '../store';
 import { useCustomModel } from './customModel';
 import { type LampMat, buildCarGeometry } from './carShape';
+import { RoadObjects3D } from './RoadObjects3D';
 import { computeDisplacements, type CrushField, crushFieldFor, fieldFromDamage, fieldFromProfile } from './deformation';
 
 
@@ -102,7 +103,10 @@ function Car({ spec, index, tStart }: { spec: CarSpec; index: number; tStart: nu
   }, [spec.staticPose, active, index, tStart]);
   const still = useMemo(() => (spec.staticPose ? staticAttitude(spec.v, spec.staticPose, curbs) : null), [spec.staticPose, spec.v, curbs]);
   const group = useRef<THREE.Group>(null);
+  const rollG = useRef<THREE.Group>(null);
   const body = useRef<THREE.Group>(null);
+  // cross-section used by the roll-over physics (same as in the post-impact model)
+  const rollGeom = useMemo(() => ({ b: spec.v.track / 2 + 0.08, h: cogHeightOf(spec.v), br: 0.36 * spec.v.width, H: spec.v.height }), [spec.v]);
   const wheels = useRef<Array<THREE.Group | null>>([]);
   const lastProgress = useRef(-1);
   const hc = cogHeightOf(spec.v);
@@ -114,6 +118,12 @@ function Car({ spec, index, tStart }: { spec: CarSpec; index: number; tStart: nu
     if (group.current && pose) {
       group.current.position.set(pose.x, pose.y, 0);
       group.current.rotation.set(0, 0, pose.psi);
+    }
+    // roll-over: the whole car (wheels included) turns about its CoG, resting on the lowest corner of its section
+    const phi = !spec.staticPose && act ? rollAt(act.outcome, st.time, index) : 0;
+    if (rollG.current) {
+      rollG.current.position.z = phi ? rollCogHeight(rollGeom, phi) : hc;
+      rollG.current.rotation.x = phi;
     }
     const att = still ?? susp?.(st.time);
     if (att && body.current) {
@@ -143,6 +153,8 @@ function Car({ spec, index, tStart }: { spec: CarSpec; index: number; tStart: nu
   const cabinMats = [paint, MAT.glass, MAT.gloss];
   return (
     <group ref={group}>
+      <group ref={rollG} position={[0, 0, hc]}>
+      <group position={[0, 0, -hc]}>
       {/* sprung mass: rotates about the CoG */}
       <group ref={body} position={[0, 0, hc]}>
         <group position={[0, 0, -hc]}>
@@ -192,6 +204,8 @@ function Car({ spec, index, tStart }: { spec: CarSpec; index: number; tStart: nu
             <Wheel r={w.r} side={Math.sign(w.y)} />
           </group>
         ))}
+      </group>
+      </group>
       <CarTag index={index} z={spec.v.height + 0.6} />
     </group>
   );
@@ -506,6 +520,13 @@ function KerbStones({ curbs }: { curbs: Curb[] }) {
   );
 }
 
+/** Ground meshes render first (a ditch is drawn over them without the depth test, everything else after it). */
+function GroundFirst({ children }: { children: React.ReactNode }) {
+  const ref = useRef<THREE.Group>(null);
+  useFrame(() => ref.current?.traverse((o) => void (o.renderOrder = -2)));
+  return <group ref={ref}>{children}</group>;
+}
+
 /** drei's Sky assumes y-up; this scene is z-up. */
 function ZUpSky() {
   const ref = useRef<THREE.Mesh>(null);
@@ -661,7 +682,10 @@ export function Scene3D() {
       <directionalLight position={sun} intensity={2.6} color="#fff4e6" castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0003} shadow-normalBias={0.02}>
         <orthographicCamera attach="shadow-camera" args={[-45, 45, 45, -45, 1, 140]} />
       </directionalLight>
+      <GroundFirst>
       {basemap === 'schema' ? <SchemaGround curbH={schemaKerb.length ? Math.max(...schemaKerb.map((k) => k.height)) : 0} /> : basemap === 'osm' || basemap === 'satellite' ? <TileGround c={c} /> : <GridGround />}
+      </GroundFirst>
+      <RoadObjects3D obstacles={(simple ? c.obstacles : active?.scenario.obstacles) ?? []} focus={focus} active={replay ? active : null} />
       {(basemap !== 'schema' ? curbs : drawnKerbs).length > 0 && <KerbStones curbs={basemap !== 'schema' ? curbs : drawnKerbs} />}
       {replay && active && <Marks sc={active.scenario} out={active.outcome} />}
       {replay && active && active.scenario.evidence.rest.map((r, i) => r && <Ghost key={i} pose={r} v={active.scenario.vehicles[i]} />)}
