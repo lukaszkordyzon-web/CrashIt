@@ -115,6 +115,11 @@ export interface Scenario {
   sim: { dt: number; tMax: number; wheelDamage?: boolean; impactModel?: 'impulse' | 'deformable'; impactDt?: number };
   /** Kerbs on the scene (raised pavement / verges). */
   curbs?: Curb[];
+  /**
+   * Drawn paths of travel before the impact, per vehicle (points from far away towards the impact; replay only —
+   * the physics starts at the impact). null / missing: straight approach along the pre-impact velocity.
+   */
+  approach?: Array<Array<{ x: number; y: number }> | null>;
   /** Ground truth (only for synthetic/twin scenarios). */
   truth?: ParamValues;
 }

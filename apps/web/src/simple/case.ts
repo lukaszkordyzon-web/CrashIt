@@ -84,6 +84,8 @@ export interface CaseVehicle {
   paint?: string;
   /** User-supplied 3D model (.glb kept in the browser's IndexedDB under `key`). */
   model3d?: { key: string; name: string; flip: boolean; part?: number };
+  /** Path of travel before the impact drawn on the map (from far away towards the impact). */
+  path?: Vec2[];
 }
 
 export type Basemap = 'osm' | 'satellite' | 'schema' | 'none';
@@ -288,6 +290,7 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
   };
   const curbs = caseCurbs(c);
   if (curbs.length) sc.curbs = curbs;
+  if (c.vehicles.some((v) => v.path?.length)) sc.approach = c.vehicles.map((v) => (v.path?.length ? v.path : null));
   return { scenario: sc, ees };
 }
 

@@ -6,7 +6,7 @@ import { type default as React, Suspense, useEffect, useMemo, useRef } from 'rea
 import * as THREE from 'three';
 import { EVIDENCE_COLOR, type Paint, paintOf, VEH_COLORS } from '../colors';
 import { TILE_SOURCES, tilesFor } from '../map/geo';
-import { crushProgress, posesAt, staticAttitude, suspensionTrack, wheelPaths } from '../playback';
+import { crushProgress, posesAt, replayStart, staticAttitude, suspensionTrack, wheelPaths } from '../playback';
 import { caseVehicleParams, damageSpec, type SimpleCase } from '../simple/case';
 import { getActive, hasSolution, PRE_IMPACT_T, useActive, useApp } from '../store';
 import { useCustomModel } from './customModel';
@@ -671,7 +671,7 @@ export function Scene3D() {
           <meshBasicMaterial color="#ffd54a" transparent opacity={0.9} depthWrite={false} />
         </mesh>
       )}
-      {specs.map((s, i) => s && <Car key={`${i}-${replay}`} spec={s} index={i} tStart={-PRE_IMPACT_T} />)}
+      {specs.map((s, i) => s && <Car key={`${i}-${replay}`} spec={s} index={i} tStart={active ? replayStart(active.scenario, active.outcome) : -PRE_IMPACT_T} />)}
       <EffectComposer multisampling={4}>
         <N8AO aoRadius={0.9} intensity={2.2} distanceFalloff={0.6} halfRes quality="medium" />
         <Bloom luminanceThreshold={1.2} luminanceSmoothing={0.2} intensity={0.9} mipmapBlur radius={0.55} />

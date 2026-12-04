@@ -86,6 +86,13 @@ try {
   }
   st = await state();
   check(st.caseData.vehicles.every((v: any) => v.heading !== null), 'directions of travel set with the map handles');
+  // path of travel drawn on the map: two points, finished by clicking the impact point
+  await page.click('[data-testid=path-draw0]');
+  await page.mouse.click(pb.x + pb.width * 0.1, pb.y + pb.height * 0.9);
+  await page.mouse.click(pb.x + pb.width * 0.2, pb.y + pb.height * 0.6);
+  await page.mouse.click(pb.x + pb.width * 0.45, pb.y + pb.height * 0.55);
+  st = await state();
+  check(st.caseData.vehicles[0].path?.length === 2 && st.built?.scenario.approach?.[0]?.length === 2 && st.caseData.impact && Math.abs(st.caseData.impact.x - st.caseData.vehicles[0].path[1].x) > 1, 'path of travel drawn on the map, used by the replay');
   // kerb drawn on the map (conditions step) becomes part of the physics scenario
   await page.click('[data-testid=step-conditions]');
   await page.click('[data-testid=curb-draw]');

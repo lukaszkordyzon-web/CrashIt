@@ -1,7 +1,7 @@
 import { bodyCorners, impactGeometry, layoutGeometry, NEUTRAL_VALUES, type Pose } from '@crashit/physics-core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EVIDENCE_COLOR, VEH_COLORS } from '../colors';
-import { crushProgress, posesAt, toWorld, wheelPaths } from '../playback';
+import { crushProgress, posesAt, smoothPath, toWorld, wheelPaths } from '../playback';
 import { caseVehicleParams, damageSpec, layoutPreview, vehicleName } from '../simple/case';
 import { hasSolution, useActive, useApp } from '../store';
 import { useUi } from '../store-extra';
@@ -39,6 +39,8 @@ export function MapPlan() {
   const setMapCenter = useUi((s) => s.setMapCenter);
   const curbDraw = useUi((s) => s.curbDraw);
   const setCurbDraw = useUi((s) => s.setCurbDraw);
+  const pathDraw = useUi((s) => s.pathDraw);
+  const setPathDraw = useUi((s) => s.setPathDraw);
   const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
 
   const ref = useRef<SVGSVGElement>(null);
@@ -76,6 +78,18 @@ export function MapPlan() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitKey, size.w, size.h]);
   useEffect(() => setVb(null), [fitKey]);
+  // Esc / Enter ends the path of travel being drawn
+  useEffect(() => {
+    if (pathDraw === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' || e.key === 'Enter') {
+        setPathDraw(null);
+        setHover(null);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [pathDraw, setPathDraw]);
   // Esc ends the kerb run being drawn (Enter too); the drawing mode stays on
   useEffect(() => {
     if (!curbDraw?.a) return;
@@ -113,7 +127,7 @@ export function MapPlan() {
     drag.current = d;
   };
   const onMove = (e: React.PointerEvent) => {
-    if (curbDraw?.a) setHover(mouse(e));
+    if (curbDraw?.a || pathDraw !== null) setHover(mouse(e));
     const d = drag.current;
     if (!d) return;
     if (d.kind === 'pan') {
@@ -173,6 +187,28 @@ export function MapPlan() {
       }
       return;
     }
+    if (d?.kind === 'pan' && !d.moved && simple && pathDraw !== null) {
+      const m = mouse(e);
+      const q = { x: Math.round(m.x * 10) / 10, y: Math.round(m.y * 10) / 10 };
+      const i = pathDraw;
+      const pts = caseData.vehicles[i].path ?? [];
+      const last = pts[pts.length - 1];
+      const P = caseData.impact;
+      const near = Math.max(0.5, 10 / view.k);
+      // clicking the last point again, or the impact point, ends the path
+      if ((last && Math.hypot(q.x - last.x, q.y - last.y) < near) || (P && pts.length && Math.hypot(q.x - P.x, q.y - P.y) < Math.max(near, 1.5))) {
+        setPathDraw(null);
+        setHover(null);
+        return;
+      }
+      app.updateCase((c) => {
+        const v = c.vehicles[i];
+        v.path = [...(v.path ?? []), q];
+        // direction of travel at the impact follows the last stretch of the path
+        if (c.impact && Math.hypot(c.impact.x - q.x, c.impact.y - q.y) > 1) v.heading = Math.round(Math.atan2(c.impact.y - q.y, c.impact.x - q.x) / (Math.PI / 180)) * (Math.PI / 180);
+      });
+      return;
+    }
     if (d?.kind === 'pan' && !d.moved && simple && step === 'impact') {
       const m = mouse(e);
       app.updateCase((c) => void (c.impact = { x: Math.round(m.x * 20) / 20, y: Math.round(m.y * 20) / 20 }));
@@ -225,7 +261,7 @@ export function MapPlan() {
     <div className="plan">
       <svg
         ref={ref}
-        className={`plan-svg ${simple && (step === 'impact' || curbDraw) ? 'crosshair' : ''}`}
+        className={`plan-svg ${simple && (step === 'impact' || curbDraw || pathDraw !== null) ? 'crosshair' : ''}`}
         onWheel={onWheel}
         onPointerDown={(e) => start(e, { kind: 'pan', x0: e.clientX, y0: e.clientY, vb: view, moved: false })}
         onPointerMove={onMove}
@@ -273,6 +309,23 @@ export function MapPlan() {
           [0, 1].map((i) => (
             <path key={`cog${i}`} d={path((out.post?.trajectory ?? []).map((q) => ({ x: q.s[i][0], y: q.s[i][1] })))} fill="none" stroke={VEH_COLORS[i]} strokeWidth={2} strokeDasharray="6 4" />
           ))}
+
+        {/* drawn paths of travel before the impact */}
+        {simple &&
+          caseData.vehicles.map((v, i) => {
+            const pts = v.path ?? [];
+            if (!pts.length && pathDraw !== i) return null;
+            const all = [...pts, ...(pathDraw === i && hover ? [hover] : []), ...(caseData.impact && pathDraw !== i ? [caseData.impact] : [])];
+            const curve = smoothPath(all, 0.5).p;
+            const editing = pathDraw === i || step === 'impact';
+            return (
+              <g key={`path${i}`} opacity={replay ? 0.45 : 0.9} data-testid={`path${i}`}>
+                <path d={path(curve)} fill="none" stroke="#fff" strokeWidth={5} opacity={0.5} />
+                <path d={path(curve)} fill="none" stroke={VEH_COLORS[i]} strokeWidth={2.5} strokeDasharray="8 5" />
+                {editing && pts.map((p, k) => <circle key={k} cx={sx(p.x)} cy={sy(p.y)} r={4} fill="#fff" stroke={VEH_COLORS[i]} strokeWidth={2} />)}
+              </g>
+            );
+          })}
 
         {/* ------------ simple-mode editing layers ------------ */}
         {simple && !replay && preview && (

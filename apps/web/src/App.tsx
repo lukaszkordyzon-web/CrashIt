@@ -7,7 +7,7 @@ import { GeometryEditor } from './editor/GeometryEditor';
 import { ParamsEditor } from './editor/ParamsEditor';
 import { VehiclesEditor } from './editor/VehiclesEditor';
 import { MapPlan } from './map/MapPlan';
-import { speedAt } from './playback';
+import { replayStart, speedAt } from './playback';
 import { emptyCase, type SimpleCase } from './simple/case';
 import { Welcome } from './simple/Welcome';
 import { Wizard } from './simple/Wizard';
@@ -186,6 +186,12 @@ function Timeline() {
   const { time, setTime, playing, setPlaying } = useApp();
   const active = useActive();
   const raf = useRef(0);
+  // a new result (or a newly drawn path): start the replay where the approach begins
+  const startAt = active ? replayStart(active.scenario, active.outcome) : -PRE_IMPACT_T;
+  useEffect(() => {
+    const st = useApp.getState();
+    if (!st.playing && st.time <= -PRE_IMPACT_T + 1e-9) st.setTime(startAt);
+  }, [startAt]);
 
   useEffect(() => {
     if (!playing) return;
@@ -212,19 +218,20 @@ function Timeline() {
   if (!active) return null;
   const { scenario, outcome } = active;
   const end = replayEnd(outcome);
+  const start = replayStart(scenario, outcome);
 
   return (
     <div className="timeline">
       <button
         onClick={() => {
-          if (!playing && time >= end) setTime(-PRE_IMPACT_T);
+          if (!playing && (time >= end || time < start)) setTime(start);
           setPlaying(!playing);
         }}
         data-testid="play"
       >
         {playing ? '❚❚' : '▶'}
       </button>
-      <input type="range" min={-PRE_IMPACT_T} max={end} step={0.01} value={time} onChange={(e) => setTime(Number(e.target.value))} aria-label="czas" />
+      <input type="range" min={start} max={end} step={0.01} value={time} onChange={(e) => setTime(Number(e.target.value))} aria-label="czas" />
       <span className="time">t = {time.toFixed(2)} s</span>
       {[0, 1].map((i) => (
         <span key={i} className="speed">

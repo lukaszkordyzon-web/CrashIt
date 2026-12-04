@@ -420,6 +420,8 @@ function StepDamage() {
 
 function StepImpact() {
   const { caseData, updateCase } = useApp();
+  const { pathDraw, setPathDraw } = useUi();
+  useEffect(() => () => setPathDraw(null), [setPathDraw]);
   return (
     <div className="stack">
       <p className="lead">
@@ -450,6 +452,32 @@ function StepImpact() {
             onChange={(h) => updateCase((c) => void (c.vehicles[i].headingCertainty = h))}
             options={(Object.keys(HEADING_CERTAINTY) as HeadingCertainty[]).map((h) => [h, HEADING_CERTAINTY[h].label])}
           />
+          {!cv.stationary && (
+            <div className="row wrap">
+              <button
+                className={pathDraw === i ? 'primary' : ''}
+                data-testid={`path-draw${i}`}
+                onClick={() => {
+                  if (pathDraw === i) return setPathDraw(null);
+                  if (!cv.path?.length) updateCase((c) => void (c.vehicles[i].path = []));
+                  setPathDraw(i);
+                }}
+              >
+                {pathDraw === i ? 'Gotowe (zakończ tor)' : cv.path?.length ? '✎ Dorysuj tor jazdy' : '✎ Narysuj tor jazdy'}
+              </button>
+              {!!cv.path?.length && (
+                <button onClick={() => updateCase((c) => void delete c.vehicles[i].path)} data-testid={`path-clear${i}`}>
+                  Usuń tor
+                </button>
+              )}
+            </div>
+          )}
+          {pathDraw === i && (
+            <p className="muted small">
+              Klikaj na mapie punkty drogi, którą jechał {vehicleName(cv, i)} — od miejsca, skąd nadjeżdżał, w stronę zderzenia (na łukach kilka punktów). Zakończ kliknięciem w miejsce zderzenia,
+              drugim kliknięciem w ostatni punkt albo Esc. Kierunek jazdy w chwili zderzenia ustawi się z ostatniego odcinka.
+            </p>
+          )}
         </section>
       ))}
       {!caseData.impact && <div className="status status-warning">Kliknij na mapie miejsce zderzenia.</div>}
