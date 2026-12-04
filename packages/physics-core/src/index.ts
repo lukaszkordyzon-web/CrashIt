@@ -14,3 +14,5 @@ export * from './dynamics/post-impact';
 export * from './pipeline/simulate';
 export * from './pre-impact';
 export * from './presets';
+export * from './damage/wheels';
+export * from './safety/occupant';

@@ -106,7 +106,8 @@ export interface Scenario {
   /** Unknowns for the inverse solver. */
   unknowns: ParamSpec[];
   evidence: Evidence;
-  sim: { dt: number; tMax: number };
+  /** wheelDamage: crush reaching a wheel bends / jams it after the impact (default on). */
+  sim: { dt: number; tMax: number; wheelDamage?: boolean };
   /** Kerbs on the scene (raised pavement / verges). */
   curbs?: Curb[];
   /** Ground truth (only for synthetic/twin scenarios). */

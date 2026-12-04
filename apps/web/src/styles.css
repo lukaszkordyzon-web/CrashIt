@@ -362,3 +362,14 @@ label.button:hover { border-color: #4a5058; }
 details.looks { margin-top: 8px; border-top: 1px solid var(--border); padding-top: 6px; }
 details.looks summary { cursor: pointer; color: var(--text-2, #b9bec6); font-size: 13px; padding: 2px 0 6px; }
 details.looks .field { margin-top: 6px; }
+.status-serious { border-color: #8a3b0f; color: #f7a26b; background: #2c180c; }
+.safety { margin-top: 14px; }
+.safety h3 { margin: 0 0 6px; }
+.safety-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 10px; margin-top: 10px; }
+.safety-card { border: 1px solid; border-left-width: 4px; border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 6px; background: var(--surface-1); }
+.safety-card .status { margin: 0; font-size: 13px; }
+.tbl.compact td { padding: 3px 4px; font-size: 13px; }
+.tbl td.warn { color: #f0c462; }
+ul.wheels { margin: 0; padding-left: 18px; font-size: 13px; }
+ul.wheels li.jammed { color: #f3a3a3; }
+ul.wheels li.bent { color: #f0c462; }

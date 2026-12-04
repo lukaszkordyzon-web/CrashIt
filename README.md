@@ -32,7 +32,19 @@ niewiadome i zakresy, σ dowodów, koła, geometria, zbieżność CEM, rozkłady
   skręt — koła zewnętrzne;
 - **krawężniki**: koło wolniej niż prędkość wjazdu (rośnie z wysokością krawężnika względem promienia koła) zatrzymuje się,
   szybsze wjeżdża, tracąc energię; bilans energii pozostaje domknięty;
-- zderzenia wtórne pojazdów (impuls Kudlicha–Slibara przy przenikaniu obrysów).
+- zderzenia wtórne pojazdów (impuls Kudlicha–Slibara przy przenikaniu obrysów);
+- **uszkodzenia kół z fizyki zgniotu**: głębokość zgniotu każdego auta wynika z jego energii deformacji (odwrotność
+  CRASH3); zgniot sięgający opony **wygina koło** (zmiana zbieżności → auto ściąga, opona trze i hamuje), sięgający piasty /
+  wciskający koło ~18 cm do środka **blokuje je** — liczone osobno dla każdej próbki solvera.
+
+### Siły i bezpieczeństwo pasażerów
+
+- **impuls zderzenia → przebieg siły w czasie**: kontakt jako sprężyna ściskana o łączny zgniot obu aut
+  (t_c = π·C/2u_n, F_max = m_eff·u_n²/C, odbicie e·t_c) — czas trwania, siła szczytowa i średnia, przeciążenie obu aut;
+- **przestrzeń pasażerska**: zgniot vs długość strefy kontrolowanego zgniotu (przód, tył, drzwi + słupek B) → intruzja kabiny;
+- **obciążenie kierowcy** w miejscu siedzenia: THIV i ASI (jak w EN 1317), z uwzględnieniem obrotu auta;
+- **orientacyjne ryzyko poważnych obrażeń (MAIS 3+)** z Δv i kierunku uderzenia (czołowe / boczne od strony kierowcy /
+  pasażera / tylne), dla zapiętych pasów.
 
 W 3D nadwozie pracuje na zawieszeniu (nurkowanie przy hamowaniu, przechył w zakręcie, kołysanie po uderzeniu,
 uniesienie na krawężniku), koła podążają za nawierzchnią.

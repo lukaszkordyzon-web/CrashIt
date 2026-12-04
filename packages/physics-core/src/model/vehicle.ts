@@ -35,6 +35,13 @@ export interface VehicleParams {
   wheelRadius?: number;
   /** CoG height above the road [m] (load transfer, body roll/pitch); ≈ 0.37·height when absent. */
   cogHeight?: number;
+  /**
+   * Crush that the structure absorbs before the passenger compartment deforms [m]: front (engine bay up to the
+   * firewall), rear (overhang + boot), side over the compartment (door + B-pillar). Defaults from the geometry.
+   */
+  crumpleFront?: number;
+  crumpleRear?: number;
+  crumpleSide?: number;
 }
 
 export const wheelbase = (v: VehicleParams): number => v.lf + v.lr;

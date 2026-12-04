@@ -1,7 +1,7 @@
 import { Line, OrbitControls, RoundedBox, Sky } from '@react-three/drei';
 import { EffectComposer, N8AO } from '@react-three/postprocessing';
 import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
-import { bodyCorners, cogHeightOf, type Curb, groundHeight, type Pose, type Scenario, type SimOutcome, type VehicleParams } from '@crashit/physics-core';
+import { bodyCorners, cogHeightOf, type Curb, type WheelDamage, groundHeight, type Pose, type Scenario, type SimOutcome, type VehicleParams } from '@crashit/physics-core';
 import { type default as React, Suspense, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { EVIDENCE_COLOR, type Paint, paintOf, VEH_COLORS } from '../colors';
@@ -27,6 +27,8 @@ interface CarSpec {
   staticPose: Pose | null;
   paint: Paint;
   model3d?: { key: string; flip: boolean };
+  /** Wheels bent / jammed by the crush (replay only). */
+  wheelDmg?: WheelDamage[];
 }
 
 /** Physically based materials shared by all procedural cars (paint is per car). */
@@ -99,6 +101,11 @@ function Car({ spec, index, tStart }: { spec: CarSpec; index: number; tStart: nu
       wheels.current.forEach((w, j) => w && (w.position.z = geo.wheels[j].r + att.wheelZ[j]));
     }
     const progress = spec.staticPose ? 1 : crushProgress(st.time);
+    if (spec.wheelDmg)
+      wheels.current.forEach((w, j) => {
+        const d = spec.wheelDmg![j];
+        if (w && d) w.rotation.set(d.camber * progress, 0, d.toe * progress);
+      });
     if (progress !== lastProgress.current) {
       lastProgress.current = progress;
       for (const p of parts) {
@@ -290,7 +297,7 @@ function Marks({ sc, out }: { sc: Scenario; out: SimOutcome }) {
         const g = new THREE.BufferGeometry();
         g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
         g.setIndex(idx);
-        res.push({ key: `${i}-${j}`, locked: sc.wheels[i][j].mode !== 'rolling', g });
+        res.push({ key: `${i}-${j}`, locked: sc.wheels[i][j].mode !== 'rolling' || out.damage?.[i].wheels[j].state === 'jammed', g });
       });
     });
     return res;
@@ -585,7 +592,7 @@ export function Scene3D() {
           field = crushFieldFor(sc.vehicles[i], out.poi[i], out.contactPoint, i === 0 ? { x: -S.x, y: -S.y } : S, out.energy[i]);
         }
         const cv = simple ? c.vehicles[i] : undefined;
-        return { v: sc.vehicles[i], field, staticPose: null, paint: paintOf(cv?.paint, i), model3d: cv?.model3d };
+        return { v: sc.vehicles[i], field, staticPose: null, paint: paintOf(cv?.paint, i), model3d: cv?.model3d, wheelDmg: out.damage?.[i].wheels };
       });
     }
     return c.vehicles.map((cv, i) => {

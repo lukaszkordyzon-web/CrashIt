@@ -1,6 +1,7 @@
 import { computeCost, type Marginal } from '@crashit/cem-solver';
 import { pdofToClock, speedBeforeBraking } from '@crashit/physics-core';
 import { VEH_COLORS } from '../colors';
+import { SafetyPanel } from '../components/Safety';
 import { useApp } from '../store';
 import { SURFACES, vehicleName } from './case';
 import { headingWord } from './Wizard';
@@ -129,6 +130,8 @@ export function Report() {
           </tr>
         </tbody>
       </table>
+
+      <SafetyPanel sc={sc} out={out} names={caseData.vehicles.map((cv, i) => vehicleName(cv, i))} />
 
       <div className="row wrap">
         <button

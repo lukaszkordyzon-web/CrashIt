@@ -2,11 +2,10 @@ import { computeCost } from '@crashit/cem-solver';
 import { pdofToClock } from '@crashit/physics-core';
 import { PdofDial, StackBar } from '../components/charts';
 import { VEH_COLORS } from '../colors';
+import { SafetyPanel } from '../components/Safety';
 import { useApp } from '../store';
 import { degStr, kmhStr } from '../units';
 
-const G = 9.81;
-const DT_C = [0.08, 0.1, 0.15];
 
 export function Telemetry() {
   const { scenario, outcome } = useApp();
@@ -53,11 +52,6 @@ export function Telemetry() {
                 a={scenario.evidence.ees[0] ? `${kmhStr(scenario.evidence.ees[0].value)} ± ${(scenario.evidence.ees[0].sigma * 3.6).toFixed(1)}` : '—'}
                 b={scenario.evidence.ees[1] ? `${kmhStr(scenario.evidence.ees[1].value)} ± ${(scenario.evidence.ees[1].sigma * 3.6).toFixed(1)}` : '—'}
               />
-              <Row
-                label={`śr. przeciążenie (Δt_c = ${DT_C[1] * 1000} ms; ${DT_C[0] * 1000}–${DT_C[2] * 1000})`}
-                a={gStr(Math.hypot(im.dv[0].x, im.dv[0].y))}
-                b={gStr(Math.hypot(im.dv[1].x, im.dv[1].y))}
-              />
               <Row label="czas do zatrzymania" a={`${outcome.post?.tStop[0].toFixed(2)} s`} b={`${outcome.post?.tStop[1].toFixed(2)} s`} />
             </tbody>
           </table>
@@ -83,6 +77,8 @@ export function Telemetry() {
               ...(residual > 1 ? [{ name: 'pozostała energia kin.', value: residual, color: '#d28e05' }] : []),
             ]}
           />
+
+          <SafetyPanel sc={scenario} out={outcome} names={scenario.vehicles.map((v) => v.name)} />
 
           <div className="subhead">PDOF (kierunek, z którego działa siła)</div>
           <div className="row">
@@ -120,7 +116,6 @@ export function Telemetry() {
   );
 }
 
-const gStr = (dv: number) => `${(dv / (G * DT_C[1])).toFixed(1)} g (${(dv / (G * DT_C[2])).toFixed(1)}–${(dv / (G * DT_C[0])).toFixed(1)})`;
 
 function Row({ label, a, b, strong }: { label: string; a: string; b: string; strong?: boolean }) {
   return (

@@ -4,6 +4,7 @@ import { type ImpactResult, type RigidState, solveImpact } from '../impact/kudli
 import type { Vec2 } from '../math/vec2';
 import type { ParamValues, Pose, Scenario } from '../model/scenario';
 import { layoutGeometry } from '../model/layout';
+import { applyWheelDamage, type VehicleDamage, vehicleDamage, zoneFromImpact } from '../damage/wheels';
 
 export type SimStatus = 'OK' | 'NO_CONTACT' | 'JAM' | 'NOT_STOPPED';
 
@@ -28,6 +29,8 @@ export interface SimOutcome {
   /** Deformation energy split per vehicle [J] and EES [m/s]. */
   energy: [number, number];
   ees: [number, number];
+  /** Crush depth implied by the energy and the resulting wheel damage (null without contact). */
+  damage: [VehicleDamage, VehicleDamage] | null;
 }
 
 /** Impact configuration (POI poses + contact) for given parameters — from the layout if present. */
@@ -86,6 +89,7 @@ export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): 
       rest: restAtPoi,
       energy: [0, 0],
       ees: [0, 0],
+      damage: null,
     };
   }
 
@@ -101,7 +105,17 @@ export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): 
     return [st.x, st.y, st.psi, u, v, st.omega];
   }) as [number[], number[]];
 
-  const post = simulatePostImpact(sc.vehicles, sc.wheels, init, {
+  // crush depth from each vehicle's deformation energy → wheels reached by the crush are bent or jammed
+  const S = impact.S;
+  const forces = [{ x: -S.x, y: -S.y }, S];
+  const damage = [0, 1].map((i) => {
+    const v = sc.vehicles[i];
+    const zone = sc.layout ? sc.layout.damage[i] : zoneFromImpact(v, cg.poi[i], cg.point, forces[i]);
+    return vehicleDamage(v, { face: zone.face, center: zone.center, width: zone.width }, energy[i], forces[i], cg.poi[i].psi);
+  }) as [VehicleDamage, VehicleDamage];
+  const wheels = sc.sim.wheelDamage === false ? sc.wheels : ([0, 1].map((i) => applyWheelDamage(sc.wheels[i], damage[i].wheels)) as Scenario['wheels']);
+
+  const post = simulatePostImpact(sc.vehicles, wheels, init, {
     dt: opts.dt ?? sc.sim.dt,
     tMax: sc.sim.tMax,
     mu: pv.muRoad,
@@ -119,5 +133,5 @@ export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): 
   if (impact.status === 'JAM') status = 'JAM';
   else if (post.status === 'NOT_STOPPED') status = 'NOT_STOPPED';
 
-  return { status, impact, contactPoint: cg.point, contactAngle: cg.angle, poi: cg.poi, post, rest, energy, ees };
+  return { status, impact, contactPoint: cg.point, contactAngle: cg.angle, poi: cg.poi, post, rest, energy, ees, damage };
 }

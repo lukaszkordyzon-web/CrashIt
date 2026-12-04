@@ -182,7 +182,10 @@ export function damageEes(c: CaseVehicle): number | null {
   return eesFromEnergy(E, model.mass + c.extraMass);
 }
 
-/** Wheel states from braking + heavy damage near a wheel (damaged wheel assumed blocked). */
+/**
+ * Wheel states from the driver's braking. Damage to the wheels is not assumed here: the physics derives it for
+ * every simulated impact from the crush depth (wheel reached by the crush → bent, driven to the hub → jammed).
+ */
 export function wheelsFor(c: CaseVehicle): WheelConfig[] {
   const base: WheelConfig =
     c.braking === 'abs'
@@ -190,21 +193,7 @@ export function wheelsFor(c: CaseVehicle): WheelConfig[] {
       : c.braking === 'locked'
         ? { mode: 'locked', brakeFactor: 1, steer: 0, muFactor: 1 }
         : { mode: 'rolling', brakeFactor: 0, steer: 0, muFactor: 1 };
-  const w = [0, 1, 2, 3].map(() => ({ ...base }));
-  const d = c.damage;
-  if (d && (d.severity === 'heavy' || d.severity === 'severe')) {
-    // FL, FR, RL, RR
-    const near: Record<Face, Array<[number, number]>> = {
-      front: [[0, 0], [2, 1]],
-      rear: [[0, 2], [2, 3]],
-      left: [[0, 0], [2, 2]],
-      right: [[0, 1], [2, 3]],
-    };
-    for (const [zone, wheel] of near[d.face]) {
-      if (d.zones.includes(zone)) w[wheel] = { mode: 'locked', brakeFactor: 1, steer: 0, muFactor: 1.2 };
-    }
-  }
-  return w;
+  return [0, 1, 2, 3].map(() => ({ ...base }));
 }
 
 const D2R = Math.PI / 180;

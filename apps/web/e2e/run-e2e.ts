@@ -111,6 +111,8 @@ try {
   check(Math.abs(v1 - DEMO_TRUTH.v1 * 3.6) < 6 && Math.abs(v2 - DEMO_TRUTH.v2 * 3.6) < 6, `example: speeds recovered (${v1.toFixed(0)} / ${v2.toFixed(0)} km/h, true 52 / 31)`);
   check(m1.q05 <= DEMO_TRUTH.v1 && DEMO_TRUTH.v1 <= m1.q95, `example: true v1 inside the reported P5–P95 (${(m1.q05 * 3.6).toFixed(0)}–${(m1.q95 * 3.6).toFixed(0)} km/h)`);
   check(await page.locator('[data-testid=hero0]').innerText().then((t: string) => /km\/h/.test(t)), 'report shows speeds');
+  check(await page.locator('[data-testid=safety]').isVisible(), 'report shows forces and occupant safety');
+  check(/zablokowane/.test(await page.locator('[data-testid=safety1]').innerText()), 'struck wheel of P2 reported as jammed by the crush');
   const t1 = (await state()).time;
   await page.waitForTimeout(600);
   const t2 = (await state()).time;

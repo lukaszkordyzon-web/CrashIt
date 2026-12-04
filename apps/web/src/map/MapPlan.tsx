@@ -235,8 +235,8 @@ export function MapPlan() {
                 key={`${i}-${j}`}
                 d={path(p)}
                 fill="none"
-                stroke={sc.wheels[i][j].mode === 'rolling' ? '#9aa0a6' : '#0c0d0f'}
-                strokeWidth={sc.wheels[i][j].mode === 'rolling' ? 1 : Math.max(1.5, 0.18 * view.k)}
+                stroke={sc.wheels[i][j].mode === 'rolling' && out?.damage?.[i].wheels[j].state !== 'jammed' ? '#9aa0a6' : '#0c0d0f'}
+                strokeWidth={sc.wheels[i][j].mode === 'rolling' && out?.damage?.[i].wheels[j].state !== 'jammed' ? 1 : Math.max(1.5, 0.18 * view.k)}
                 opacity={0.8}
               />
             )),
