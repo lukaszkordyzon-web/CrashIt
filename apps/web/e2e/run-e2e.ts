@@ -234,6 +234,29 @@ try {
   await page.locator('input[aria-label=czas]').fill('0.5');
   await page.waitForTimeout(500);
   check(true, '3D view rendered');
+
+  // roads from OpenStreetMap (Overpass answered from a fixture), then the same data from a saved file
+  const osmFixture = new URL('./fixtures/osm-sample.json', import.meta.url);
+  const osmBody = (await import('node:fs')).readFileSync(osmFixture, 'utf8');
+  await page.route(/overpass/, (r: any) => r.fulfill({ contentType: 'application/json', body: osmBody, headers: { 'access-control-allow-origin': '*' } }));
+  await page.click('text="Prosty"');
+  await page.locator('.view-head button').first().click();
+  await page.click('[data-testid=step-roads]');
+  await page.click('[data-testid=osm-load]');
+  await page.waitForSelector('[data-testid=osm-msg]');
+  st = await state();
+  const osmRoads = (st.caseData.roads ?? []).filter((r: any) => r.src === 'osm');
+  const rbt = osmRoads.find((r: any) => r.kind === 'roundabout');
+  check(osmRoads.length === 9 && rbt?.opts.arms.length === 4 && rbt.opts.arms.filter((x: any) => x.splitter).length === 1, `roads imported from OpenStreetMap: ${osmRoads.length} roads, roundabout with 4 arms (dual carriageway arm with a splitter)`);
+  const sx0 = osmRoads[1].ctrl[0].x;
+  await page.locator('[data-testid=osm-shift] button').nth(3).click();
+  st = await state();
+  check(Math.abs(st.caseData.roads.filter((r: any) => r.src === 'osm')[1].ctrl[0].x - sx0 - 0.5) < 0.011, 'OSM roads shifted 0.5 m east to match the photo');
+  await page.click('[data-testid=osm-clear]');
+  await page.setInputFiles('[data-testid=osm-file]', fileURLToPath(osmFixture));
+  await page.waitForTimeout(300);
+  st = await state();
+  check(st.caseData.roads.filter((r: any) => r.src === 'osm').length === 9, 'the same roads loaded from a saved Overpass file');
   check(errors.length === 0, `no console errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
 } finally {
   await browser.close();

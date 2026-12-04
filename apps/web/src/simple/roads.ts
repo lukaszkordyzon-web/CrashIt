@@ -83,6 +83,12 @@ export interface Road {
   /** Points the user clicked: start / centre first, then direction (template) or the line (freehand). */
   ctrl: Vec2[];
   opts?: RoadOpts;
+  /** Imported from OpenStreetMap (a draft to check). */
+  src?: 'osm';
+  /** Street name / number. */
+  name?: string;
+  /** OSM road class (highway=…). */
+  osmClass?: string;
 }
 
 export const ROAD_KINDS: Record<RoadKind, { label: string; clicks: number; hint: string }> = {
@@ -278,14 +284,6 @@ export function makeRoad(kind: RoadKind, ctrl: Vec2[], o: RoadOpts): Road | null
 /** Rebuild a road after its options changed. */
 export const rebuildRoad = (r: Road, o: Partial<RoadOpts>): Road => makeRoad(r.kind, r.ctrl, { ...(r.opts ?? { width: r.strips[0]?.width ?? 7, kerb: r.kerb }), ...o }) ?? r;
 
-/** Segments of a strip's centre line. */
-function segs(s: RoadStrip): Array<[Vec2, Vec2]> {
-  const out: Array<[Vec2, Vec2]> = [];
-  for (let i = 0; i + 1 < s.pts.length; i++) out.push([s.pts[i], s.pts[i + 1]]);
-  if (s.closed && s.pts.length > 2) out.push([s.pts[s.pts.length - 1], s.pts[0]]);
-  return out;
-}
-
 function distSeg(p: Vec2, a: Vec2, b: Vec2): number {
   const d = sub(b, a);
   const l2 = d.x * d.x + d.y * d.y;
@@ -294,11 +292,30 @@ function distSeg(p: Vec2, a: Vec2, b: Vec2): number {
 }
 
 /** Is the point on the carriageway of the strip? */
+const boxCache = new WeakMap<RoadStrip, [number, number, number, number]>();
+/** Bounding box of a strip's carriageway (with a 1 m margin). */
+function stripBox(s: RoadStrip): [number, number, number, number] {
+  let b = boxCache.get(s);
+  if (!b) {
+    const h = s.width / 2 + 1;
+    b = [Infinity, Infinity, -Infinity, -Infinity];
+    for (const p of s.pts) (b[0] = Math.min(b[0], p.x - h)), (b[1] = Math.min(b[1], p.y - h)), (b[2] = Math.max(b[2], p.x + h)), (b[3] = Math.max(b[3], p.y + h));
+    boxCache.set(s, b);
+  }
+  return b;
+}
+
 export function onStrip(s: RoadStrip, p: Vec2, margin = 0): boolean {
+  const bb = stripBox(s);
+  if (p.x < bb[0] + margin || p.y < bb[1] + margin || p.x > bb[2] - margin || p.y > bb[3] - margin) return false;
   const h = s.width / 2 - margin;
-  for (const [a, b] of segs(s)) if (distSeg(p, a, b) < h) return true;
+  const n = s.pts.length;
+  for (let i = 0; i + 1 < n; i++) if (distSeg(p, s.pts[i], s.pts[i + 1]) < h) return true;
+  if (s.closed && n > 2 && distSeg(p, s.pts[n - 1], s.pts[0]) < h) return true;
   return false;
 }
+
+const boxesMeet = (a: [number, number, number, number], b: [number, number, number, number]) => a[0] <= b[2] && b[0] <= a[2] && a[1] <= b[3] && b[1] <= a[3];
 
 export function inPolygon(poly: Vec2[], p: Vec2): boolean {
   let inside = false;
@@ -523,12 +540,22 @@ function fillet(revA: Vec2[], extB: Vec2[], ext: number, R: number, maxA: number
  * The whole road network geometry: kerb / edge lines with rounded junction corners, the added carriageway of the
  * corners, islands and centre lines. `radii` overrides the radius of single corners (key = cornerKey of the corner).
  */
-export function roadGeometry(roads: readonly Road[], radii: Readonly<Record<string, number>> = {}): RoadGeometry {
+const geoCache = new WeakMap<readonly Road[], { radii: Readonly<Record<string, number>> | undefined; g: RoadGeometry }>();
+export function roadGeometry(roads: readonly Road[], radii?: Readonly<Record<string, number>>): RoadGeometry {
+  const hit = geoCache.get(roads);
+  if (hit && hit.radii === radii) return hit.g;
+  const g = buildGeometry(roads, radii ?? {});
+  geoCache.set(roads, { radii, g });
+  return g;
+}
+
+function buildGeometry(roads: readonly Road[], radii: Readonly<Record<string, number>>): RoadGeometry {
   const all = roads.flatMap((r, ri) => r.strips.map((s) => ({ s, r, ri })));
   const islands = roads.flatMap((r) => r.islands ?? []);
   const runs: Run[] = [];
   all.forEach(({ s, r }, si) => {
-    const others = all.filter((_, k) => k !== si).map((o) => o.s);
+    const own = stripBox(s);
+    const others = all.filter((o, k) => k !== si && boxesMeet(own, stripBox(o.s))).map((o) => o.s);
     const { left, right } = stripEdges(s);
     const hL = s.kerbL ?? r.kerb;
     const hR = s.kerbR ?? r.kerb;
@@ -672,7 +699,8 @@ export function roadGeometry(roads: readonly Road[], radii: Readonly<Record<stri
   const centre: Vec2[][] = [];
   all.forEach(({ s }, si) => {
     if (s.closed || s.width < 5.5) return;
-    const others = all.filter((_, k) => k !== si).map((o) => o.s);
+    const own = stripBox(s);
+    const others = all.filter((o, k) => k !== si && boxesMeet(own, stripBox(o.s))).map((o) => o.s);
     const free = (m: Vec2) => !others.some((o) => onStrip(o, m, -0.5)) && !islands.some((i) => i.kind === 'splitter' && nearPoly(i.pts, m, 1.5)) && !fills.some((f) => inPolygon(f, m));
     for (const run of clipRuns(s.pts, false, free)) if (run.length > 1) centre.push(simplify(run, 0.05));
   });
@@ -728,7 +756,7 @@ export function onRoad(roads: readonly Road[] | undefined, p: Vec2): boolean {
 
 /** Short description for lists. */
 export function roadLabel(r: Road): string {
-  const base = ROAD_KINDS[r.kind].label;
+  const base = r.src === 'osm' ? `${r.name ? `${r.name} ` : ''}(OSM${r.osmClass ? `: ${r.osmClass}` : ''})` : ROAD_KINDS[r.kind].label;
   const o = r.opts;
   if (r.kind === 'roundabout' && o)
     return `${base} Ø ${2 * (o.radius ?? 18)} m · jezdnia ronda ${o.ring} m${o.apron ? ` · opaska ${o.apron} m` : ''} · ${o.arms?.length ?? 0} wloty`;

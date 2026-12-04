@@ -417,3 +417,4 @@ ul.parts li b { font-weight: 600; }
 .road-editor table { border-collapse: collapse; font-size: 12px; margin-top: 6px; width: 100%; }
 .road-editor th, .road-editor td { padding: 2px 3px; text-align: left; }
 .road-editor td input[type='number'] { width: 52px; }
+.osm-msg.warn, p.small.warn { color: var(--warning); }

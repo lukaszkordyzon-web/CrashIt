@@ -5,6 +5,7 @@ import { PAINTS, paintOf, VEH_COLORS } from '../colors';
 import { modelParts, saveModel } from '../ui-3d/customModel';
 import { ConfirmButton } from '../components/fields';
 import { LiveLog } from './LiveLog';
+import { fetchOsm, type KerbMode, osmToRoads, overpassQuery, overpassUrl, parseOsm, shiftRoads } from './osm';
 import { type Arm, CORNER_R, rebuildRoad, type Road, ROAD_KINDS, type RoadKind, type RoadOpts, roadLabel, roundaboutDefaults, ROUNDABOUTS, polyLen } from './roads';
 import { geocode, localToLonLat } from '../map/geo';
 import { defaultWorkers, useSolver } from '../solver/useSolver';
@@ -639,6 +640,7 @@ function StepRoads() {
         Zbuduj miejsce zdarzenia na podkładzie mapy: <b>drogi z krawężnikami</b> wstawisz z szablonów, potem dorysuj pojedyncze krawężniki i <b>infrastrukturę</b> — latarnie, słupy, bariery,
         wiaty, rowy. To jest świat, w którym potem policzymy wypadek.
       </p>
+      <OsmImport />
       <Roads />
       <Curbs />
       <RoadObjects />
@@ -653,6 +655,147 @@ const ROAD_WIDTHS: Array<[number, string, string]> = [
   [14, '14 m', 'cztery pasy (bez pasa dzielącego)'],
 ];
 const KERBS: Array<[number, string, string]> = [[0, 'brak (pobocze)', 'droga zamiejska'], ...CURB_HEIGHTS];
+
+const OSM_RADII: Array<[number, string, string]> = [
+  [100, '100 m', 'skrzyżowanie i najbliższe wloty'],
+  [200, '200 m', 'okolica miejsca zdarzenia'],
+  [350, '350 m', 'większy obszar (wolniej)'],
+];
+const KERB_MODES: Array<[KerbMode, string, string]> = [
+  ['auto', 'wg klasy drogi', 'w terenie zabudowanym krawężniki, poza nim pobocze'],
+  ['all', 'wszędzie krawężnik', '12 cm na wszystkich drogach'],
+  ['none', 'bez krawężników', 'same jezdnie z poboczem'],
+];
+
+/** Roads from OpenStreetMap around the map centre: a draft of the road network to check and correct. */
+function OsmImport() {
+  const { caseData, updateCase } = useApp();
+  const [radius, setRadius] = useState(200);
+  const [kerb, setKerb] = useState<KerbMode>('auto');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null);
+  const [blocked, setBlocked] = useState(false);
+  const osmCount = (caseData.roads ?? []).filter((r) => r.src === 'osm').length;
+  const where = () => {
+    const m = useUi.getState().mapCenter;
+    return { m, ll: localToLonLat(caseData.site, m.x, m.y) };
+  };
+  const apply = (text: string) => put(parseOsm(text));
+  const put = (ways: ReturnType<typeof parseOsm>) => {
+    const { m } = where();
+    const roads = osmToRoads(ways, caseData.site, m, radius, kerb);
+    if (!roads.length) {
+      setMsg({ ok: false, text: 'W tym obszarze nie ma dróg w danych OSM (przesuń mapę albo zwiększ promień).' });
+      return;
+    }
+    updateCase((c) => {
+      c.roads = [...(c.roads ?? []).filter((r) => r.src !== 'osm'), ...roads];
+    });
+    useUi.getState().setSelRoad(null);
+    const rb = roads.filter((r) => r.kind === 'roundabout').length;
+    setMsg({ ok: true, text: `Wczytano ${roads.length} dróg${rb ? ` (w tym ${rb} rond${rb > 1 ? 'a' : 'o'})` : ''}. Sprawdź szerokości, krawężniki i promienie — to szkic z mapy.` });
+  };
+  const load = async () => {
+    setBusy(true);
+    setMsg(null);
+    try {
+      const { ll } = where();
+      const ways = await fetchOsm(ll.lat, ll.lon, radius);
+      put(ways);
+    } catch {
+      setBlocked(true);
+      setMsg({ ok: false, text: 'Nie udało się pobrać danych z OpenStreetMap stąd (brak internetu albo ta wersja aplikacji nie może łączyć się z innymi serwerami). Skorzystaj z pliku poniżej.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+  const shift = (dx: number, dy: number) =>
+    updateCase((c) => {
+      c.roads = shiftRoads(c.roads ?? [], dx, dy, (r) => r.src === 'osm');
+    });
+  const { ll } = where();
+  const url = overpassUrl(overpassQuery(ll.lat, ll.lon, radius));
+  return (
+    <section className="card" data-testid="osm-import">
+      <div className="veh-head">
+        <b>Drogi z mapy</b> <span className="muted">OpenStreetMap{osmCount ? ` · ${osmCount} wczytanych` : ''}</span>
+      </div>
+      <p className="muted small">Pobiera osie dróg wokół środka mapy (ustaw mapę na miejscu zdarzenia) i zamienia je na jezdnie z krawężnikami, skrzyżowania z łukami i ronda z wlotami.</p>
+      <div className="field">
+        <span>Promień</span>
+        <Chips<number> value={radius} onChange={setRadius} options={OSM_RADII} testId="osm-radius" />
+      </div>
+      <div className="field">
+        <span>Krawężniki</span>
+        <Chips<KerbMode> value={kerb} onChange={setKerb} options={KERB_MODES} testId="osm-kerb" />
+      </div>
+      <div className="row wrap">
+        <button className="primary" onClick={load} disabled={busy} data-testid="osm-load">
+          {busy ? 'Pobieram…' : osmCount ? 'Pobierz ponownie' : 'Pobierz drogi z mapy'}
+        </button>
+        {osmCount > 0 && (
+          <button className="link" onClick={() => updateCase((c) => void (c.roads = (c.roads ?? []).filter((r) => r.src !== 'osm')))} data-testid="osm-clear">
+            usuń drogi z OSM
+          </button>
+        )}
+      </div>
+      {msg && (
+        <p className={`small ${msg.ok ? '' : 'warn'}`} data-testid="osm-msg">
+          {msg.text}
+        </p>
+      )}
+      <details open={blocked} className="small">
+        <summary>Z pliku (gdy pobieranie nie działa)</summary>
+        <ol className="small">
+          <li>
+            Otwórz{' '}
+            <a href={url} target="_blank" rel="noreferrer" data-testid="osm-link">
+              zapytanie OSM dla tego miejsca
+            </a>{' '}
+            i zapisz stronę jako plik (Ctrl+S). Może też być plik <i>.osm</i> wyeksportowany z openstreetmap.org.
+          </li>
+          <li>
+            Wczytaj go:{' '}
+            <input
+              type="file"
+              accept=".json,.osm,.xml,application/json,text/xml"
+              data-testid="osm-file"
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                if (!f) return;
+                try {
+                  apply(await f.text());
+                } catch (err) {
+                  setMsg({ ok: false, text: `Nie udało się odczytać pliku: ${(err as Error).message}` });
+                }
+                e.target.value = '';
+              }}
+            />
+          </li>
+        </ol>
+      </details>
+      {osmCount > 0 && (
+        <div className="field">
+          <span>Dopasuj do zdjęcia</span>
+          <span className="row" data-testid="osm-shift">
+            <button onClick={() => shift(-0.5, 0)} title="0,5 m na zachód">←</button>
+            <button onClick={() => shift(0, 0.5)} title="0,5 m na północ">↑</button>
+            <button onClick={() => shift(0, -0.5)} title="0,5 m na południe">↓</button>
+            <button onClick={() => shift(0.5, 0)} title="0,5 m na wschód">→</button>
+            <span className="muted small">przesuwa wszystkie drogi z OSM o 0,5 m</span>
+          </span>
+        </div>
+      )}
+      <p className="muted small">
+        Dane: ©{' '}
+        <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noreferrer">
+          współtwórcy OpenStreetMap
+        </a>{' '}
+        (ODbL). Szerokości bez opisu w OSM są typowe dla klasy drogi — sprawdź je z pomiarem lub szkicem.
+      </p>
+    </section>
+  );
+}
 
 /** Roads from templates: straight, curve, crossroads, T-junction, roundabout, freehand — kerbs come with them. */
 function Roads() {
