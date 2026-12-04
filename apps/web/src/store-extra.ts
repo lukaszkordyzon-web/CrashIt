@@ -45,11 +45,16 @@ export const useUi = create<{
   /** Marking where vehicle i began to roll over (one click). */
   rollDraw: number | null;
   setRollDraw: (i: number | null) => void;
+  /** Simulation step: reconstruction by the solver or a free run of the vehicles (no solver). */
+  simMode: 'solve' | 'free';
+  setSimMode: (m: 'solve' | 'free') => void;
   /** Live view of the search: a sample of the simulations being run (newest last). */
   live: LiveRow[];
   pushLive: (rows: LiveRow[]) => void;
   clearLive: () => void;
 }>((set) => ({
+  simMode: 'solve',
+  setSimMode: (simMode) => set({ simMode }),
   live: [],
   pushLive: (rows) => set((st) => ({ live: [...st.live, ...rows].slice(-400) })),
   clearLive: () => set({ live: [] }),

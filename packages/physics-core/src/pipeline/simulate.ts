@@ -1,5 +1,5 @@
 import { eesFromEnergy, splitEnergy } from '../crush/crash3';
-import { type PostImpactResult, globalToBodyVelocity, simulatePostImpact } from '../dynamics/post-impact';
+import { type PostImpactResult, type TrajectorySample, globalToBodyVelocity, simulatePostImpact } from '../dynamics/post-impact';
 import { type ImpactResult, type RigidState, solveImpact } from '../impact/kudlich-slibar';
 import type { Vec2 } from '../math/vec2';
 import type { ParamValues, Pose, Scenario } from '../model/scenario';
@@ -37,6 +37,11 @@ export interface SimOutcome {
    * absorbed energy. Replay time 0 is the first contact; the post-impact trajectory then includes the contact phase.
    */
   detail?: Omit<DeformableResult, 'trajectory' | 'impact'>;
+  /**
+   * Free run only: the driven motion before the impact (t ≤ 0, ending at the first contact or, without one, at the end
+   * of the run), replayed instead of the drawn-path approach.
+   */
+  pre?: TrajectorySample[];
 }
 
 /** Impact configuration (POI poses + contact) for given parameters — from the layout if present. */

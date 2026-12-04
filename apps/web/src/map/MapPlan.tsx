@@ -2,7 +2,8 @@ import { bodyCorners, impactGeometry, layoutGeometry, NEUTRAL_VALUES, type Obsta
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EVIDENCE_COLOR, VEH_COLORS } from '../colors';
 import { crushProgress, posesAt, smoothPath, toWorld, wheelPaths } from '../playback';
-import { caseRoadGeometry, caseVehicleParams, CONTACT_EFFECT, damageSpec, layoutPreview, REST_ATTITUDE, SKID_KINDS, vehicleName } from '../simple/case';
+import { driveOf, pathCheck } from '../simple/freerun';
+import { caseRoadGeometry, caseVehicleParams, CONTACT_EFFECT, SURFACES, damageSpec, layoutPreview, REST_ATTITUDE, SKID_KINDS, vehicleName } from '../simple/case';
 import { type Corner, makeRoad, onStrip, polyLen, rebuildRoad, ROAD_KINDS } from '../simple/roads';
 import { RoadLayer } from './RoadLayer';
 import { hasSolution, useActive, useApp } from '../store';
@@ -38,7 +39,7 @@ const HANDLE_DIST = 11;
 export function MapPlan() {
   const app = useApp();
   const active = useActive();
-  const { mode, caseData, step } = app;
+  const { mode, caseData, step, caseValues } = app;
   const simple = mode === 'simple';
   const solved = hasSolution(app);
   const replay = !simple || (step === 'result' && solved);
@@ -55,6 +56,7 @@ export function MapPlan() {
   const setSkidDraw = useUi((s) => s.setSkidDraw);
   const selRoad = useUi((s) => s.selRoad);
   const setSelRoad = useUi((s) => s.setSelRoad);
+  const simMode = useUi((s) => s.simMode);
   const rollDraw = useUi((s) => s.rollDraw);
   const setRollDraw = useUi((s) => s.setRollDraw);
   /** Plan sytuacyjny: a line drawing on paper while the accident is described (the map is only a faint reference). */
@@ -646,10 +648,19 @@ export function MapPlan() {
             const all = [...pts, ...(pathDraw === i && hover ? [hover] : []), ...(caseData.impact && pathDraw !== i ? [caseData.impact] : [])];
             const curve = smoothPath(all, 0.5).p;
             const editing = pathDraw === i || step === 'impact';
+            // stretches the car cannot drive at the speed in play (free run: the set speed; solved: the found one)
+            const cv = caseValues;
+            const speed = step === 'result' && simMode === 'free' ? driveOf(v, i).speed / 3.6 : cv ? (i === 0 ? cv.v1 : cv.v2) : 0;
+            const chk = pathDraw === i ? null : pathCheck(all, speed, cv?.muRoad ?? SURFACES[caseData.surface].mu, vparams[i]);
             return (
               <g key={`path${i}`} opacity={replay ? 0.45 : 0.9} data-testid={`path${i}`}>
                 <path d={path(curve)} fill="none" stroke="#fff" strokeWidth={5} opacity={0.5} />
                 <path d={path(curve)} fill="none" stroke={VEH_COLORS[i]} strokeWidth={2.5} strokeDasharray="8 5" />
+                {chk?.runs.map((r, k) => (
+                  <path key={`bad${k}`} d={path(r)} fill="none" stroke="#e5484d" strokeWidth={6} opacity={0.75} strokeLinecap="round" data-testid={`path-bad${i}`}>
+                    <title>{chk.tooTight ? 'łuk ciaśniejszy niż skręt kół pojazdu' : `za ciasno na ${(speed * 3.6).toFixed(0)} km/h (maks. ok. ${(chk.vmax * 3.6).toFixed(0)} km/h)`}</title>
+                  </path>
+                ))}
                 {editing && pts.map((p, k) => <circle key={k} cx={sx(p.x)} cy={sy(p.y)} r={4} fill="#fff" stroke={VEH_COLORS[i]} strokeWidth={2} />)}
               </g>
             );

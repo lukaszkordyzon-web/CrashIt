@@ -93,8 +93,26 @@ function approaches(sc: Scenario, o: SimOutcome): Array<Approach | null> {
   return a;
 }
 
+/** Sample of a recorded trajectory at time t (clamped to its ends), linear between the samples. */
+function sampleAt(tr: Array<{ t: number; s: number[][] }>, t: number, i: number): number[] {
+  if (t <= tr[0].t) return tr[0].s[i];
+  if (t >= tr[tr.length - 1].t) return tr[tr.length - 1].s[i];
+  let lo = 0;
+  let hi = tr.length - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (tr[mid].t <= t) lo = mid;
+    else hi = mid;
+  }
+  const a = tr[lo].s[i];
+  const b = tr[hi].s[i];
+  const f = (t - tr[lo].t) / (tr[hi].t - tr[lo].t || 1);
+  return a.map((x, k) => x + ((b[k] ?? x) - x) * f);
+}
+
 /** Replay start [s, negative]: 1 s before the impact, or long enough to drive the whole drawn path (max 12 s). */
 export function replayStart(sc: Scenario, o: SimOutcome): number {
+  if (o.pre?.length) return Math.min(-0.5, o.pre[0].t);
   let T = 1;
   preStates(o).forEach((pre, i) => {
     const path = sc.approach?.[i];
@@ -110,6 +128,8 @@ export function replayStart(sc: Scenario, o: SimOutcome): number {
 
 /** Poses of both vehicles at replay time t (t < 0: approach along the drawn path, else straight with the pre-impact velocity). */
 export function posesAt(sc: Scenario, o: SimOutcome, t: number): [Pose, Pose] {
+  // free run: the driven motion before the contact (and the end of the run when the cars did not meet)
+  if (o.pre?.length && (t < 0 || !o.post?.trajectory?.length)) return [0, 1].map((i) => sampleToPose(sampleAt(o.pre!, Math.min(t, 0), i))) as [Pose, Pose];
   if (t < 0 || !o.post?.trajectory?.length) {
     const pre = preStates(o);
     const tt = Math.min(t, 0);
@@ -160,6 +180,10 @@ export function rollAt(o: SimOutcome, t: number, i: number): number {
 
 /** Speed (m/s) of vehicle i at time t. */
 export function speedAt(sc: Scenario, o: SimOutcome, t: number, i: number): number {
+  if (o.pre?.length && (t < 0 || !o.post?.trajectory?.length)) {
+    const q = sampleAt(o.pre, Math.min(t, 0), i);
+    return Math.hypot(q[3], q[4]);
+  }
   if (t < 0 || !o.post?.trajectory?.length) {
     const s = preStates(o)[i];
     return Math.hypot(s.vx, s.vy);
@@ -261,6 +285,11 @@ export function suspensionTrack(sc: Scenario, o: SimOutcome, i: number, tStart: 
   const bodyVel = (t: number) => {
     // body-frame (u, v, r) from the trajectory (pre-impact: constant)
     if (t < 0 || !tr.length) {
+      if (o.pre?.length) {
+        // free run: the recorded body-frame velocities
+        const q = sampleAt(o.pre, Math.min(t, 0), i);
+        return [q[3], q[4], q[5]];
+      }
       if (sc.approach?.[i] && t < -0.02) {
         // along a drawn path: velocity and yaw rate from the poses (cornering rolls the body)
         const h = 0.01;

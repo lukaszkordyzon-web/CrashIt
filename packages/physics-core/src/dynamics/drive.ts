@@ -1,0 +1,253 @@
+import type { Vec2 } from '../math/vec2';
+import type { VehicleParams } from '../model/vehicle';
+import { staticNormalLoads } from '../model/wheel';
+import type { DriveState } from './post-impact';
+
+/**
+ * Driving along a drawn path: the path geometry (a smooth curve through the drawn points, its curvature), what the
+ * path demands from the tyres at a given speed, and a driver that steers the car along it within what a real car and
+ * a real driver can do (steering lock, steering rate, traction and brakes limited by the tyres).
+ */
+
+export interface PathCurve {
+  /** Points every ≈ 0.25 m and the arc length at each. */
+  p: Vec2[];
+  s: number[];
+  /** Curvature [1/m] at each point (signed, + = left), averaged over about a car length. */
+  k: number[];
+  length: number;
+}
+
+/** Smooth curve through the drawn points (centripetal Catmull–Rom) with arc length and curvature. */
+export function pathCurve(pts: readonly Vec2[], step = 0.25): PathCurve {
+  const q = pts.filter((a, k) => k === 0 || Math.hypot(a.x - pts[k - 1].x, a.y - pts[k - 1].y) > 1e-3);
+  const p: Vec2[] = [];
+  if (q.length < 2) return { p: [...q], s: q.map(() => 0), k: q.map(() => 0), length: 0 };
+  const d = (a: Vec2, b: Vec2) => Math.max(1e-4, Math.sqrt(Math.hypot(b.x - a.x, b.y - a.y)));
+  for (let k = 0; k < q.length - 1; k++) {
+    const p1 = q[k];
+    const p2 = q[k + 1];
+    const p0 = k > 0 ? q[k - 1] : { x: 2 * p1.x - p2.x, y: 2 * p1.y - p2.y };
+    const p3 = k + 2 < q.length ? q[k + 2] : { x: 2 * p2.x - p1.x, y: 2 * p2.y - p1.y };
+    const t0 = 0;
+    const t1 = t0 + d(p0, p1);
+    const t2 = t1 + d(p1, p2);
+    const t3 = t2 + d(p2, p3);
+    const n = Math.max(2, Math.ceil(Math.hypot(p2.x - p1.x, p2.y - p1.y) / step));
+    for (let j = 0; j < n; j++) {
+      const t = t1 + ((t2 - t1) * j) / n;
+      const L = (a: Vec2, b: Vec2, ta: number, tb: number) => ({ x: ((tb - t) * a.x + (t - ta) * b.x) / (tb - ta), y: ((tb - t) * a.y + (t - ta) * b.y) / (tb - ta) });
+      const a1 = L(p0, p1, t0, t1);
+      const a2 = L(p1, p2, t1, t2);
+      const a3 = L(p2, p3, t2, t3);
+      p.push(L(L(a1, a2, t0, t2), L(a2, a3, t1, t3), t1, t2));
+    }
+  }
+  p.push(q[q.length - 1]);
+  const s = [0];
+  for (let k = 1; k < p.length; k++) s.push(s[k - 1] + Math.hypot(p[k].x - p[k - 1].x, p[k].y - p[k - 1].y));
+  // curvature from the heading change over ±1.5 m (a car cannot follow kinks shorter than itself)
+  const head = p.map((_, k) => {
+    const a = p[Math.max(0, k - 1)];
+    const b = p[Math.min(p.length - 1, k + 1)];
+    return Math.atan2(b.y - a.y, b.x - a.x);
+  });
+  const W = 1.5;
+  const k: number[] = p.map((_, i) => {
+    let lo = i;
+    let hi = i;
+    while (lo > 0 && s[i] - s[lo] < W) lo--;
+    while (hi < p.length - 1 && s[hi] - s[i] < W) hi++;
+    const ds = s[hi] - s[lo];
+    if (ds < 0.2) return 0;
+    const dh = Math.atan2(Math.sin(head[hi] - head[lo]), Math.cos(head[hi] - head[lo]));
+    return dh / ds;
+  });
+  return { p, s, k, length: s[s.length - 1] };
+}
+
+/** Smallest turning radius of the car (rear axle) [m]: steering lock for a typical turning circle of ≈ 10.5–11 m. */
+export const minTurnRadius = (v: VehicleParams): number => Math.max(4.2, 1.9 * (v.lf + v.lr));
+/** Largest road-wheel steering angle [rad]. */
+export const maxSteer = (v: VehicleParams): number => Math.atan((v.lf + v.lr) / minTurnRadius(v));
+
+export interface PathDemand {
+  /** Worst ratio of the needed tyre force to what the road gives (≤ 1: the car can follow the path). */
+  ratio: number;
+  /** Where (arc length from the path start) and the radius there [m]. */
+  at: number;
+  radius: number;
+  /** Speed there [m/s] and the highest speed the curve allows there [m/s]. */
+  speed: number;
+  vmax: number;
+  /** Lateral acceleration needed there [m/s²]. */
+  ay: number;
+  /** A curve tighter than the car can turn at all. */
+  tooTight: boolean;
+}
+
+/**
+ * What the drawn path asks of the tyres when the car arrives at its end with speed vEnd, having braked over the last
+ * `brakeDist` metres at `brakeDecel` [m/s²] (ABS: the braking takes its share of the friction circle). The worst point.
+ */
+export function pathDemand(c: PathCurve, vEnd: number, mu: number, veh: VehicleParams, brakeDist = 0, brakeDecel = 0, g = 9.81): PathDemand {
+  const muG = mu * g;
+  const Rmin = minTurnRadius(veh);
+  let worst: PathDemand = { ratio: 0, at: 0, radius: Infinity, speed: vEnd, vmax: Infinity, ay: 0, tooTight: false };
+  // the last metres join the drawn path to the impact pose: not judged
+  const L = c.length;
+  for (let i = 0; i < c.p.length; i++) {
+    const toEnd = L - c.s[i];
+    if (toEnd < 2) continue;
+    const kk = Math.abs(c.k[i]);
+    const braking = toEnd <= brakeDist;
+    const v = Math.sqrt(vEnd * vEnd + 2 * brakeDecel * Math.min(toEnd, brakeDist));
+    const ay = v * v * kk;
+    const ax = braking ? brakeDecel : 0;
+    const ratio = Math.hypot(ax, ay) / muG;
+    const R = kk > 1e-6 ? 1 / kk : Infinity;
+    const tight = R < Rmin * 0.98;
+    const vmax = kk > 1e-6 ? Math.sqrt(Math.sqrt(Math.max(0, muG * muG - ax * ax)) / kk) : Infinity;
+    const score = tight ? Math.max(ratio, 2 + (Rmin - R)) : ratio;
+    const wscore = worst.tooTight ? Math.max(worst.ratio, 2 + (Rmin - worst.radius)) : worst.ratio;
+    if (score > wscore) worst = { ratio, at: c.s[i], radius: R, speed: v, vmax, ay, tooTight: tight };
+  }
+  return worst;
+}
+
+/** What the driver is asked to do on a path. */
+export interface DrivePlan {
+  path: readonly Vec2[];
+  /** Speed held (cruise) [m/s]. */
+  speed: number;
+  /** Start braking this far along the path [m] (null = no braking). */
+  brakeAt?: number | null;
+  /** Braking deceleration as a fraction of μ·g (1 = full ABS braking). */
+  brake?: number;
+  /** Driver's steering: road-wheel steering rate [rad/s] (≈ 0.5 normal, 1.0 emergency). */
+  steerRate?: number;
+  /** Front-wheel (default) or rear-wheel drive. */
+  rearDrive?: boolean;
+}
+
+/** Arc length of the point of the path closest to p, searched around the previous index. */
+function project(c: PathCurve, p: Vec2, from: number): { i: number; d: number; side: number } {
+  let best = from;
+  let bd = Infinity;
+  const lo = Math.max(0, from - 40);
+  const hi = Math.min(c.p.length - 1, from + 200);
+  for (let i = lo; i <= hi; i++) {
+    const d = (c.p[i].x - p.x) ** 2 + (c.p[i].y - p.y) ** 2;
+    if (d < bd) (bd = d), (best = i);
+  }
+  const a = c.p[Math.max(0, best - 1)];
+  const b = c.p[Math.min(c.p.length - 1, best + 1)];
+  const side = Math.sign((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x));
+  return { i: best, d: Math.sqrt(bd), side };
+}
+
+/** Point at arc length s (beyond the end: straight on along the last direction). */
+function pointAt(c: PathCurve, s: number): Vec2 {
+  const n = c.p.length;
+  if (s >= c.length) {
+    const a = c.p[n - 2];
+    const b = c.p[n - 1];
+    const l = Math.hypot(b.x - a.x, b.y - a.y) || 1;
+    const e = s - c.length;
+    return { x: b.x + ((b.x - a.x) / l) * e, y: b.y + ((b.y - a.y) / l) * e };
+  }
+  let lo = 0;
+  let hi = n - 1;
+  while (hi - lo > 1) {
+    const m = (lo + hi) >> 1;
+    if (c.s[m] <= s) lo = m;
+    else hi = m;
+  }
+  const f = (s - c.s[lo]) / (c.s[hi] - c.s[lo] || 1);
+  return { x: c.p[lo].x + (c.p[hi].x - c.p[lo].x) * f, y: c.p[lo].y + (c.p[hi].y - c.p[lo].y) * f };
+}
+
+export interface DriverLog {
+  /** Largest distance of the car from the path while it was on it [m] and where (arc length). */
+  maxOff: number;
+  maxOffAt: number;
+  /** Arc length reached. */
+  s: number;
+  /** Steering at the lock / tyres at the limit for a while: the car could not follow the path. */
+  lost: boolean;
+  /** Where it was lost (arc length) and the speed then [m/s]. */
+  lostAt: number;
+  lostSpeed: number;
+}
+
+/**
+ * Pure-pursuit driver: aims the rear axle at a point a speed-dependent distance ahead on the path, steers there within
+ * the steering lock and at a limited rate, holds the set speed (traction up to the drive wheels' grip and the engine)
+ * and brakes from the set point. It does not slow down for curves: a curve too sharp for the speed makes the car
+ * run wide (or spin), as it would.
+ */
+export function pathDriver(veh: VehicleParams, plan: DrivePlan, mu: number, g = 9.81): { control: (t: number, st: DriveState) => { steer: number; fx: number[]; hold: boolean }; curve: PathCurve; log: DriverLog } {
+  const c = pathCurve(plan.path);
+  const L = veh.lf + veh.lr;
+  const dMax = maxSteer(veh);
+  const rate = plan.steerRate ?? 0.7;
+  const N = staticNormalLoads(veh, g);
+  const W = N.reduce((a, b) => a + b, 0);
+  const aEngine = 3; // [m/s²] what an ordinary car's engine gives at low speed
+  let delta = 0;
+  let idx = 0;
+  let tPrev = 0;
+  let sat = 0;
+  const log: DriverLog = { maxOff: 0, maxOffAt: 0, s: 0, lost: false, lostAt: 0, lostSpeed: 0 };
+  const control = (t: number, st: DriveState) => {
+    const dt = Math.max(0, t - tPrev);
+    tPrev = t;
+    const cp = Math.cos(st.psi);
+    const sp = Math.sin(st.psi);
+    const rear = { x: st.x - cp * veh.lr, y: st.y - sp * veh.lr };
+    const pr = project(c, { x: st.x, y: st.y }, idx);
+    idx = pr.i;
+    const sNow = c.s[idx];
+    log.s = Math.max(log.s, sNow);
+    if (sNow < c.length - 0.5 && pr.d > log.maxOff) (log.maxOff = pr.d), (log.maxOffAt = sNow);
+    const speed = Math.hypot(st.u, st.v);
+    const Ld = Math.max(4, Math.min(25, 2.5 + 0.35 * speed));
+    const tgt = pointAt(c, sNow + Ld);
+    const dx = tgt.x - rear.x;
+    const dy = tgt.y - rear.y;
+    const alpha = Math.atan2(dy, dx) - st.psi;
+    const sa = Math.sin(Math.atan2(Math.sin(alpha), Math.cos(alpha)));
+    const ld = Math.max(1, Math.hypot(dx, dy));
+    let want = Math.atan2(2 * L * sa, ld);
+    if (want > dMax) want = dMax;
+    else if (want < -dMax) want = -dMax;
+    const step = rate * dt;
+    delta += Math.max(-step, Math.min(step, want - delta));
+    // lost: far off the path, or the steering at the lock for over half a second while on it
+    if (Math.abs(delta) > 0.97 * dMax && speed > 1.5) sat += dt;
+    else sat = Math.max(0, sat - dt);
+    if (!log.lost && sNow < c.length - 1 && (pr.d > 2.5 || sat > 0.5)) {
+      log.lost = true;
+      log.lostAt = sNow;
+      log.lostSpeed = speed;
+    }
+    // longitudinal
+    const fx = [0, 0, 0, 0];
+    const braking = plan.brakeAt !== null && plan.brakeAt !== undefined && sNow >= plan.brakeAt;
+    if (braking) {
+      const k = Math.max(0, Math.min(1, plan.brake ?? 1));
+      for (let j = 0; j < 4; j++) fx[j] = -k * mu * N[j] * 1.05;
+      return { steer: delta, fx, hold: speed > 0.3 };
+    }
+    // cruise: hold the set speed (the engine pulls up to aEngine, engine braking about 1 m/s²)
+    const err = plan.speed - st.u;
+    const a = Math.max(-1, Math.min(aEngine, 1.5 * err));
+    const F = veh.mass * a;
+    if (F >= 0) {
+      const wheels = plan.rearDrive ? [2, 3] : [0, 1];
+      for (const j of wheels) fx[j] = F / 2;
+    } else for (let j = 0; j < 4; j++) fx[j] = (F * N[j]) / W;
+    return { steer: delta, fx, hold: true };
+  };
+  return { control, curve: c, log };
+}

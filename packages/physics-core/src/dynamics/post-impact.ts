@@ -63,6 +63,25 @@ export interface PostImpactOptions {
   obstacles?: readonly Obstacle[];
   /** Roll-over (tripping on kerbs, ditches and barriers, rolling on the body). Default true. */
   rollover?: boolean;
+  /**
+   * Driver of vehicle i, called once per step: front-wheel steering angle and longitudinal force demand per wheel
+   * [N] (+ traction, − braking; the tyre's friction circle limits it and what is left of it the side force).
+   * Null: the wheels as configured (no driver, e.g. after the impact). `hold` keeps a driven car from being taken
+   * as stopped.
+   */
+  control?: (t: number, i: number, st: DriveState) => { steer: number; fx: readonly number[]; hold: boolean } | null;
+  /** End the run early (e.g. when the two vehicles meet). Called after every step. */
+  stopWhen?: (t: number, st: [DriveState, DriveState]) => boolean;
+}
+
+/** State handed to a driver: position, heading, body-frame velocities and yaw rate. */
+export interface DriveState {
+  x: number;
+  y: number;
+  psi: number;
+  u: number;
+  v: number;
+  r: number;
 }
 
 /** Roll-over summary of one vehicle. */
@@ -156,6 +175,9 @@ interface VehCtx {
   slide: number;
   /** Extra rolling resistance per wheel (soft soil in a ditch). */
   soil: Float64Array;
+  /** Driver's longitudinal force demand per wheel [N] (used while `driven`). */
+  drive: Float64Array;
+  driven: boolean;
 }
 
 /** CoG height used when the vehicle does not give one [m]. */
@@ -187,6 +209,8 @@ function makeCtx(v: VehicleParams, wheels: WheelConfig[], mu: number, g: number,
     tyre: 1,
     slide: 0,
     soil: new Float64Array(4),
+    drive: new Float64Array(4),
+    driven: false,
   };
   for (let j = 0; j < 4; j++) {
     const w = wheels[j];
@@ -247,13 +271,19 @@ function vehicleRhs(c: VehCtx, s: Float64Array, o: number, out: Float64Array, ep
     const muN = c.muN[j];
     let fx: number;
     let fy: number;
-    if (c.mode[j] === MODE_LOCKED) {
+    if (c.mode[j] === MODE_LOCKED && !c.driven) {
       const den = Math.sqrt(wx * wx + wy * wy + eps2);
       fx = (-muN * wx) / den;
       fy = (-muN * wy) / den;
     } else {
       const sgn = wx / Math.sqrt(wx * wx + eps2);
-      fx = c.mode[j] === MODE_BRAKED ? -c.kb[j] * muN * sgn : -(c.fr + c.soil[j]) * c.N[j] * sgn;
+      if (c.driven) {
+        // traction pushes forward; braking (ABS) opposes the wheel's motion
+        const d = c.drive[j];
+        fx = (d >= 0 ? d : d * sgn) - (c.fr + c.soil[j]) * c.N[j] * sgn;
+        if (fx > muN) fx = muN;
+        else if (fx < -muN) fx = -muN;
+      } else fx = c.mode[j] === MODE_BRAKED ? -c.kb[j] * muN * sgn : -(c.fr + c.soil[j]) * c.N[j] * sgn;
       if (c.soil[j] > 0 && fx * fx > muN * muN) fx = -muN * sgn;
       const awx = Math.abs(wx);
       const alpha = Math.atan2(wy, awx > vEps ? awx : vEps);
@@ -370,8 +400,33 @@ export function simulatePostImpact(
     nextRecord = recordDt;
   }
 
+  // ---- drivers ----
+  const driveState = (i: number): DriveState => {
+    const o = i * STATE_DIM;
+    return { x: s[o + IX], y: s[o + IY], psi: s[o + IPSI], u: s[o + IU], v: s[o + IV], r: s[o + IR] };
+  };
+  const held = [false, false];
+  const drive = (time: number): void => {
+    if (!opts.control) return;
+    for (let i = 0; i < 2; i++) {
+      const c = ctx[i];
+      const cmd = roll[i].active ? null : opts.control(time, i, driveState(i));
+      held[i] = !!cmd?.hold;
+      c.driven = !!cmd;
+      if (!cmd) continue;
+      if (held[i] && frozen[i]) frozen[i] = false;
+      for (let j = 0; j < 4; j++) c.drive[j] = cmd.fx[j] ?? 0;
+      const cs = Math.cos(cmd.steer);
+      const sn = Math.sin(cmd.steer);
+      c.cd[0] = c.cd[1] = cs;
+      c.sd[0] = c.sd[1] = sn;
+    }
+  };
+  drive(0);
+
   // Detect vehicles already at rest at t = 0.
   for (let i = 0; i < 2; i++) {
+    if (held[i]) continue;
     const o = i * STATE_DIM;
     if (Math.hypot(s[o + IU], s[o + IV]) < vStop && Math.abs(s[o + IR]) < rStop) {
       frozen[i] = true;
@@ -805,6 +860,7 @@ export function simulatePostImpact(
   let steps = 0;
   const maxSteps = Math.ceil(opts.tMax / h - 1e-9);
   while (!(frozen[0] && frozen[1]) && steps < maxSteps) {
+    drive(t);
     rk.step(f, t, s, h);
     t += h;
     steps++;
@@ -816,7 +872,7 @@ export function simulatePostImpact(
     for (let i = 0; i < 2; i++) {
       if (frozen[i]) continue;
       const o = i * STATE_DIM;
-      if (Math.hypot(s[o + IU], s[o + IV]) < vStop && Math.abs(s[o + IR]) < rStop && (!roll[i].active || roll[i].settled)) {
+      if (!held[i] && Math.hypot(s[o + IU], s[o + IV]) < vStop && Math.abs(s[o + IR]) < rStop && (!roll[i].active || roll[i].settled)) {
         if (++quiet[i] >= hold) {
           frozen[i] = true;
           tStop[i] = t;
@@ -833,6 +889,7 @@ export function simulatePostImpact(
       record(t);
       nextRecord += recordDt;
     }
+    if (opts.stopWhen?.(t, [driveState(0), driveState(1)])) break;
   }
   if (traj && traj[traj.length - 1].t < t) record(t);
   for (let i = 0; i < 2; i++) if (!frozen[i]) tStop[i] = t;

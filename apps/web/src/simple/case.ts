@@ -158,6 +158,8 @@ export interface CaseVehicle {
   model3d?: { key: string; name: string; flip: boolean; part?: number };
   /** Path of travel before the impact drawn on the map (from far away towards the impact). */
   path?: Vec2[];
+  /** Free run (no solver): speed at the start of the path and braking along it. */
+  drive?: { speed: number; brakeAt: number | null; brake: 'abs' | 'locked' };
   /** How the wreck lies at rest (default on its wheels). */
   restAttitude?: RestAttitude;
   /** Where the roll-over most likely began (marks on the road, scraped kerb). */
@@ -413,7 +415,13 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
     ) as NonNullable<Scenario['evidence']['roll']>;
   const contacts = (c.contacts ?? []).filter((k) => c.obstacles?.[k.obstacle]);
   if (contacts.length) sc.evidence.contacts = contacts.map((k) => ({ vehicle: k.vehicle, obstacle: k.obstacle, broken: k.effect === 'broken' ? true : k.effect === 'touched' ? null : false }));
-  if (c.vehicles.some((v) => v.path?.length)) sc.approach = c.vehicles.map((v) => (v.path?.length ? v.path : null));
+  if (c.vehicles.some((v) => v.path?.length)) {
+    sc.approach = c.vehicles.map((v) => (v.path?.length ? v.path : null));
+    sc.approachBrake = c.vehicles.map((v) => {
+      const d = skidBeforeOf(v);
+      return d > 0 && v.braking !== 'none' ? { dist: d, share: v.braking === 'locked' ? 0.75 : 0.85 } : null;
+    });
+  }
   return { scenario: sc, ees };
 }
 

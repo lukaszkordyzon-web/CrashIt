@@ -257,6 +257,57 @@ try {
   await page.waitForTimeout(300);
   st = await state();
   check(st.caseData.roads.filter((r: any) => r.src === 'osm').length === 9, 'the same roads loaded from a saved Overpass file');
+
+  // free run (no solver): straight paths ending at the impact point, both cars let go together
+  await page.click('[data-testid=osm-clear]');
+  await page.evaluate(() =>
+    (window as any).__crashit.getState().updateCase((c: any) => {
+      const I = c.impact;
+      c.vehicles.forEach((v: any) => {
+        const ux = Math.cos(v.heading);
+        const uy = Math.sin(v.heading);
+        v.path = [40, 30, 20, 10].map((d) => ({ x: I.x - ux * d, y: I.y - uy * d }));
+        v.drive = { speed: 50, brakeAt: null, brake: 'abs' };
+      });
+    }),
+  );
+  await page.click('[data-testid=step-result]');
+  await page.locator('[data-testid=sim-mode] button', { hasText: 'Jazda swobodna' }).click();
+  await page.click('[data-testid=free-run]');
+  await page.waitForSelector('[data-testid=free-summary]', { timeout: 30000 });
+  st = await page.evaluate(() => {
+    const s = (window as any).__crashit.getState();
+    const r = s.freeRun?.result;
+    return { contact: r?.contact, logs: r?.logs, post: !!r?.outcome.post, pre: r?.outcome.pre?.length ?? 0 };
+  });
+  check(st.contact === true && st.post && st.pre > 10 && /Zderzenie/.test(await page.locator('[data-testid=free-summary]').innerText()), 'free run: cars let go at 50 km/h collide, the impact and run-out are computed');
+  check(st.logs.every((l: any) => l && !l.lost && l.maxOff < 0.5), 'free run: both drivers kept to their straight paths');
+  await page.fill('[data-testid=drive-speed1]', '25');
+  await page.click('[data-testid=free-run]');
+  await page.waitForSelector('[data-testid=free-summary]', { timeout: 30000 });
+  check(/minęły/.test(await page.locator('[data-testid=free-summary]').innerText()), 'free run: P2 slower, the cars miss each other');
+  // a sharp bend at 90 km/h: flagged before the run, and the driver cannot hold it
+  await page.evaluate(() =>
+    (window as any).__crashit.getState().updateCase((c: any) => {
+      const I = c.impact;
+      const v = c.vehicles[1];
+      const ux = Math.cos(v.heading);
+      const uy = Math.sin(v.heading);
+      // comes in from the side and turns 90° about 12 m before the impact
+      v.path = [
+        { x: I.x - ux * 12 - uy * 40, y: I.y - uy * 12 + ux * 40 },
+        { x: I.x - ux * 12 - uy * 20, y: I.y - uy * 12 + ux * 20 },
+        { x: I.x - ux * 12 - uy * 4, y: I.y - uy * 12 + ux * 4 },
+        { x: I.x - ux * 8, y: I.y - uy * 8 },
+      ];
+      v.drive = { speed: 90, brakeAt: null, brake: 'abs' };
+    }),
+  );
+  await page.waitForTimeout(300);
+  check((await page.locator('[data-testid=drive-warn1]').count()) === 1 && (await page.locator('[data-testid=path-bad1]').count()) > 0, 'too sharp a bend for the set speed flagged in the panel and in red on the map');
+  await page.click('[data-testid=free-run]');
+  await page.waitForSelector('[data-testid=free-summary]', { timeout: 30000 });
+  check(/nie utrzymał toru/.test(await page.locator('[data-testid=free-summary]').innerText()), 'free run: at 90 km/h P2 cannot hold the bend (tyres / steering at the limit)');
   check(errors.length === 0, `no console errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
 } finally {
   await browser.close();

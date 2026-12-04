@@ -2,6 +2,7 @@ import { type CemProgress, type CemResult, type Posterior } from '@crashit/cem-s
 import { type ParamValues, presetSideImpact, type Scenario, simulate, type SimOutcome } from '@crashit/physics-core';
 import { create } from 'zustand';
 import { buildScenario, emptyCase, type SimpleCase, type StepId } from './simple/case';
+import type { FreeRunView } from './simple/freerun';
 
 export type View = '2d' | '3d';
 export type Mode = 'simple' | 'expert';
@@ -43,6 +44,8 @@ interface AppState {
   time: number;
   playing: boolean;
   solver: SolverState;
+  /** Result of letting the vehicles go without the solver (shown instead of the solved case while set). */
+  freeRun: FreeRunView | null;
 
   setMode: (m: Mode) => void;
   setStep: (s: StepId) => void;
@@ -57,6 +60,7 @@ interface AppState {
   setTime: (t: number) => void;
   setPlaying: (p: boolean) => void;
   setSolver: (s: Partial<SolverState>) => void;
+  setFreeRun: (f: FreeRunView | null) => void;
 }
 
 export const RECORD_DT = 0.02;
@@ -99,15 +103,17 @@ export const useApp = create<AppState>((set, get) => ({
   time: -PRE_IMPACT_T,
   playing: false,
   solver: emptySolver,
+  freeRun: null,
 
   setMode: (mode) => {
     const st = get();
+    if (st.freeRun) set({ freeRun: null });
     if (mode === 'expert' && st.built) {
       set({ mode, scenario: st.built.scenario, outcome: st.built.outcome });
     } else set({ mode });
   },
   setStep: (step) => set({ step }),
-  setCase: (c, values = null) => set({ caseData: c, caseValues: values, built: build(c, values), solver: emptySolver, time: -PRE_IMPACT_T, playing: false }),
+  setCase: (c, values = null) => set({ caseData: c, caseValues: values, built: build(c, values), solver: emptySolver, freeRun: null, time: -PRE_IMPACT_T, playing: false }),
   updateCase: (fn) => {
     const c = structuredClone(get().caseData);
     fn(c);
@@ -116,11 +122,12 @@ export const useApp = create<AppState>((set, get) => ({
       caseData: c,
       built: build(c, st.caseValues),
       solver: st.solver.result ? { ...st.solver, stale: true } : st.solver,
+      freeRun: null,
     });
   },
   applyCaseSolution: (values) => {
     const c = get().caseData;
-    set({ caseValues: values, built: build(c, values), time: -PRE_IMPACT_T });
+    set({ caseValues: values, built: build(c, values), freeRun: null, time: -PRE_IMPACT_T });
   },
   setWelcome: (welcome) => set({ welcome }),
   setAutoSolve: (autoSolve) => set({ autoSolve }),
@@ -140,6 +147,7 @@ export const useApp = create<AppState>((set, get) => ({
   setTime: (time) => set({ time }),
   setPlaying: (playing) => set({ playing }),
   setSolver: (s) => set({ solver: { ...get().solver, ...s } }),
+  setFreeRun: (freeRun) => set({ freeRun, playing: false, time: freeRun ? Math.min(-0.5, freeRun.outcome.pre?.[0]?.t ?? -PRE_IMPACT_T) : -PRE_IMPACT_T }),
 }));
 
 // Autosave the user's case in the browser.
@@ -159,16 +167,17 @@ export function useActive(): { scenario: Scenario; outcome: SimOutcome } | null 
   const built = useApp((s) => s.built);
   const scenario = useApp((s) => s.scenario);
   const outcome = useApp((s) => s.outcome);
-  return mode === 'simple' ? built : { scenario, outcome };
+  const free = useApp((s) => s.freeRun);
+  return mode === 'simple' ? (free ?? built) : { scenario, outcome };
 }
 
 export function getActive(): { scenario: Scenario; outcome: SimOutcome } | null {
   const s = useApp.getState();
-  return s.mode === 'simple' ? s.built : { scenario: s.scenario, outcome: s.outcome };
+  return s.mode === 'simple' ? (s.freeRun ?? s.built) : { scenario: s.scenario, outcome: s.outcome };
 }
 
 /** Whether the (simple-mode) case has a computed solution to replay. */
-export const hasSolution = (s: AppState) => (s.mode === 'expert' ? true : !!s.caseValues && !!s.built);
+export const hasSolution = (s: AppState) => (s.mode === 'expert' ? true : !!s.freeRun || (!!s.caseValues && !!s.built));
 
 /** Total replay duration [s] (after impact). */
 export const replayEnd = (o: SimOutcome) => {

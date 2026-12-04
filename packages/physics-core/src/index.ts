@@ -13,6 +13,8 @@ export * from './impact/kudlich-slibar';
 export * from './crush/crash3';
 export * from './dynamics/post-impact';
 export * from './pipeline/simulate';
+export * from './dynamics/drive';
+export * from './pipeline/freerun';
 export * from './pre-impact';
 export * from './presets';
 export * from './damage/wheels';

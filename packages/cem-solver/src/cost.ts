@@ -1,4 +1,7 @@
 import {
+  type PathCurve,
+  pathCurve,
+  pathDemand,
   type ParamSpec,
   type ParamValues,
   type Scenario,
@@ -15,6 +18,16 @@ export const J_PENALTY = 25;
 export function huber(s: number, c = HUBER_C): number {
   return s <= c * c ? s : 2 * c * Math.sqrt(s) - c * c;
 }
+
+const curveCache = new WeakMap<object, PathCurve>();
+const curveOf = (pts: ReadonlyArray<{ x: number; y: number }>): PathCurve => {
+  let c = curveCache.get(pts);
+  if (!c) {
+    c = pathCurve(pts);
+    curveCache.set(pts, c);
+  }
+  return c;
+};
 
 export interface CostTerm {
   key: string;
@@ -173,6 +186,28 @@ export function computeCost(
     push(
       `contact${k + 1}`,
       `kontakt P${c.vehicle + 1} z obiektem #${c.obstacle + 1}`,
+      r * r,
+      1,
+      r,
+    );
+  });
+
+  // drawn paths of travel: can the car follow them at the speed it had before the impact (grip, steering lock)?
+  sc.approach?.forEach((path, i) => {
+    if (!path || path.length < 2) return;
+    const pre = out.impact.pre[i];
+    const v = Math.hypot(pre.vx, pre.vy);
+    const br = sc.approachBrake?.[i];
+    const mu = pv.muRoad;
+    const d = pathDemand(curveOf(path), v, mu, sc.vehicles[i], br?.dist ?? 0, br ? br.share * mu * 9.81 : 0);
+    if (d.ratio <= 1 && !d.tooTight) return;
+    // 15 % over the grip is one σ; a curve tighter than the steering lock is a hard miss
+    const r = d.tooTight ? Math.max(4, (d.ratio - 1) / 0.15) : (d.ratio - 1) / 0.15;
+    push(
+      `path${i + 1}`,
+      d.tooTight
+        ? `tor jazdy P${i + 1}: łuk R ${d.radius.toFixed(1)} m ciaśniejszy niż skręt pojazdu`
+        : `tor jazdy P${i + 1}: łuk R ${d.radius.toFixed(0)} m przy ${(d.speed * 3.6).toFixed(0)} km/h (max ${(d.vmax * 3.6).toFixed(0)})`,
       r * r,
       1,
       r,

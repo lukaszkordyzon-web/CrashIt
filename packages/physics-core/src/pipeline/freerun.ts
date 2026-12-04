@@ -1,0 +1,185 @@
+import { polygonPenetration } from '../dynamics/contact';
+import { type DriverLog, type DrivePlan, pathDriver } from '../dynamics/drive';
+import { type DriveState, simulatePostImpact, type TrajectorySample } from '../dynamics/post-impact';
+import type { ParamValues, Pose, Scenario } from '../model/scenario';
+import { bodyCorners } from '../model/vehicle';
+import { allWheels } from '../model/wheel';
+import type { RigidState } from '../impact/kudlich-slibar';
+import { type SimOutcome, simulate } from './simulate';
+
+/**
+ * Free run (no solver): the vehicles start at the beginning of their paths with the set speeds, their drivers steer
+ * along the paths and hold or brake as set, the same tyre / kerb / object physics as after an impact acts on them.
+ * When the bodies meet, the impact and the motion after it are computed by the full model; otherwise they drive on.
+ */
+export interface FreeRunResult {
+  /** Motion before the impact (or the whole run without one); t from 0. */
+  approach: TrajectorySample[];
+  /** The bodies met. */
+  contact: boolean;
+  /** Time of the first contact from the start [s] (or the end of the run). */
+  tContact: number;
+  /**
+   * Replayable outcome: with a contact the impact and the motion after it (t = 0 at the contact), without one a
+   * stand-in with status NO_CONTACT that only carries the run; `pre` holds the driven motion (t ≤ 0) in both.
+   */
+  outcome: SimOutcome;
+  /** How each driver kept to its path (null: the car stood still). */
+  logs: [DriverLog | null, DriverLog | null];
+  /** Closest distance between the bodies when they did not meet [m]. */
+  minGap: number;
+  /** Speeds at the contact [m/s]. */
+  speeds: [number, number];
+}
+
+export interface FreeRunOptions {
+  recordDt?: number;
+  /** Longest run before the impact [s]. */
+  tMax?: number;
+}
+
+const outline = (sc: Scenario, i: number, st: DriveState) => {
+  const c = Math.cos(st.psi);
+  const s = Math.sin(st.psi);
+  return bodyCorners(sc.vehicles[i]).map((p) => ({ x: st.x + c * p.x - s * p.y, y: st.y + s * p.x + c * p.y }));
+};
+
+/**
+ * @param plans driving plan of each vehicle; null = it stands at `parked` (e.g. a stopped car that was hit)
+ * @param parked pose of a standing vehicle
+ */
+export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null], parked: [Pose, Pose], opts: FreeRunOptions = {}): FreeRunResult {
+  const mu = sc.values.muRoad;
+  const drivers = plans.map((p, i) => (p && p.path.length >= 2 ? pathDriver(sc.vehicles[i], p, mu) : null));
+  const init = [0, 1].map((i) => {
+    const d = drivers[i];
+    if (!d) return [parked[i].x, parked[i].y, parked[i].psi, 0, 0, 0];
+    const c = d.curve;
+    const a = c.p[0];
+    const b = c.p[Math.min(c.p.length - 1, 4)];
+    return [a.x, a.y, Math.atan2(b.y - a.y, b.x - a.x), plans[i]!.speed, 0, 0];
+  }) as [number[], number[]];
+  // long enough to drive the longer path and some more
+  const tMax =
+    opts.tMax ??
+    Math.min(
+      40,
+      3 +
+        Math.max(
+          0,
+          ...drivers.map((d, i) => (d ? d.curve.length / Math.max(1, plans[i]!.speed) : 0)),
+        ),
+    );
+  let minGap = Infinity;
+  let met = false;
+  const stopWhen = (_t: number, st: [DriveState, DriveState]) => {
+    const dc = Math.hypot(st[0].x - st[1].x, st[0].y - st[1].y);
+    const reach = (sc.vehicles[0].length + sc.vehicles[1].length) / 2 + 0.5;
+    if (dc > reach + 1) {
+      minGap = Math.min(minGap, dc - reach);
+      return false;
+    }
+    const pen = polygonPenetration(outline(sc, 0, st[0]), outline(sc, 1, st[1]));
+    minGap = Math.min(minGap, Math.max(0, -pen.depth));
+    if (pen.depth > 0) met = true;
+    return met;
+  };
+  // before the impact the wheels roll (the configured wheel modes describe the car after it)
+  const run = simulatePostImpact(sc.vehicles, [allWheels('rolling'), allWheels('rolling')], init, {
+    dt: sc.sim.dt,
+    tMax,
+    mu,
+    recordDt: opts.recordDt ?? 0.04,
+    curbs: sc.curbs,
+    obstacles: sc.obstacles,
+    control: (t, i, st) => drivers[i]?.control(t, st) ?? null,
+    stopWhen,
+  });
+  const approach = run.trajectory ?? [];
+  const tEnd = approach.length ? approach[approach.length - 1].t : 0;
+  const logs = drivers.map((d) => d?.log ?? null) as [DriverLog | null, DriverLog | null];
+  const fin = run.final;
+  const speeds = [0, 1].map((i) => Math.hypot(fin[i][3], fin[i][4])) as [number, number];
+  const pre = approach.map((q) => ({ t: q.t - tEnd, s: q.s }));
+  const rigid = (i: number): RigidState => {
+    const c = Math.cos(fin[i][2]);
+    const s = Math.sin(fin[i][2]);
+    return { x: fin[i][0], y: fin[i][1], psi: fin[i][2], vx: c * fin[i][3] - s * fin[i][4], vy: s * fin[i][3] + c * fin[i][4], omega: fin[i][5] };
+  };
+  if (!met) {
+    const poses = [0, 1].map((i) => ({ x: fin[i][0], y: fin[i][1], psi: fin[i][2] })) as [Pose, Pose];
+    const states = [rigid(0), rigid(1)] as [RigidState, RigidState];
+    const z = { x: 0, y: 0 };
+    const none: SimOutcome = {
+      status: 'NO_CONTACT',
+      impact: {
+        status: 'NO_CONTACT',
+        mode: 'stick',
+        S: z,
+        n: z,
+        t: z,
+        r1: z,
+        r2: z,
+        K: [
+          [0, 0],
+          [0, 0],
+        ],
+        un: 0,
+        ut: 0,
+        unPost: 0,
+        utPost: 0,
+        pre: states,
+        post: states,
+        dv: [z, z],
+        dOmega: [0, 0],
+        eDef: 0,
+        eDefCheck: 0,
+        kineticBefore: 0,
+        kineticAfter: 0,
+        pdof: [0, 0],
+        massEffN: 0,
+      } as unknown as SimOutcome['impact'],
+      contactPoint: { x: (fin[0][0] + fin[1][0]) / 2, y: (fin[0][1] + fin[1][1]) / 2 },
+      poi: poses,
+      contactAngle: 0,
+      post: null,
+      rest: poses,
+      energy: [0, 0],
+      ees: [0, 0],
+      damage: null,
+      pre,
+    };
+    return { approach, contact: false, tContact: tEnd, outcome: none, logs, minGap: Number.isFinite(minGap) ? minGap : 0, speeds };
+  }
+
+  // impact from the states at the contact: the full model takes over (no driver after the impact)
+  const poi: [Pose, Pose] = [0, 1].map((i) => ({ x: fin[i][0], y: fin[i][1], psi: fin[i][2] })) as [Pose, Pose];
+  const gv = [0, 1].map((i) => {
+    const c = Math.cos(fin[i][2]);
+    const s = Math.sin(fin[i][2]);
+    const vx = c * fin[i][3] - s * fin[i][4];
+    const vy = s * fin[i][3] + c * fin[i][4];
+    const v = Math.hypot(vx, vy);
+    return { v, beta: v > 1e-6 ? Math.atan2(vy, vx) - fin[i][2] : 0, omega: fin[i][5] };
+  });
+  const st = [0, 1].map((i) => ({ x: fin[i][0], y: fin[i][1], psi: fin[i][2], u: fin[i][3], v: fin[i][4], r: fin[i][5] }));
+  const pen = polygonPenetration(outline(sc, 0, st[0]), outline(sc, 1, st[1]));
+  const pv: ParamValues = {
+    ...sc.values,
+    v1: gv[0].v,
+    v2: gv[1].v,
+    beta1: gv[0].beta,
+    beta2: gv[1].beta,
+    omega1: gv[0].omega,
+    omega2: gv[1].omega,
+    contactShift: 0,
+    contactAngle: 0,
+    impactDx: 0,
+    impactDy: 0,
+    psi1Off: 0,
+    psi2Off: 0,
+  };
+  const sc2: Scenario = { ...sc, layout: undefined, poi, contact: { point: pen.point, angle: Math.atan2(pen.n.x, -pen.n.y) }, unknowns: [] };
+  const outcome: SimOutcome = { ...simulate(sc2, pv, { recordDt: opts.recordDt ?? 0.04 }), pre };
+  return { approach, contact: true, tContact: tEnd, outcome, logs, minGap: 0, speeds };
+}

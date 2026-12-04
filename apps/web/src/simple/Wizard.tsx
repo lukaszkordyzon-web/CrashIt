@@ -48,6 +48,7 @@ import {
 } from './case';
 import { DamageDiagram, setMainFace } from './DamageDiagram';
 import { demoCase } from './demo';
+import { drivePath, driveOf, freeMissing, freeSummary, pathCheck, runFree, type VehicleDrive } from './freerun';
 import { Report } from './Report';
 import { VehiclePicker } from './VehiclePicker';
 
@@ -556,6 +557,7 @@ function StepImpact() {
               )}
             </div>
           )}
+          {pathDraw !== i && !cv.stationary && <PathHint i={i} />}
           {pathDraw === i && (
             <p className="muted small">
               Klikaj na mapie punkty drogi, którą jechał {vehicleName(cv, i)} — od miejsca, skąd nadjeżdżał, w stronę zderzenia (na łukach kilka punktów). Zakończ kliknięciem w miejsce zderzenia,
@@ -934,9 +936,9 @@ function RoadEditor({ i, road }: { i: number; road: Road }) {
   const R = o.radius ?? 18;
   return (
     <div className="road-editor" data-testid="road-editor">
-      <h4>
+      <h3>
         Edycja: #{i + 1} {ROAD_KINDS[road.kind].label}
-      </h4>
+      </h3>
       <div className="grid2">
         {!rb && (
           <>
@@ -1359,6 +1361,28 @@ function Curbs() {
 }
 
 function StepResult() {
+  const { simMode, setSimMode } = useUi();
+  const setFreeRun = useApp((s) => s.setFreeRun);
+  return (
+    <div className="stack">
+      <Chips<'solve' | 'free'>
+        testId="sim-mode"
+        value={simMode}
+        onChange={(m) => {
+          setSimMode(m);
+          if (m === 'solve') setFreeRun(null);
+        }}
+        options={[
+          ['solve', 'Rekonstrukcja (solwer)', 'program szuka prędkości i przebiegu pasujących do śladów'],
+          ['free', 'Jazda swobodna', 'bez solwera: pojazdy ruszają z ustawionymi prędkościami po swoich torach'],
+        ]}
+      />
+      {simMode === 'free' ? <FreeRunPanel /> : <SolvePanel />}
+    </div>
+  );
+}
+
+function SolvePanel() {
   const { caseData, setStep, solver, caseValues } = useApp();
   const { start, stop } = useSolver();
   const missing = missingFor(caseData);
@@ -1419,6 +1443,135 @@ function StepResult() {
           <summary>Zapis obliczeń ({solver.history[solver.history.length - 1].evaluations.toLocaleString('pl')} symulacji)</summary>
           <LiveLog />
         </details>
+      )}
+    </div>
+  );
+}
+
+/** What the drawn path allows: the tightest curve and the highest speed on it (dry grip of the chosen surface). */
+function PathHint({ i }: { i: number }) {
+  const { caseData, caseValues } = useApp();
+  const v = caseData.vehicles[i];
+  const mu = caseValues?.muRoad ?? SURFACES[caseData.surface].mu;
+  const chk = pathCheck(drivePath(v, caseData.impact), 0, mu, caseVehicleParams(v));
+  if (!chk || !Number.isFinite(chk.Rmin)) return null;
+  if (chk.tooTight)
+    return (
+      <div className="status status-warning small" data-testid={`path-hint${i}`}>
+        Łuk R {chk.Rmin.toFixed(1)} m jest ciaśniejszy, niż pozwala skręt kół tego pojazdu — popraw tor.
+      </div>
+    );
+  const vs = caseValues ? (i === 0 ? caseValues.v1 : caseValues.v2) : null;
+  return (
+    <div className={`small ${vs !== null && vs > chk.vmax ? 'status status-warning' : 'muted'}`} data-testid={`path-hint${i}`}>
+      najciaśniejszy łuk toru R {chk.Rmin.toFixed(0)} m — da się go przejechać najwyżej ok. {(chk.vmax * 3.6).toFixed(0)} km/h
+      {vs !== null && vs > chk.vmax ? ` (obliczona prędkość ${(vs * 3.6).toFixed(0)} km/h jest za duża)` : ''}
+    </div>
+  );
+}
+
+function FreeRunPanel() {
+  const { caseData, setStep, updateCase, freeRun, setFreeRun, setPlaying } = useApp();
+  const [busy, setBusy] = useState(false);
+  const missing = freeMissing(caseData);
+  const mu = SURFACES[caseData.surface].mu;
+  if (missing.length)
+    return (
+      <div className="stack">
+        <p className="lead">Do jazdy swobodnej potrzeba:</p>
+        <ul className="missing">
+          {missing.map((m, k) => (
+            <li key={k}>
+              <button className="link" onClick={() => setStep(m.step === 'vehicles' ? 'impact' : m.step)}>
+                {m.text} →
+              </button>
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  const go = () => {
+    setBusy(true);
+    // let the button show the busy state before the (blocking) computation
+    setTimeout(() => {
+      try {
+        const r = runFree(useApp.getState().caseData);
+        setFreeRun(r);
+        if (r) setPlaying(true);
+      } finally {
+        setBusy(false);
+      }
+    }, 30);
+  };
+  const setDrive = (i: number, d: Partial<VehicleDrive>) => updateCase((c) => void (c.vehicles[i].drive = { ...driveOf(c.vehicles[i], i), ...d }));
+  return (
+    <div className="stack">
+      <p className="muted small">
+        Bez solwera: każdy pojazd rusza z początku swojego toru z ustawioną prędkością, kierowca trzyma się toru (w granicach skrętu kół i przyczepności opon) i ewentualnie hamuje. Zderzenie — jeśli do niego dojdzie — liczy pełny model
+        zderzenia, potem auta toczą się same.
+      </p>
+      {caseData.vehicles.map((v, i) => {
+        const pts = drivePath(v, caseData.impact);
+        const d = driveOf(v, i);
+        if (pts.length < 2)
+          return (
+            <section key={i} className="card">
+              <h3>
+                <i className="sw" style={{ background: VEH_COLORS[i] }} /> {vehicleName(v, i)}
+              </h3>
+              <p className="muted small">bez toru — stoi w miejscu zderzenia</p>
+            </section>
+          );
+        const L = polyLen(pts);
+        const chk = pathCheck(pts, d.speed / 3.6, mu, caseVehicleParams(v));
+        return (
+          <section key={i} className="card" data-testid={`drive${i}`}>
+            <h3>
+              <i className="sw" style={{ background: VEH_COLORS[i] }} /> {vehicleName(v, i)} <span className="muted small">tor {L.toFixed(0)} m</span>
+            </h3>
+            <div className="row wrap">
+              <label className="small">prędkość na starcie</label>
+              <Num value={d.speed} step={5} min={0} max={250} unit="km/h" testId={`drive-speed${i}`} onChange={(x) => setDrive(i, { speed: x })} />
+            </div>
+            <div className="row wrap">
+              <label className="small">
+                <input type="checkbox" checked={d.brakeAt !== null} data-testid={`drive-brake${i}`} onChange={(e) => setDrive(i, { brakeAt: e.target.checked ? Math.round(Math.max(0, L - 15)) : null })} /> hamuje od
+              </label>
+              {d.brakeAt !== null && (
+                <>
+                  <Num value={d.brakeAt} step={1} min={0} max={Math.ceil(L)} unit="m od startu" testId={`drive-brakeat${i}`} onChange={(x) => setDrive(i, { brakeAt: x })} />
+                  <Chips<'abs' | 'locked'> value={d.brake} onChange={(b) => setDrive(i, { brake: b })} options={[['abs', 'ABS'], ['locked', 'zablokowane koła']]} />
+                </>
+              )}
+            </div>
+            {chk && (chk.tooTight || chk.runs.length) ? (
+              <div className="status status-warning small" data-testid={`drive-warn${i}`}>
+                {chk.tooTight
+                  ? `Najciaśniejszy łuk (R ${chk.Rmin.toFixed(1)} m) jest ciaśniejszy, niż pozwala skręt kół — pojazd go nie pokona.`
+                  : `Przy ${d.speed} km/h łuk R ${chk.Rmin.toFixed(0)} m wymaga więcej przyczepności, niż daje nawierzchnia (maks. ok. ${(chk.vmax * 3.6).toFixed(0)} km/h) — kierowca nie utrzyma toru (zaznaczone na mapie na czerwono).`}
+              </div>
+            ) : chk && Number.isFinite(chk.Rmin) ? (
+              <div className="muted small">najciaśniejszy łuk R {chk.Rmin.toFixed(0)} m — maks. ok. {(chk.vmax * 3.6).toFixed(0)} km/h</div>
+            ) : null}
+          </section>
+        );
+      })}
+      <div className="row wrap">
+        <button className="primary big-btn" onClick={go} disabled={busy} data-testid="free-run">
+          {busy ? 'Liczę…' : freeRun ? '▶ Puść ponownie' : '▶ Puść pojazdy'}
+        </button>
+        {freeRun && (
+          <button onClick={() => setFreeRun(null)} data-testid="free-clear">
+            Wyczyść
+          </button>
+        )}
+      </div>
+      {freeRun && (
+        <div className={`status ${freeRun.result.contact ? 'status-serious' : 'status-good'}`} data-testid="free-summary">
+          {freeSummary(caseData, freeRun.result).map((l, k) => (
+            <div key={k}>{l}</div>
+          ))}
+        </div>
       )}
     </div>
   );
