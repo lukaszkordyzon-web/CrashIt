@@ -86,6 +86,24 @@ pnpm typecheck
 pnpm solve side --seed 42   # CEM z wiersza poleceń (side | frontal | rear | plik.json)
 ```
 
+## Wdrożenie na Streamlit
+
+Folder `streamlit/` to gotowa aplikacja Streamlit: `streamlit_app.py` osadza całe CrashIt jako jeden plik
+`crashit.html` (JS, CSS i Web Worker solvera wbudowane). Obliczenia nadal działają w przeglądarce użytkownika,
+serwer niczego nie liczy, a na Streamlit Cloud nie jest potrzebny Node.
+
+Streamlit Community Cloud (share.streamlit.io) → **Create app** → repozytorium i gałąź, **Main file path**:
+`streamlit/streamlit_app.py` → Deploy (zależności z `streamlit/requirements.txt`).
+
+Lokalnie:
+
+```bash
+pip install -r streamlit/requirements.txt
+streamlit run streamlit/streamlit_app.py
+```
+
+Po zmianach w aplikacji odśwież plik: `pnpm build:single` (zapisuje `streamlit/crashit.html`) i zatwierdź go w repozytorium.
+
 ## Struktura
 
 | Pakiet | Zawartość |

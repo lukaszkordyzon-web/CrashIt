@@ -9,7 +9,8 @@
     "test:watch": "vitest",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "solve": "tsx packages/cem-solver/src/cli.ts",
-    "e2e": "tsx apps/web/e2e/run-e2e.ts"
+    "e2e": "tsx apps/web/e2e/run-e2e.ts",
+    "build:single": "node apps/web/scripts/build-single.mjs"
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
