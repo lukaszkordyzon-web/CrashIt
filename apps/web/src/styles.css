@@ -373,3 +373,7 @@ details.looks .field { margin-top: 6px; }
 ul.wheels { margin: 0; padding-left: 18px; font-size: 13px; }
 ul.wheels li.jammed { color: #f3a3a3; }
 ul.wheels li.bent { color: #f0c462; }
+.safety h3 .badge { font-size: 11px; font-weight: 600; vertical-align: middle; padding: 2px 7px; border-radius: 10px; border: 1px solid var(--border); color: var(--text-2, #b9bec6); margin-left: 6px; }
+.safety h3 .badge-detail { border-color: #2f6db0; color: #9cc6f2; background: #10223a; }
+ul.parts { margin: 0; padding-left: 18px; font-size: 13px; }
+ul.parts li b { font-weight: 600; }

@@ -1,0 +1,301 @@
+import type { Face } from '../model/layout';
+import { cogToFront, cogToRear, type VehicleParams } from '../model/vehicle';
+
+/**
+ * Deformable structure of a vehicle in plan view: the body outline split into crush elements (≈ 12 cm of perimeter
+ * each). Every element is a column of structure behind that piece of the outline with its own force–crush law
+ *   f(c) = A·c/cₑ                       (elastic, c < cₑ)
+ *   f(c) = A + B·(c − cₑ) + Σ kⱼ·(c − dⱼ)₊   (plastic, per metre of width)
+ * where A, B are the CRASH3 coefficients of the face, scaled locally by what is behind the skin (longitudinal rails,
+ * bumper only, fender, pillars, doors, wheels), and the knees dⱼ add the stiffness of parts met deeper in (engine
+ * block, wheel and suspension, firewall / seat cross-members). Local factors are normalised so that a full-width
+ * uniform crush still has the CRASH3 energy of the face.
+ */
+
+export type StructurePart = 'bumper' | 'rail' | 'fender' | 'corner' | 'door' | 'pillar' | 'wheel' | 'quarter';
+
+export interface CrushElement {
+  /** Rest position on the outline (body frame) [m]. */
+  x: number;
+  y: number;
+  /** Outward unit normal. */
+  nx: number;
+  ny: number;
+  /** Tributary width along the outline [m]. */
+  w: number;
+  face: Face;
+  /** Coordinate along the face: y for front/rear, x for the sides [m]. */
+  s: number;
+  part: StructurePart;
+  /** Force per width at the end of the elastic range [N/m] and plastic slope [N/m²]. */
+  A: number;
+  B: number;
+  /** Knees: extra slope k [N/m²] from crush depth d [m]. */
+  knees: Array<[number, number]>;
+}
+
+export interface HullEdge {
+  /** Outward unit normal and offset: inside ⇔ n·p ≤ h. */
+  nx: number;
+  ny: number;
+  h: number;
+}
+
+export interface Structure {
+  elements: CrushElement[];
+  /** Convex hull of the undeformed outline (for contact tests). */
+  hull: HullEdge[];
+  /** Hull vertices (body frame). */
+  hullPts: Array<{ x: number; y: number }>;
+  /** Bounding radius about the CoG [m]. */
+  radius: number;
+  /** Element indices closest to each hull edge (contact look-up). */
+  buckets: number[][];
+}
+
+/** Elastic range of the outer skin / bumper system before permanent crush [m]. */
+export const ELASTIC_RANGE = 0.02;
+
+export function faceStiffness(v: VehicleParams, face: Face): { A: number; B: number } {
+  const key = face === 'left' || face === 'right' ? 'side' : face;
+  return v.stiffness?.[key] ?? { A: v.crushA, B: v.crushB };
+}
+
+const rearOverhangOf = (v: VehicleParams) => cogToRear(v) - v.lr;
+
+/** Local stiffness factor, part and knees of an element at coordinate s on a face. */
+function localLaw(v: VehicleParams, face: Face, s: number, corner: boolean): { k: number; part: StructurePart; knees: Array<[number, number]> } {
+  const W = v.width;
+  const R = v.wheelRadius ?? 0.31;
+  const B = faceStiffness(v, face).B;
+  const ht = v.track / 2;
+  if (face === 'front' || face === 'rear') {
+    const front = face === 'front';
+    const over = front ? v.frontOverhang : rearOverhangOf(v);
+    const yr = 0.3 * W; // longitudinal rails
+    const a = Math.abs(s);
+    const knees: Array<[number, number]> = [];
+    // wheel + suspension behind the outer part of the face
+    if (Math.abs(a - ht) < 0.16) knees.push([Math.max(0.1, over - R), 2.5 * B]);
+    // engine block (front) / spare-wheel well & rear cross-member (rear) between the rails
+    if (front && a < yr) knees.push([Math.max(0.25, 0.5 * over), 3 * B]);
+    // firewall / rear seat cross-member: the compartment
+    const comp = front ? (v.crumpleFront ?? 0.85 * over) : (v.crumpleRear ?? over + 0.25);
+    knees.push([comp, 3 * B]);
+    if (corner) return { k: 0.5, part: 'corner', knees };
+    if (Math.abs(a - yr) < 0.09) return { k: front ? 1.9 : 1.6, part: 'rail', knees };
+    if (a < yr) return { k: front ? 0.95 : 0.9, part: 'bumper', knees };
+    return { k: 0.55, part: 'fender', knees };
+  }
+  // sides: s = body x
+  const x = s;
+  const knees: Array<[number, number]> = [];
+  const nearAxle = Math.abs(x - v.lf) < R + 0.05 || Math.abs(x + v.lr) < R + 0.05;
+  const inCabin = x < v.lf - 0.35 && x > -v.lr + 0.25;
+  const side = v.crumpleSide ?? 0.2;
+  if (nearAxle) knees.push([Math.max(0.05, W / 2 - ht - 0.05), 2.5 * B]);
+  // seats / tunnel / floor cross-members once the door is through
+  if (inCabin) knees.push([side + 0.05, 2 * B]);
+  else knees.push([0.45, 2 * B]);
+  if (corner) return { k: 0.6, part: 'corner', knees };
+  const pillars: Array<[number, number]> = [
+    [v.lf - 0.5, 2.2], // A-pillar / door hinges
+    [v.lf - 1.35, 2.6], // B-pillar
+    [-v.lr + 0.15, 1.8], // C-pillar
+  ];
+  for (const [px, k] of pillars) if (Math.abs(x - px) < 0.09) return { k, part: 'pillar', knees };
+  if (nearAxle) return { k: 1.6, part: 'wheel', knees };
+  if (inCabin) return { k: 0.8, part: 'door', knees };
+  return { k: 0.7, part: 'quarter', knees };
+}
+
+/** Plan-view outline: rounded rectangle with larger front corners. */
+function outlinePoints(v: VehicleParams, spacing: number) {
+  const xf = cogToFront(v);
+  const xr = -cogToRear(v);
+  const hw = v.width / 2;
+  const rf = Math.min(0.34, 0.19 * v.width);
+  const rr = Math.min(0.26, 0.14 * v.width);
+  type Seg = { kind: 'line'; a: [number, number]; b: [number, number]; n: [number, number] } | { kind: 'arc'; c: [number, number]; r: number; t0: number; t1: number };
+  // counter-clockwise starting at the front centre
+  const segs: Seg[] = [
+    { kind: 'line', a: [xf, 0], b: [xf, hw - rf], n: [1, 0] },
+    { kind: 'arc', c: [xf - rf, hw - rf], r: rf, t0: 0, t1: Math.PI / 2 },
+    { kind: 'line', a: [xf - rf, hw], b: [xr + rr, hw], n: [0, 1] },
+    { kind: 'arc', c: [xr + rr, hw - rr], r: rr, t0: Math.PI / 2, t1: Math.PI },
+    { kind: 'line', a: [xr, hw - rr], b: [xr, -hw + rr], n: [-1, 0] },
+    { kind: 'arc', c: [xr + rr, -hw + rr], r: rr, t0: Math.PI, t1: 1.5 * Math.PI },
+    { kind: 'line', a: [xr + rr, -hw], b: [xf - rf, -hw], n: [0, -1] },
+    { kind: 'arc', c: [xf - rf, -hw + rf], r: rf, t0: 1.5 * Math.PI, t1: 2 * Math.PI },
+    { kind: 'line', a: [xf, -hw + rf], b: [xf, 0], n: [1, 0] },
+  ];
+  const pts: Array<{ x: number; y: number; nx: number; ny: number; w: number; corner: boolean }> = [];
+  for (const s of segs) {
+    const len = s.kind === 'line' ? Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]) : s.r * (s.t1 - s.t0);
+    const n = Math.max(1, Math.round(len / spacing));
+    const w = len / n;
+    for (let k = 0; k < n; k++) {
+      const f = (k + 0.5) / n;
+      if (s.kind === 'line') pts.push({ x: s.a[0] + (s.b[0] - s.a[0]) * f, y: s.a[1] + (s.b[1] - s.a[1]) * f, nx: s.n[0], ny: s.n[1], w, corner: false });
+      else {
+        const t = s.t0 + (s.t1 - s.t0) * f;
+        pts.push({ x: s.c[0] + s.r * Math.cos(t), y: s.c[1] + s.r * Math.sin(t), nx: Math.cos(t), ny: Math.sin(t), w, corner: true });
+      }
+    }
+  }
+  // hull: the rectangle with each corner arc replaced by 3 chords (≤ 1.2 cm inside the arc)
+  const hullPts: Array<{ x: number; y: number }> = [];
+  for (const s of segs) {
+    if (s.kind !== 'arc') continue;
+    for (let k = 0; k <= 3; k++) {
+      const t = s.t0 + ((s.t1 - s.t0) * k) / 3;
+      hullPts.push({ x: s.c[0] + s.r * Math.cos(t), y: s.c[1] + s.r * Math.sin(t) });
+    }
+  }
+  return { pts, hullPts };
+}
+
+const faceOf = (nx: number, ny: number): Face => (Math.abs(nx) >= Math.abs(ny) ? (nx > 0 ? 'front' : 'rear') : ny > 0 ? 'left' : 'right');
+
+export function buildStructure(v: VehicleParams, spacing = 0.12): Structure {
+  const { pts, hullPts } = outlinePoints(v, spacing);
+  const els: CrushElement[] = pts.map((p) => {
+    const face = faceOf(p.nx, p.ny);
+    const s = face === 'front' || face === 'rear' ? p.y : p.x;
+    const law = localLaw(v, face, s, p.corner);
+    const { A, B } = faceStiffness(v, face);
+    return { x: p.x, y: p.y, nx: p.nx, ny: p.ny, w: p.w, face, s, part: law.part, A: A * law.k, B: B * law.k, knees: law.knees.map(([d, k]) => [d, k * law.k] as [number, number]) };
+  });
+  // normalise the local factors per face so that a uniform full-face crush keeps the CRASH3 energy of the face
+  for (const face of ['front', 'rear', 'left', 'right'] as Face[]) {
+    const f = els.filter((e) => e.face === face);
+    const { A, B } = faceStiffness(v, face);
+    const wsum = f.reduce((s, e) => s + e.w, 0);
+    const kA = f.reduce((s, e) => s + e.w * e.A, 0) / (wsum * A);
+    const kB = f.reduce((s, e) => s + e.w * e.B, 0) / (wsum * B);
+    for (const e of f) {
+      e.A /= kA;
+      e.B /= kB;
+      e.knees = e.knees.map(([d, k]) => [d, k / kB]);
+    }
+  }
+  const hull: HullEdge[] = hullPts.map((a, i) => {
+    const b = hullPts[(i + 1) % hullPts.length];
+    const ex = b.x - a.x;
+    const ey = b.y - a.y;
+    const l = Math.hypot(ex, ey) || 1;
+    const nx = ey / l;
+    const ny = -ex / l;
+    return { nx, ny, h: nx * a.x + ny * a.y };
+  });
+  const buckets: number[][] = hull.map(() => []);
+  els.forEach((e, i) => {
+    let best = 0;
+    let bd = Infinity;
+    hull.forEach((h, k) => {
+      const d = Math.abs(h.nx * e.x + h.ny * e.y - h.h) - 0.5 * (h.nx * e.nx + h.ny * e.ny);
+      if (d < bd) {
+        bd = d;
+        best = k;
+      }
+    });
+    buckets[best].push(i);
+  });
+  // a hull edge without elements (short chords) borrows its neighbours'
+  buckets.forEach((b, k) => {
+    if (!b.length) buckets[k] = [...buckets[(k + hull.length - 1) % hull.length], ...buckets[(k + 1) % hull.length]];
+  });
+  const radius = Math.max(...hullPts.map((p) => Math.hypot(p.x, p.y)));
+  return { elements: els, hull, hullPts, radius, buckets };
+}
+
+/* --------------------------- force–crush law --------------------------- */
+
+/** Loading force per width f(c) [N/m]. */
+export function loadForce(e: CrushElement, c: number): number {
+  if (c <= 0) return 0;
+  if (c < ELASTIC_RANGE) return (e.A * c) / ELASTIC_RANGE;
+  let f = e.A + e.B * (c - ELASTIC_RANGE);
+  const kn = e.knees;
+  for (let j = 0; j < kn.length; j++) if (c > kn[j][0]) f += kn[j][1] * (c - kn[j][0]);
+  return f;
+}
+
+/** Loading work per width W(c) = ∫₀ᶜ f [J/m]. */
+export function loadWork(e: CrushElement, c: number): number {
+  if (c <= 0) return 0;
+  if (c < ELASTIC_RANGE) return (e.A * c * c) / (2 * ELASTIC_RANGE);
+  const p = c - ELASTIC_RANGE;
+  let W = 0.5 * e.A * ELASTIC_RANGE + e.A * p + 0.5 * e.B * p * p;
+  for (const [d, k] of e.knees) if (c > d) W += 0.5 * k * (c - d) ** 2;
+  return W;
+}
+
+/** Tangent stiffness of the loading curve [N/m²]. */
+function loadSlope(e: CrushElement, c: number): number {
+  if (c < ELASTIC_RANGE) return e.A / ELASTIC_RANGE;
+  let k = e.B;
+  for (const [d, kk] of e.knees) if (c > d) k += kk;
+  return k;
+}
+
+/**
+ * Hysteresis memory of one side of a contact column: the largest crush so far, the force there and the unloading
+ * stiffness. Unloading is linear and returns e² of the work absorbed (restitution), the rest is permanent.
+ */
+export class CrushState {
+  cm = 0;
+  fm = 0;
+  private _ku = Infinity;
+  private dirty = false;
+  constructor(
+    public el: CrushElement,
+    private e2: number,
+  ) {}
+
+  /** Unloading stiffness [N/m²] (computed when first needed after the memory grew). */
+  get ku(): number {
+    if (this.dirty) {
+      this.dirty = false;
+      const W = loadWork(this.el, this.cm);
+      this._ku = Math.max(loadSlope(this.el, this.cm), (this.fm * this.fm) / (2 * this.e2 * Math.max(W, 1e-9)));
+    }
+    return this._ku;
+  }
+
+  /** Force per width at crush c without changing the memory. */
+  force(c: number): number {
+    if (c <= 0) return 0;
+    if (c >= this.cm) return loadForce(this.el, c);
+    return Math.max(0, this.fm - this.ku * (this.cm - c));
+  }
+
+  /** Commit crush c (extends the memory when it is a new maximum); f = force at c when known. */
+  commit(c: number, f?: number): void {
+    if (c <= this.cm) return;
+    this.cm = c;
+    this.fm = f ?? loadForce(this.el, c);
+    this.dirty = true;
+  }
+
+  /** Permanent (residual) crush [m]. */
+  get permanent(): number {
+    return this.cm <= 0 ? 0 : Math.max(0, this.cm - this.fm / this.ku);
+  }
+
+  /** Work dissipated per width once fully unloaded [J/m]. */
+  get dissipated(): number {
+    return this.cm <= 0 ? 0 : loadWork(this.el, this.cm) - (this.fm * this.fm) / (2 * this.ku);
+  }
+
+  /** Change of element (the column slid along the other body): keep the crush memory. */
+  retarget(el: CrushElement): void {
+    if (el === this.el) return;
+    this.el = el;
+    if (this.cm > 0) {
+      const c = this.cm;
+      this.cm = 0;
+      this.commit(c);
+    }
+  }
+}

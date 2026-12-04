@@ -113,6 +113,8 @@ try {
   check(await page.locator('[data-testid=hero0]').innerText().then((t: string) => /km\/h/.test(t)), 'report shows speeds');
   check(await page.locator('[data-testid=safety]').isVisible(), 'report shows forces and occupant safety');
   check(/zablokowane/.test(await page.locator('[data-testid=safety1]').innerText()), 'struck wheel of P2 reported as jammed by the crush');
+  check(/szczegółowy/.test(await page.locator('[data-testid=impact-model]').innerText()), 'impact computed with the detailed structure model');
+  check(/Co się zgniotło[\s\S]*cm/i.test(await page.locator('[data-testid=safety0]').innerText()), 'crushed structural parts listed from the element crush');
   const t1 = (await state()).time;
   await page.waitForTimeout(600);
   const t2 = (await state()).time;

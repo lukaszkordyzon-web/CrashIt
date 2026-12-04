@@ -51,6 +51,11 @@ export function toVehicleParams(model: VehicleModel, extraMass = 75, damagedFace
     rollingResistance: 0.015,
     crushA: A,
     crushB: B,
+    stiffness: {
+      front: stiffnessFor(model, 'front'),
+      rear: stiffnessFor(model, 'rear'),
+      side: stiffnessFor(model, 'left'),
+    },
     damageWidth: 1.2,
     bodyType: model.body,
     wheelRadius: profile.wheelRadius,

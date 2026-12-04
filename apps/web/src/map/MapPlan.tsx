@@ -6,7 +6,7 @@ import { caseVehicleParams, damageSpec, layoutPreview, vehicleName } from '../si
 import { hasSolution, useActive, useApp } from '../store';
 import { useUi } from '../store-extra';
 import { CarTop } from '../ui-2d/CarTop';
-import { crushFieldFor, fieldFromDamage } from '../ui-3d/deformation';
+import { crushFieldFor, fieldFromDamage, fieldFromProfile } from '../ui-3d/deformation';
 import { degStr, kmhStr } from '../units';
 import { BaseLayer, CurbLayer, type ViewTx } from './BaseLayer';
 import { TILE_SOURCES } from './geo';
@@ -183,6 +183,7 @@ export function MapPlan() {
   const tracks = useMemo(() => (replay && sc && out ? [0, 1].map((i) => wheelPaths(sc.vehicles[i], out, i)) : null), [replay, sc, out]);
   const replayFields = useMemo(() => {
     if (!sc || !out) return [null, null];
+    if (out.damage?.[0].profile) return out.damage.map((d, i) => fieldFromProfile(sc.vehicles[i], d));
     if (simple && sc.layout) return sc.layout.damage.map((d, i) => fieldFromDamage(sc.vehicles[i], d));
     const S = out.impact.S;
     return [0, 1].map((i) => crushFieldFor(sc.vehicles[i], out.poi[i], out.contactPoint, i === 0 ? { x: -S.x, y: -S.y } : S, out.energy[i]));
@@ -366,7 +367,7 @@ export function MapPlan() {
               ))}
             {poses &&
               poses.map((p, i) => (
-                <CarTop key={`cur${i}`} v={sc.vehicles[i]} pose={p} color={VEH_COLORS[i]} crush={replayFields[i]} progress={crushProgress(t)} sx={sx} sy={sy} k={view.k} testId={`car${i}`} />
+                <CarTop key={`cur${i}`} v={sc.vehicles[i]} pose={p} color={VEH_COLORS[i]} crush={replayFields[i]} progress={crushProgress(t, out)} sx={sx} sy={sy} k={view.k} testId={`car${i}`} />
               ))}
             {out.status !== 'NO_CONTACT' && !simple && (
               <g>

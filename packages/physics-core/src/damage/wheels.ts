@@ -3,6 +3,7 @@ import { type Vec2, toLocal } from '../math/vec2';
 import type { DamageSpec, Face } from '../model/layout';
 import { cogToFront, cogToRear, type VehicleParams } from '../model/vehicle';
 import { type WheelConfig, wheelPositions } from '../model/wheel';
+import type { ElementCrush } from '../impact/deformable';
 
 /**
  * Damage of the running gear caused by the crush zone. A crush that reaches a wheel bends it (toe change →
@@ -26,6 +27,8 @@ export interface WheelDamage {
 export interface VehicleDamage {
   /** Damage zone with the crush depth implied by the deformation energy of this vehicle (CRASH3 inverse). */
   zone: DamageSpec;
+  /** Crush of every outline element (detailed structure model only). */
+  profile?: ElementCrush[];
   /** Angle between the impact force and the face normal [rad] (CRASH3 PDOF correction). */
   alpha: number;
   wheels: WheelDamage[];
@@ -40,37 +43,56 @@ const overlap = (a0: number, a1: number, b0: number, b1: number) => Math.max(0, 
 /** Inward unit normal of a face in the body frame. */
 const inward = (f: Face): Vec2 => (f === 'front' ? { x: -1, y: 0 } : f === 'rear' ? { x: 1, y: 0 } : f === 'left' ? { x: 0, y: -1 } : { x: 0, y: 1 });
 
-/** Wheel damage of each wheel (FL, FR, RL, RR) for a crush zone with depth `zone.depth`. */
-export function wheelDamage(v: VehicleParams, zone: DamageSpec): WheelDamage[] {
+/**
+ * Crush near a wheel: the deepest permanent crush of a face between s0 and s1 (face coordinate), the share of that
+ * range that is crushed and which end of the range is pushed in more (+1: the s1 end).
+ */
+export type CrushProbe = (face: Face, s0: number, s1: number) => { depth: number; frac: number; bias: number };
+
+/** Wheel damage of each wheel (FL, FR, RL, RR) from the crush around it. */
+export function wheelDamageFrom(v: VehicleParams, probe: CrushProbe): WheelDamage[] {
   const R = v.wheelRadius ?? 0.31;
+  return wheelPositions(v).map(({ a, b }) => {
+    const cands: Array<{ p: number; frac: number; jamAt: number; toeDir: number }> = [];
+    const fb = a > 0 ? 'front' : 'rear';
+    const c = probe(fb, b - TYRE_W / 2, b + TYRE_W / 2);
+    if (c.depth > 0) {
+      const p = fb === 'front' ? c.depth - (v.frontOverhang - R) : c.depth - (cogToRear(v) - v.lr - R);
+      // pushed back: toe-out (front) / pushed forward: toe-in (rear)
+      cands.push({ p, frac: c.frac, jamAt: R, toeDir: fb === 'front' ? Math.sign(b) : -Math.sign(b) });
+    }
+    const side: Face = b > 0 ? 'left' : 'right';
+    const cs = probe(side, a - R, a + R);
+    if (cs.depth > 0) {
+      const push = side === 'left' ? -1 : 1; // inward y
+      // the end of the wheel nearer the impact centre is pushed in more; jammed when driven ~18 cm inboard
+      cands.push({ p: cs.depth - (v.width / 2 - (Math.abs(b) + TYRE_W / 2)), frac: cs.frac, jamAt: 0.18, toeDir: (cs.bias >= 0 ? 1 : -1) * push });
+    }
+    let best = OK;
+    let worst = -Infinity;
+    for (const k of cands) {
+      if (k.frac < 0.15 || k.p <= 0.02) continue;
+      const r = Math.min(1, k.p / k.jamAt);
+      if (r <= worst) continue;
+      worst = r;
+      best =
+        k.p >= k.jamAt
+          ? { state: 'jammed', toe: k.toeDir * 20 * DEG, camber: -Math.sign(b) * 8 * DEG, intrusion: k.p, drag: 1 }
+          : { state: 'bent', toe: k.toeDir * r * 18 * DEG * Math.min(1, k.frac * 1.5), camber: -Math.sign(b) * r * 6 * DEG, intrusion: k.p, drag: 0.12 + 0.5 * r };
+    }
+    return best;
+  });
+}
+
+/** Wheel damage of each wheel (FL, FR, RL, RR) for a crush zone with uniform depth `zone.depth`. */
+export function wheelDamage(v: VehicleParams, zone: DamageSpec): WheelDamage[] {
   const C = Math.max(0, zone.depth);
   const z0 = zone.center - zone.width / 2;
   const z1 = zone.center + zone.width / 2;
-  return wheelPositions(v).map(({ a, b }) => {
-    let p = 0;
-    let frac = 0;
-    let jamAt = R;
-    let toeDir = 0;
-    if (zone.face === 'front' && a > 0) {
-      frac = overlap(z0, z1, b - TYRE_W / 2, b + TYRE_W / 2) / TYRE_W;
-      p = C - (v.frontOverhang - R);
-      toeDir = Math.sign(b); // wheel pushed back: toe-out
-    } else if (zone.face === 'rear' && a < 0) {
-      frac = overlap(z0, z1, b - TYRE_W / 2, b + TYRE_W / 2) / TYRE_W;
-      p = C - (cogToRear(v) - v.lr - R);
-      toeDir = -Math.sign(b); // pushed forward: toe-in
-    } else if ((zone.face === 'left' && b > 0) || (zone.face === 'right' && b < 0)) {
-      frac = overlap(z0, z1, a - R, a + R) / (2 * R);
-      p = C - (v.width / 2 - (Math.abs(b) + TYRE_W / 2));
-      jamAt = 0.18; // wheel driven ~18 cm inboard: control arm / knuckle broken
-      // the side of the wheel nearer the impact centre is pushed in more
-      const push = zone.face === 'left' ? -1 : 1; // inward y
-      toeDir = (zone.center > a ? 1 : -1) * push;
-    }
-    if (frac < 0.15 || p <= 0.02) return OK;
-    const r = Math.min(1, p / jamAt);
-    if (p >= jamAt) return { state: 'jammed', toe: toeDir * 20 * DEG, camber: -Math.sign(b) * 8 * DEG, intrusion: p, drag: 1 };
-    return { state: 'bent', toe: toeDir * r * 18 * DEG * Math.min(1, frac * 1.5), camber: -Math.sign(b) * r * 6 * DEG, intrusion: p, drag: 0.12 + 0.5 * r };
+  return wheelDamageFrom(v, (face, s0, s1) => {
+    if (face !== zone.face) return { depth: 0, frac: 0, bias: 0 };
+    const frac = overlap(z0, z1, s0, s1) / (s1 - s0);
+    return { depth: frac > 0 ? C : 0, frac, bias: zone.center - (s0 + s1) / 2 };
   });
 }
 
@@ -109,4 +131,39 @@ export function vehicleDamage(v: VehicleParams, zone: { face: Face; center: numb
   const depth = uniformCrushFromEnergy(energy, zone.width, v.crushA, v.crushB, alpha);
   const full: DamageSpec = { ...zone, depth };
   return { zone: full, alpha, wheels: wheelDamage(v, full) };
+}
+
+/**
+ * Damage from the crush of every outline element (detailed model): the zone is the most crushed face (centre and
+ * width of the crushed part, depth = mean crush over it); wheels from the actual crush next to each wheel.
+ */
+export function damageFromProfile(v: VehicleParams, profile: ElementCrush[], force: Vec2, psi: number): VehicleDamage {
+  const faces: Face[] = ['front', 'rear', 'left', 'right'];
+  const area = faces.map((f) => profile.reduce((s, e) => s + (e.face === f ? e.crush * e.w : 0), 0));
+  const face = faces[area.indexOf(Math.max(...area))];
+  const hit = profile.filter((e) => e.face === face && e.crush > 0.02);
+  let zone: DamageSpec;
+  if (!hit.length) zone = { face, center: 0, width: 0.2, depth: 0 };
+  else {
+    const lo = Math.min(...hit.map((e) => e.s - e.w / 2));
+    const hi = Math.max(...hit.map((e) => e.s + e.w / 2));
+    const a = hit.reduce((s, e) => s + e.crush * e.w, 0);
+    const center = hit.reduce((s, e) => s + e.s * e.crush * e.w, 0) / a;
+    const width = Math.max(0.2, hi - lo);
+    zone = { face, center, width, depth: a / width };
+  }
+  const f = toLocal(force, psi);
+  const n = inward(face);
+  const fl = Math.hypot(f.x, f.y) || 1;
+  const alpha = Math.acos(Math.max(-1, Math.min(1, (f.x * n.x + f.y * n.y) / fl)));
+  const wheels = wheelDamageFrom(v, (fc, s0, s1) => {
+    const els = profile.filter((e) => e.face === fc && e.s + e.w / 2 > s0 && e.s - e.w / 2 < s1);
+    if (!els.length) return { depth: 0, frac: 0, bias: 0 };
+    const depth = Math.max(...els.map((e) => e.crush));
+    const frac = els.filter((e) => e.crush > 0.02).length / els.length;
+    const mid = (s0 + s1) / 2;
+    const bias = els.reduce((s, e) => s + (e.s - mid) * e.crush, 0);
+    return { depth, frac, bias };
+  });
+  return { zone, alpha, wheels, profile };
 }

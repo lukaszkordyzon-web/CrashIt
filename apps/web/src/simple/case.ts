@@ -283,7 +283,8 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
       ees: ees.map((e) => ({ value: e, sigma: Math.max(2, 0.3 * e) })) as Scenario['evidence']['ees'],
       pdof: [null, null],
     },
-    sim: { dt: 0.004, tMax: 15 },
+    // detailed structure model: crush, force history and wheel damage come from the deformable outlines
+    sim: { dt: 0.004, tMax: 15, impactModel: 'deformable' },
   };
   const curbs = caseCurbs(c);
   if (curbs.length) sc.curbs = curbs;

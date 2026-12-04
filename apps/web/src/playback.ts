@@ -1,9 +1,12 @@
-import { groundHeight, type Pose, preImpactStates, type Scenario, type SimOutcome, wheelPositions, type VehicleParams } from '@crashit/physics-core';
+import { groundHeight, type Pose, type RigidState, type Scenario, type SimOutcome, wheelPositions, type VehicleParams } from '@crashit/physics-core';
+
+/** States at the start of the impact (first contact for the detailed model, the POI for the impulse model). */
+const preStates = (o: SimOutcome): [RigidState, RigidState] => o.impact.pre;
 
 /** Poses of both vehicles at replay time t (t < 0: straight-line approach with pre-impact velocity). */
 export function posesAt(sc: Scenario, o: SimOutcome, t: number): [Pose, Pose] {
   if (t < 0 || !o.post?.trajectory?.length) {
-    const pre = preImpactStates(sc, sc.values);
+    const pre = preStates(o);
     const tt = Math.min(t, 0);
     return pre.map((s) => ({ x: s.x + s.vx * tt, y: s.y + s.vy * tt, psi: s.psi + s.omega * tt })) as [Pose, Pose];
   }
@@ -31,7 +34,7 @@ const sampleToPose = (s: number[]): Pose => ({ x: s[0], y: s[1], psi: s[2] });
 /** Speed (m/s) of vehicle i at time t. */
 export function speedAt(sc: Scenario, o: SimOutcome, t: number, i: number): number {
   if (t < 0 || !o.post?.trajectory?.length) {
-    const s = preImpactStates(sc, sc.values)[i];
+    const s = preStates(o)[i];
     return Math.hypot(s.vx, s.vy);
   }
   const tr = o.post.trajectory;
@@ -60,11 +63,26 @@ export const toWorld = (p: Pose, lx: number, ly: number) => {
 };
 
 /**
- * Visual crush progress at replay time t: the impulse model has no duration, so the deformation is grown during
- * the last instants of approach (bodies engage) and is complete at the moment of impact.
+ * Visual crush progress at replay time t. Detailed model: the share of the deformation energy absorbed by then
+ * (the crush grows during the contact phase, t = 0 is the first contact). Impulse model: it has no duration, so the
+ * deformation is grown during the last instants of approach and is complete at the moment of impact.
  */
 export const CRUSH_ENGAGE = 0.05;
-export const crushProgress = (t: number) => Math.max(0, Math.min(1, (t + CRUSH_ENGAGE) / CRUSH_ENGAGE));
+export function crushProgress(t: number, o?: SimOutcome | null): number {
+  const d = o?.detail;
+  if (d && d.samples.length) {
+    if (t <= 0) return 0;
+    if (t >= d.duration) return 1;
+    const smp = d.samples;
+    const k = Math.min(smp.length - 1, Math.floor(t / d.sampleDt));
+    let emax = 0;
+    for (const q of smp) emax = Math.max(emax, q.E);
+    let e = 0;
+    for (let j = 0; j <= k; j++) e = Math.max(e, smp[j].E);
+    return emax > 0 ? e / emax : 1;
+  }
+  return Math.max(0, Math.min(1, (t + CRUSH_ENGAGE) / CRUSH_ENGAGE));
+}
 
 /* ------------------------------ suspension ------------------------------ */
 
@@ -100,7 +118,7 @@ export function suspensionTrack(sc: Scenario, o: SimOutcome, i: number, tStart: 
   const n = Math.max(2, Math.ceil((tEnd - tStart) / dt) + 1);
   const out = { z: new Float32Array(n), pitch: new Float32Array(n), roll: new Float32Array(n), w: new Float32Array(4 * n) };
   const g = 9.81;
-  const pre = preImpactStates(sc, sc.values)[i];
+  const pre = preStates(o)[i];
   const post = o.impact.post?.[i];
   // body-frame velocity change at impact
   let du = 0;

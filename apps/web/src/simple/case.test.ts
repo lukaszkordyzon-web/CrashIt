@@ -51,7 +51,7 @@ describe('simple case → scenario', () => {
       expect(DEMO_TRUTH[key]).toBeGreaterThan(m.q05 - 1);
       expect(DEMO_TRUTH[key]).toBeLessThan(m.q95 + 1);
     }
-  });
+  }, 240_000); // ≈ 9000 runs of the detailed structure model
 });
 
 describe('geo', () => {

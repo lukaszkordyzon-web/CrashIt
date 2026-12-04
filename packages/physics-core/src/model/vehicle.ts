@@ -42,6 +42,8 @@ export interface VehicleParams {
   crumpleFront?: number;
   crumpleRear?: number;
   crumpleSide?: number;
+  /** CRASH3 stiffness of each face [A N/m, B N/m²] for the detailed structure model; crushA/B when absent. */
+  stiffness?: Partial<Record<'front' | 'rear' | 'side', { A: number; B: number }>>;
 }
 
 export const wheelbase = (v: VehicleParams): number => v.lf + v.lr;

@@ -4,7 +4,8 @@ import { type ImpactResult, type RigidState, solveImpact } from '../impact/kudli
 import type { Vec2 } from '../math/vec2';
 import type { ParamValues, Pose, Scenario } from '../model/scenario';
 import { layoutGeometry } from '../model/layout';
-import { applyWheelDamage, type VehicleDamage, vehicleDamage, zoneFromImpact } from '../damage/wheels';
+import { applyWheelDamage, damageFromProfile, type VehicleDamage, vehicleDamage, zoneFromImpact } from '../damage/wheels';
+import { type DeformableResult, simulateDeformable } from '../impact/deformable';
 
 export type SimStatus = 'OK' | 'NO_CONTACT' | 'JAM' | 'NOT_STOPPED';
 
@@ -31,6 +32,11 @@ export interface SimOutcome {
   ees: [number, number];
   /** Crush depth implied by the energy and the resulting wheel damage (null without contact). */
   damage: [VehicleDamage, VehicleDamage] | null;
+  /**
+   * Detailed structure model only: the time history of the impact, the crush of every outline element and the
+   * absorbed energy. Replay time 0 is the first contact; the post-impact trajectory then includes the contact phase.
+   */
+  detail?: Omit<DeformableResult, 'trajectory' | 'impact'>;
 }
 
 /** Impact configuration (POI poses + contact) for given parameters — from the layout if present. */
@@ -66,24 +72,30 @@ export function contactGeometry(sc: Scenario, pv: ParamValues): { point: Vec2; a
   return { point: g.point, angle: g.angle };
 }
 
-/** Full forward model: impact (Kudlich–Slibar) → post-impact motion (RK4) → rest poses. */
+/** Full forward model: impact (Kudlich–Slibar impulse or detailed deformable structures) → post-impact motion (RK4) → rest poses. */
 export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): SimOutcome {
   const [v1, v2] = sc.vehicles;
   const pre = preImpactStates(sc, pv);
   const cg = impactGeometry(sc, pv);
-  const impact = solveImpact(
-    { mass: v1.mass, Iz: v1.Iz, state: pre[0] },
-    { mass: v2.mass, Iz: v2.Iz, state: pre[1] },
-    { point: cg.point, angle: cg.angle, e: pv.e, muC: pv.muC },
-  );
+  const detailed = sc.sim.impactModel === 'deformable';
+  const def = detailed ? simulateDeformable(sc.vehicles, pre, { e: pv.e, muC: pv.muC, recordDt: opts.recordDt, dt: sc.sim.impactDt }) : null;
+  const impact = def
+    ? def.impact
+    : solveImpact(
+        { mass: v1.mass, Iz: v1.Iz, state: pre[0] },
+        { mass: v2.mass, Iz: v2.Iz, state: pre[1] },
+        { point: cg.point, angle: cg.angle, e: pv.e, muC: pv.muC },
+      );
+  const contactPoint = def ? { x: impact.pre[0].x + impact.r1.x, y: impact.pre[0].y + impact.r1.y } : cg.point;
+  const contactAngle = def ? Math.atan2(impact.t.y, impact.t.x) : cg.angle;
 
   const restAtPoi: [Pose, Pose] = [{ ...cg.poi[0] }, { ...cg.poi[1] }];
-  if (impact.status === 'NO_CONTACT') {
+  if (impact.status === 'NO_CONTACT' || (detailed && !def)) {
     return {
       status: 'NO_CONTACT',
-      impact,
-      contactPoint: cg.point,
-      contactAngle: cg.angle,
+      impact: def ? impact : { ...impact, status: 'NO_CONTACT' },
+      contactPoint,
+      contactAngle,
       poi: cg.poi,
       post: null,
       rest: restAtPoi,
@@ -93,11 +105,9 @@ export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): 
     };
   }
 
-  const energy = splitEnergy(
-    Math.max(0, impact.eDef),
-    v1.crushB * v1.damageWidth,
-    v2.crushB * v2.damageWidth,
-  );
+  const energy: [number, number] = def
+    ? def.energy
+    : splitEnergy(Math.max(0, impact.eDef), v1.crushB * v1.damageWidth, v2.crushB * v2.damageWidth);
   const ees: [number, number] = [eesFromEnergy(energy[0], v1.mass), eesFromEnergy(energy[1], v2.mass)];
 
   const init = impact.post.map((st) => {
@@ -105,11 +115,12 @@ export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): 
     return [st.x, st.y, st.psi, u, v, st.omega];
   }) as [number[], number[]];
 
-  // crush depth from each vehicle's deformation energy → wheels reached by the crush are bent or jammed
+  // crush of each vehicle → wheels reached by the crush are bent or jammed
   const S = impact.S;
   const forces = [{ x: -S.x, y: -S.y }, S];
   const damage = [0, 1].map((i) => {
     const v = sc.vehicles[i];
+    if (def) return damageFromProfile(v, def.profile[i], forces[i], impact.pre[i].psi);
     const zone = sc.layout ? sc.layout.damage[i] : zoneFromImpact(v, cg.poi[i], cg.point, forces[i]);
     return vehicleDamage(v, { face: zone.face, center: zone.center, width: zone.width }, energy[i], forces[i], cg.poi[i].psi);
   }) as [VehicleDamage, VehicleDamage];
@@ -123,6 +134,11 @@ export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): 
     contact: { e: pv.e, muC: pv.muC },
     curbs: sc.curbs,
   });
+  if (def && post.trajectory && def.trajectory.length) {
+    // replay: contact phase first, then the post-impact motion shifted by its length
+    const tc = def.trajectory[def.trajectory.length - 1].t;
+    post.trajectory = [...def.trajectory.slice(0, -1), ...post.trajectory.map((q) => ({ t: q.t + tc, s: q.s }))];
+  }
 
   const rest: [Pose, Pose] = [
     { x: post.final[0][0], y: post.final[0][1], psi: post.final[0][2] },
@@ -133,5 +149,10 @@ export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): 
   if (impact.status === 'JAM') status = 'JAM';
   else if (post.status === 'NOT_STOPPED') status = 'NOT_STOPPED';
 
-  return { status, impact, contactPoint: cg.point, contactAngle: cg.angle, poi: cg.poi, post, rest, energy, ees, damage };
+  let detail: SimOutcome['detail'];
+  if (def) {
+    const { trajectory: _t, impact: _i, ...rest2 } = def;
+    detail = rest2;
+  }
+  return { status, impact, contactPoint, contactAngle, poi: cg.poi, post, rest, energy, ees, damage, detail };
 }

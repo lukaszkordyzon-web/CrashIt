@@ -1,4 +1,4 @@
-import { assessSafety, type ImpactKind, type IntrusionRating, pdofToClock, type Scenario, type SimOutcome, type WheelDamage } from '@crashit/physics-core';
+import { assessSafety, type ElementCrush, type ImpactKind, type IntrusionRating, type OccupantLoads, pdofToClock, type Scenario, type SimOutcome, type VehicleParams, type WheelDamage } from '@crashit/physics-core';
 import { useMemo, useState } from 'react';
 import { VEH_COLORS } from '../colors';
 
@@ -25,6 +25,79 @@ function wheelText(w: WheelDamage): string {
   if (w.state === 'jammed') return `zablokowane — wciśnięte o ${cm(w.intrusion)} (uszkodzone zawieszenie)`;
   const dir = w.toe > 0 ? 'w lewo' : 'w prawo';
   return `wygięte — skręcone o ok. ${deg(w.toe)}° ${dir}, trze i hamuje`;
+}
+
+const SIDE_M: Record<string, [string, string]> = { left: ['lewy', 'lewa'], right: ['prawy', 'prawa'] };
+
+/** Crushed structural parts of one vehicle (detailed model), deepest first. */
+export function crushedParts(v: VehicleParams, profile: ElementCrush[]): Array<{ name: string; depth: number }> {
+  const best = new Map<string, number>();
+  for (const e of profile) {
+    if (e.crush < 0.03) continue;
+    const lr = e.face === 'front' || e.face === 'rear' ? (e.s >= 0 ? 'left' : 'right') : e.face;
+    const [m, f] = SIDE_M[lr];
+    const where = e.face === 'front' ? 'przód' : e.face === 'rear' ? 'tył' : e.face === 'left' ? 'lewy bok' : 'prawy bok';
+    let name: string;
+    switch (e.part) {
+      case 'bumper':
+        name = `${where}: belka zderzaka`;
+        break;
+      case 'rail':
+        name = `${where}: podłużnica ${f}`;
+        break;
+      case 'fender':
+        name = `${where}: błotnik ${m}`;
+        break;
+      case 'corner':
+        name = `${where}: narożnik ${m}`;
+        break;
+      case 'pillar':
+        name = `${where}: słupek ${Math.abs(e.s - (v.lf - 0.5)) < 0.2 ? 'A' : Math.abs(e.s - (v.lf - 1.35)) < 0.2 ? 'B' : 'C'}`;
+        break;
+      case 'wheel':
+        name = `${where}: nadkole ${e.s > 0 ? 'przednie' : 'tylne'}`;
+        break;
+      case 'door':
+        name = `${where}: drzwi ${e.s > v.lf - 1.35 ? 'przednie' : 'tylne'}`;
+        break;
+      default:
+        name = `${where}: błotnik ${e.s > 0 ? 'przedni' : 'tylny'}`;
+    }
+    best.set(name, Math.max(best.get(name) ?? 0, e.crush));
+  }
+  return [...best.entries()].map(([name, depth]) => ({ name, depth })).sort((a, b) => b.depth - a.depth);
+}
+
+function OccupantRows({ o, kind }: { o: OccupantLoads; kind: ImpactKind }) {
+  const g = (a: number) => `${Math.round(a / G)} g`;
+  return (
+    <>
+      {(kind === 'frontal' || kind === 'rear') && (
+        <tr>
+          <td title="najwyższa średnia z 3 ms przyspieszenia klatki piersiowej od pasa i poduszki; limit homologacyjny FMVSS 208: 60 g">klatka piersiowa (3 ms)</td>
+          <td className={o.chest3ms > 60 * G ? 'warn' : ''}>{g(o.chest3ms)}</td>
+        </tr>
+      )}
+      {kind === 'frontal' && (
+        <tr>
+          <td title="przemieszczenie tułowia do przodu względem fotela (luz pasa, wydłużenie pasa, ugięcie poduszki)">przemieszczenie tułowia</td>
+          <td className={o.wheelContact ? 'warn' : ''}>
+            {cm(Math.max(0, o.excursion))}
+            {o.wheelContact ? ' — poduszka dobita, uderzenie w kierownicę' : ''}
+          </td>
+        </tr>
+      )}
+      {kind === 'near-side' && (
+        <tr>
+          <td title="prędkość, z jaką wnętrze drzwi uderza w bark kierowcy (luz ok. 14 cm zmniejszony przez wgniecenie drzwi)">uderzenie drzwi w kierowcę</td>
+          <td className={(o.doorSpeed ?? 0) * 3.6 > 25 ? 'warn' : ''}>
+            {o.doorSpeed !== null ? `${Math.round(o.doorSpeed * 3.6)} km/h po ${Math.round((o.doorTime ?? 0) * 1000)} ms` : 'brak kontaktu'}
+            <span className="muted"> (wgniecenie drzwi {cm(o.doorIntrusion)})</span>
+          </td>
+        </tr>
+      )}
+    </>
+  );
 }
 
 /** Contact force and the deceleration of both vehicles over the impact (one axis: acceleration in g). */
@@ -131,12 +204,17 @@ function PulseChart({ pulse, names }: { pulse: ReturnType<typeof assessSafety>['
  * (compartment intrusion, occupant loads, indicative injury risk).
  */
 export function SafetyPanel({ sc, out, names }: { sc: Scenario; out: SimOutcome; names: string[] }) {
-  const res = useMemo(() => (out.damage && out.status !== 'NO_CONTACT' ? assessSafety(sc.vehicles, out.impact, out.damage, sc.values.e) : null), [sc, out]);
+  const res = useMemo(() => (out.damage && out.status !== 'NO_CONTACT' ? assessSafety(sc.vehicles, out.impact, out.damage, sc.values.e, out.detail) : null), [sc, out]);
   if (!res || !out.damage) return null;
   const { pulse, vehicles: vs } = res;
   return (
     <section className="safety" data-testid="safety">
-      <h3>Siły i bezpieczeństwo pasażerów</h3>
+      <h3>
+        Siły i bezpieczeństwo pasażerów{' '}
+        <span className={`badge ${pulse.source === 'structure' ? 'badge-detail' : ''}`} data-testid="impact-model">
+          {pulse.source === 'structure' ? 'model szczegółowy konstrukcji' : 'model impulsowy (szacunek)'}
+        </span>
+      </h3>
       <p className="muted small">
         Zderzenie trwało ok. <b>{(pulse.duration * 1000).toFixed(0)} ms</b>. Siła między pojazdami narastała do ok. <b>{(pulse.peakForce / 1000).toFixed(0)} kN</b> (średnio{' '}
         {(pulse.meanForce / 1000).toFixed(0)} kN) — to ciężar ok. {Math.round(pulse.peakForce / G / 1000)} t. Na oba auta działała ta sama siła, ale lżejsze doznało większego przeciążenia.
@@ -192,9 +270,29 @@ export function SafetyPanel({ sc, out, names }: { sc: Scenario; out: SimOutcome;
                   </tr>
                 </tbody>
               </table>
+              <div className="subhead">Kierowca w pasach, z poduszką</div>
+              <table className="tbl compact">
+                <tbody>
+                  <OccupantRows o={x.occupant} kind={x.kind} />
+                </tbody>
+              </table>
               <div className={`status ${riskCls(x.risk)}`}>
                 Ryzyko poważnych obrażeń kierowcy (MAIS 3+, pas zapięty): <b>ok. {Math.round(x.risk * 100)}%</b>
               </div>
+              {out.damage![i].profile && (
+                <>
+                  <div className="subhead">Co się zgniotło</div>
+                  <ul className="parts">
+                    {crushedParts(sc.vehicles[i], out.damage![i].profile!)
+                      .slice(0, 5)
+                      .map((p) => (
+                        <li key={p.name}>
+                          {p.name} <b>{cm(p.depth)}</b>
+                        </li>
+                      ))}
+                  </ul>
+                </>
+              )}
               <div className="subhead">Koła po zderzeniu</div>
               {wheels.length ? (
                 <ul className="wheels">
@@ -212,8 +310,11 @@ export function SafetyPanel({ sc, out, names }: { sc: Scenario; out: SimOutcome;
         })}
       </div>
       <p className="disclaimer">
-        Czas trwania i siła zderzenia wynikają z głębokości zgniotu obu aut (model sprężysto-plastyczny); THIV i ASI liczone w miejscu kierowcy jak w badaniach barier drogowych (EN 1317). Ryzyko obrażeń
-        to orientacyjne krzywe z badań wypadków dla kierowcy w zapiętych pasach — nie uwzględniają poduszek powietrznych, wieku ani pozycji osób. Strefy zgniotu przyjęto z typowych proporcji nadwozia.
+        {pulse.source === 'structure'
+          ? 'Przebieg siły, zgniot każdego fragmentu nadwozia i przeciążenia pochodzą z modelu szczegółowego: obrys auta podzielony na ok. 100 elementów zgniotu o sztywności zależnej od tego, co jest za poszyciem (podłużnice, silnik, koła, słupki, progi), z odkształceniem plastycznym i sprężystym powrotem. '
+          : 'Czas trwania i siła zderzenia wynikają z głębokości zgniotu obu aut (model sprężysto-plastyczny). '}
+        THIV i ASI liczone w miejscu kierowcy jak w badaniach barier drogowych (EN 1317). Kierowca to model jednowymiarowy z typowym pasem (napinacz, ogranicznik 4,5 kN) i poduszką — orientacyjnie, bez manekina.
+        Ryzyko obrażeń to orientacyjne krzywe z badań wypadków dla kierowcy w zapiętych pasach — nie uwzględniają wieku ani pozycji osób. Strefy zgniotu przyjęto z typowych proporcji nadwozia.
       </p>
     </section>
   );

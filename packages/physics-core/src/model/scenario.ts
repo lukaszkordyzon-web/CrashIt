@@ -106,8 +106,13 @@ export interface Scenario {
   /** Unknowns for the inverse solver. */
   unknowns: ParamSpec[];
   evidence: Evidence;
-  /** wheelDamage: crush reaching a wheel bends / jams it after the impact (default on). */
-  sim: { dt: number; tMax: number; wheelDamage?: boolean };
+  /**
+   * wheelDamage: crush reaching a wheel bends / jams it after the impact (default on).
+   * impactModel: 'impulse' — instantaneous Kudlich–Slibar impulse of two rigid bodies (fast, default);
+   * 'deformable' — time-domain impact of two bodies with deformable outlines (structure model, ≈ 2× the run time).
+   * impactDt: time step of the deformable impact [s] (default 4e-4).
+   */
+  sim: { dt: number; tMax: number; wheelDamage?: boolean; impactModel?: 'impulse' | 'deformable'; impactDt?: number };
   /** Kerbs on the scene (raised pavement / verges). */
   curbs?: Curb[];
   /** Ground truth (only for synthetic/twin scenarios). */

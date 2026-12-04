@@ -11,7 +11,7 @@ import { caseVehicleParams, damageSpec, type SimpleCase } from '../simple/case';
 import { getActive, hasSolution, PRE_IMPACT_T, useActive, useApp } from '../store';
 import { useCustomModel } from './customModel';
 import { buildCarGeometry } from './carShape';
-import { computeDisplacements, type CrushField, crushFieldFor, fieldFromDamage } from './deformation';
+import { computeDisplacements, type CrushField, crushFieldFor, fieldFromDamage, fieldFromProfile } from './deformation';
 
 
 interface Part {
@@ -29,6 +29,8 @@ interface CarSpec {
   model3d?: { key: string; flip: boolean };
   /** Wheels bent / jammed by the crush (replay only). */
   wheelDmg?: WheelDamage[];
+  /** Outcome being replayed (crush grows with the contact phase of the detailed model). */
+  outcome?: SimOutcome;
 }
 
 /** Physically based materials shared by all procedural cars (paint is per car). */
@@ -100,7 +102,7 @@ function Car({ spec, index, tStart }: { spec: CarSpec; index: number; tStart: nu
       body.current.rotation.set(att.roll, att.pitch, 0, 'YXZ');
       wheels.current.forEach((w, j) => w && (w.position.z = geo.wheels[j].r + att.wheelZ[j]));
     }
-    const progress = spec.staticPose ? 1 : crushProgress(st.time);
+    const progress = spec.staticPose ? 1 : crushProgress(st.time, spec.outcome);
     if (spec.wheelDmg)
       wheels.current.forEach((w, j) => {
         const d = spec.wheelDmg![j];
@@ -586,13 +588,15 @@ export function Scene3D() {
       const { scenario: sc, outcome: out } = active;
       return [0, 1].map((i) => {
         let field: CrushField | null = null;
-        if (sc.layout) field = fieldFromDamage(sc.vehicles[i], sc.layout.damage[i]);
+        const dmg = out.damage?.[i];
+        if (dmg?.profile) field = fieldFromProfile(sc.vehicles[i], dmg);
+        else if (sc.layout) field = fieldFromDamage(sc.vehicles[i], sc.layout.damage[i]);
         else if (out.status !== 'NO_CONTACT') {
           const S = out.impact.S;
           field = crushFieldFor(sc.vehicles[i], out.poi[i], out.contactPoint, i === 0 ? { x: -S.x, y: -S.y } : S, out.energy[i]);
         }
         const cv = simple ? c.vehicles[i] : undefined;
-        return { v: sc.vehicles[i], field, staticPose: null, paint: paintOf(cv?.paint, i), model3d: cv?.model3d, wheelDmg: out.damage?.[i].wheels };
+        return { v: sc.vehicles[i], field, staticPose: null, paint: paintOf(cv?.paint, i), model3d: cv?.model3d, wheelDmg: out.damage?.[i].wheels, outcome: out };
       });
     }
     return c.vehicles.map((cv, i) => {

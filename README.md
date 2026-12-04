@@ -25,6 +25,27 @@ Sprawa zapisuje się automatycznie w przeglądarce (localStorage) i do pliku JSO
 **Ekspert** — pełny dostęp do scenariusza wygenerowanego z kreatora (lub scenariuszy referencyjnych):
 niewiadome i zakresy, σ dowodów, koła, geometria, zbieżność CEM, rozkłady a posteriori, korelacje, bilans energii.
 
+### Model szczegółowy zderzenia (konstrukcje odkształcalne)
+
+Domyślny w trybie prostym; w trybie eksperta do wyboru (Geometria → Model zderzenia). Zamiast chwilowej wymiany pędu
+dwóch brył sztywnych zderzenie jest liczone **w czasie** (krok 0,4 ms) od pierwszego styku obrysów do rozdzielenia:
+
+- **obrys każdego auta = ok. 100 elementów zgniotu** (co ~12 cm, zaokrąglone narożniki) z własnym prawem siła–zgniot
+  f(c) = A + B·c (CRASH3 danej ściany, osobno przód / tył / bok z bazy pojazdów), skalowanym tym, co jest za poszyciem:
+  podłużnice (×1,9), belka zderzaka, błotniki i narożniki (miękkie), słupki A/B/C, drzwi, nadkola;
+- **progi sztywności w głąb**: blok silnika (od ~½ zwisu przedniego), koło i zawieszenie (gdy zgniot dojdzie do opony),
+  ściana grodziowa / poprzeczki podłogi i foteli (koniec strefy kontrolowanego zgniotu) — współczynniki znormalizowane
+  tak, by równomierny zgniot całej ściany dawał energię CRASH3;
+- **kontakt**: każdy element jednego auta, który wszedł w obrys drugiego, tworzy kolumnę zgniotu wzdłuż normalnej ściany,
+  przez którą wszedł; jej długość dzielą dwie konstrukcje połączone szeregowo (równe siły) — o tym, które auto zgniecie się
+  bardziej, decyduje lokalna sztywność (np. przód w drzwi, podłużnica w słupek B);
+- **histereza plastyczna**: odciążenie liniowe oddaje e² pochłoniętej pracy (restytucja), reszta to trwały zgniot;
+  tarcie karoserii μc; siły równe i przeciwne w punkcie styku frontów zgniotu → zachowany pęd i kręt (sprawdzane w testach);
+- **wynik**: Δv, Δω, PDOF i energia jak w modelu impulsowym (zderzenie centralne daje ten sam wynik ±2%) oraz przebieg siły
+  i przeciążeń w czasie, trwały i dynamiczny zgniot każdego elementu, energia pochłonięta przez każde auto,
+  uszkodzenia kół z rzeczywistego zgniotu przy kole; w odtworzeniu auta wchodzą w siebie i zgniatają się w trakcie kontaktu;
+- koszt: ~5 ms na zderzenie (całość symulacji ok. 2× dłużej niż model impulsowy).
+
 ### Fizyka ruchu po zderzeniu
 
 - opony: liniowa sztywność znoszenia + koło Kamma, tryby toczenia / hamowania (ABS) / blokady;
@@ -39,10 +60,15 @@ niewiadome i zakresy, σ dowodów, koła, geometria, zbieżność CEM, rozkłady
 
 ### Siły i bezpieczeństwo pasażerów
 
-- **impuls zderzenia → przebieg siły w czasie**: kontakt jako sprężyna ściskana o łączny zgniot obu aut
-  (t_c = π·C/2u_n, F_max = m_eff·u_n²/C, odbicie e·t_c) — czas trwania, siła szczytowa i średnia, przeciążenie obu aut;
+- **przebieg siły w czasie**: z modelu szczegółowego wprost; w modelu impulsowym szacowany — kontakt jako sprężyna
+  ściskana o łączny zgniot obu aut (t_c = π·C/2u_n, F_max = m_eff·u_n²/C, odbicie e·t_c) — czas trwania, siła szczytowa
+  i średnia, przeciążenie obu aut;
+- **co się zgniotło**: lista elementów konstrukcji (podłużnica, belka zderzaka, słupek B, drzwi…) z głębokością zgniotu;
 - **przestrzeń pasażerska**: zgniot vs długość strefy kontrolowanego zgniotu (przód, tył, drzwi + słupek B) → intruzja kabiny;
 - **obciążenie kierowcy** w miejscu siedzenia: THIV i ASI (jak w EN 1317), z uwzględnieniem obrotu auta;
+- **kierowca w pasach z poduszką** (model 1-D: luz po napinaczu, pas z ogranicznikiem 4,5 kN, poduszka z odpowietrzeniem):
+  przyspieszenie klatki piersiowej (3 ms), przemieszczenie tułowia, dobicie poduszki do kierownicy; w uderzeniu bocznym —
+  z jaką prędkością i kiedy wgniatane drzwi uderzają w bark;
 - **orientacyjne ryzyko poważnych obrażeń (MAIS 3+)** z Δv i kierunku uderzenia (czołowe / boczne od strony kierowcy /
   pasażera / tylne), dla zapiętych pasów.
 
@@ -64,7 +90,7 @@ pnpm solve side --seed 42   # CEM z wiersza poleceń (side | frontal | rear | pl
 
 | Pakiet | Zawartość |
 |---|---|
-| `packages/physics-core` | czysta fizyka (zero zależności): impuls Kudlich–Slibar, RK4 3-DOF + opony/Kamm, CRASH3/EES, scenariusze referencyjne |
+| `packages/physics-core` | czysta fizyka (zero zależności): impuls Kudlich–Slibar, model szczegółowy (konstrukcje odkształcalne, `structure/`, `impact/deformable.ts`), RK4 3-DOF + opony/Kamm, CRASH3/EES, bezpieczeństwo pasażerów, scenariusze referencyjne |
 | `packages/cem-solver` | PRNG z seedem, transformacja logit, funkcja kosztu J (χ², Huber, kary), CEM, posterior (IS), CLI |
 | `packages/worker` | Web Worker + `WorkerPool` (implementuje `Evaluator`; wynik niezależny od liczby workerów) |
 | `packages/vehicle-db` | baza modeli (wymiary, masy), profile nadwozi, sztywności CRASH3 wg klasy, `toVehicleParams` (Iz z korelacji) |

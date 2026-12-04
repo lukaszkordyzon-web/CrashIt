@@ -1,4 +1,4 @@
-import { cogToFront, cogToRear, type DamageSpec, faceInward, type Pose, smoothstep, toLocal, uniformCrushFromEnergy, type Vec2, type VehicleParams } from '@crashit/physics-core';
+import { cogToFront, cogToRear, type DamageSpec, faceInward, type Pose, smoothstep, toLocal, uniformCrushFromEnergy, type Vec2, type VehicleDamage, type VehicleParams } from '@crashit/physics-core';
 
 export type Face = 'front' | 'rear' | 'left' | 'right';
 
@@ -21,6 +21,8 @@ export interface CrushField {
   dir: Vec2;
   /** Angle between force and inward face normal [rad]. */
   alpha: number;
+  /** Crush along the face from the detailed structure model (s ascending); replaces the flat-top shape. */
+  profile?: { s: number[]; depth: number[] };
 }
 
 const FACES: Array<{ face: Face; outward: Vec2 }> = [
@@ -35,6 +37,17 @@ const faceOffset = (v: VehicleParams, f: Face) =>
 
 /** Profile shape: flat top over the central half, linear flanks (mean = 0.75·peak over the zone). */
 export function crushDepthAt(field: CrushField, s: number): number {
+  const p = field.profile;
+  if (p) {
+    const n = p.s.length;
+    if (!n || s <= p.s[0] - 0.06 || s >= p.s[n - 1] + 0.06) return 0;
+    if (s <= p.s[0]) return p.depth[0];
+    if (s >= p.s[n - 1]) return p.depth[n - 1];
+    let k = 0;
+    while (k < n - 2 && p.s[k + 1] < s) k++;
+    const f = (s - p.s[k]) / (p.s[k + 1] - p.s[k] || 1);
+    return p.depth[k] + (p.depth[k + 1] - p.depth[k]) * f;
+  }
   const u = Math.abs(s - field.sCenter) / field.halfWidth;
   if (u >= 1) return 0;
   return u <= 0.5 ? field.peak : field.peak * (1 - (u - 0.5) / 0.5);
@@ -148,5 +161,34 @@ export function fieldFromDamage(v: VehicleParams, d: DamageSpec): CrushField {
     mean: d.depth,
     dir: inw,
     alpha: 0,
+  };
+}
+
+/** Crush field from the element crush of the detailed structure model (the most crushed face). */
+export function fieldFromProfile(v: VehicleParams, dmg: VehicleDamage): CrushField | null {
+  if (!dmg.profile) return null;
+  const face = dmg.zone.face;
+  const out = FACES.find((f) => f.face === face)!.outward;
+  const tangent = { x: -out.y, y: out.x };
+  const els = dmg.profile
+    .filter((e) => e.face === face)
+    .map((e) => ({ s: e.x * tangent.x + e.y * tangent.y, c: e.crush }))
+    .sort((a, b) => a.s - b.s);
+  const peak = Math.max(0, ...els.map((e) => e.c));
+  if (peak < 0.005) return null;
+  const hit = els.filter((e) => e.c > 0.005);
+  const lo = hit[0].s;
+  const hi = hit[hit.length - 1].s;
+  return {
+    face,
+    outward: out,
+    offset: faceOffset(v, face),
+    sCenter: (lo + hi) / 2,
+    halfWidth: Math.max(0.1, (hi - lo) / 2),
+    peak,
+    mean: dmg.zone.depth,
+    dir: faceInward(face),
+    alpha: dmg.alpha,
+    profile: { s: els.map((e) => e.s), depth: els.map((e) => e.c) },
   };
 }

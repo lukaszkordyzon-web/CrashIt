@@ -16,3 +16,5 @@ export * from './pre-impact';
 export * from './presets';
 export * from './damage/wheels';
 export * from './safety/occupant';
+export * from './structure/body';
+export * from './impact/deformable';
