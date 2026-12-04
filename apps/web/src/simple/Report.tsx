@@ -3,7 +3,7 @@ import { OBSTACLE_PROPS, pdofToClock, speedBeforeBraking } from '@crashit/physic
 import { VEH_COLORS } from '../colors';
 import { SafetyPanel } from '../components/Safety';
 import { useApp } from '../store';
-import { SURFACES, vehicleName } from './case';
+import { CONTACT_EFFECT, LIGHT, REST_ATTITUDE, SKY, skidBeforeOf, SURFACES, vehicleName } from './case';
 import { headingWord } from './Wizard';
 
 const kmh = (v: number) => Math.round(v * 3.6);
@@ -35,7 +35,8 @@ export function Report() {
         {caseData.vehicles.map((cv, i) => {
           const m = marg(i === 0 ? 'v1' : 'v2');
           const v = sc.values[i === 0 ? 'v1' : 'v2'];
-          const before = cv.skidBefore > 0 && !cv.stationary ? speedBeforeBraking(v, cv.skidBefore, mu, cv.braking === 'abs' ? 0.85 : 1) : null;
+          const skid = skidBeforeOf(cv);
+          const before = skid > 0 && !cv.stationary ? speedBeforeBraking(v, skid, mu, cv.braking === 'abs' ? 0.85 : 1) : null;
           return (
             <div key={i} className="hero-card" style={{ borderColor: VEH_COLORS[i] }} data-testid={`hero${i}`}>
               <div className="hero-name">
@@ -84,6 +85,14 @@ export function Report() {
         <p>
           Po zderzeniu pojazdy przemieściły się o {moved[0].toFixed(1)} m i {moved[1].toFixed(1)} m i zatrzymały się po {out.post?.tStop[0].toFixed(1)} s i {out.post?.tStop[1].toFixed(1)} s. Przyjęta
           przyczepność nawierzchni ({SURFACES[caseData.surface].label}): {mu.toFixed(2)}.
+          {caseData.weather && (
+            <>
+              {' '}
+              Warunki: {SKY[caseData.weather.sky].label}, {LIGHT[caseData.weather.light]}
+              {caseData.weather.temp !== undefined ? `, ${caseData.weather.temp} °C` : ''}
+              {caseData.weather.sky === 'fog' ? `, widoczność ok. ${caseData.weather.visibility ?? 100} m` : ''}.
+            </>
+          )}
         </p>
         {(out.post?.obstacleEvents.length ?? 0) > 0 && (
           <p data-testid="obstacle-events">
@@ -115,6 +124,7 @@ export function Report() {
             )}
           </p>
         )}
+        <PlanCheck />
       </div>
 
       <table className="tbl">
@@ -192,6 +202,60 @@ export function Report() {
       <p className="disclaimer">
         Wynik to rekonstrukcja modelowa (impulsowy model zderzenia Kudlicha–Slibara i symulacja ruchu po zderzeniu) — zależy od jakości wprowadzonych danych. Nie zastępuje opinii biegłego.
       </p>
+    </div>
+  );
+}
+
+const ROLL_REST: Record<string, string> = { wheels: 'na kołach', side: 'na boku', roof: 'na dachu' };
+
+/** How the simulation agrees with what the plan says: wreck attitude, start of the roll-over, objects struck. */
+function PlanCheck() {
+  const { built, caseData } = useApp();
+  if (!built?.outcome.post) return null;
+  const post = built.outcome.post;
+  const items: Array<{ ok: boolean | null; text: string; key: string }> = [];
+  caseData.vehicles.forEach((cv, i) => {
+    const R = post.roll[i];
+    if (cv.restAttitude) {
+      const want = cv.restAttitude === 'left' || cv.restAttitude === 'right' ? 'side' : cv.restAttitude;
+      items.push({ key: `a${i}`, ok: R.rest === want, text: `P${i + 1} ${REST_ATTITUDE[cv.restAttitude]} — w symulacji ${ROLL_REST[R.rest]}` });
+    }
+    if (cv.rollStart) {
+      const d = R.start ? Math.hypot(R.start.x - cv.rollStart.x, R.start.y - cv.rollStart.y) : null;
+      items.push({
+        key: `r${i}`,
+        ok: d !== null && d < 4,
+        text: d === null ? `P${i + 1}: w symulacji nie dachował (plan: początek dachowania zaznaczony)` : `P${i + 1}: dachowanie zaczyna się ${d.toFixed(1)} m od zaznaczonego miejsca`,
+      });
+    }
+  });
+  (caseData.contacts ?? []).forEach((c, k) => {
+    const o = caseData.obstacles?.[c.obstacle];
+    if (!o) return;
+    const ev = post.obstacleEvents.filter((e) => e.vehicle === c.vehicle && e.obstacle === c.obstacle);
+    const broken = ev.some((e) => e.broken);
+    const label = `P${c.vehicle + 1} → ${OBSTACLE_PROPS[o.kind].label} #${c.obstacle + 1} (${CONTACT_EFFECT[c.effect]})`;
+    if (!ev.length) {
+      const near = post.obstacleNear?.[c.vehicle]?.[c.obstacle];
+      items.push({ key: `c${k}`, ok: false, text: `${label}: w symulacji brak kontaktu${near !== undefined && Number.isFinite(near) ? ` (najbliżej ${near.toFixed(1)} m od środka pojazdu)` : ''}` });
+    } else
+      items.push({
+        key: `c${k}`,
+        ok: c.effect === 'touched' ? true : c.effect === 'broken' ? broken : !broken,
+        text: `${label}: w symulacji uderzenie, ${Math.round(ev.reduce((a, e) => a + e.energy, 0) / 1000)} kJ${broken ? ', obiekt ścięty' : ', obiekt stoi'}`,
+      });
+  });
+  if (!items.length) return null;
+  return (
+    <div data-testid="plan-check">
+      <h3>Zgodność z planem sytuacyjnym</h3>
+      <ul className="plan-check">
+        {items.map((it) => (
+          <li key={it.key} className={it.ok ? 'ok' : 'bad'}>
+            {it.ok ? '✓' : '✗'} {it.text}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

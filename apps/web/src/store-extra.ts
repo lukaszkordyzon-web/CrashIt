@@ -1,5 +1,24 @@
 import type { ObstacleKind } from '@crashit/physics-core';
 import { create } from 'zustand';
+import type { RoadKind } from './simple/roads';
+import type { SkidMark } from './simple/case';
+
+type P = { x: number; y: number };
+/** One simulated variant shown in the live computation log. */
+export interface LiveRow {
+  iter: number;
+  n: number;
+  /** Parameter values in the order of the scenario unknowns. */
+  x: number[];
+  J: number;
+  edef: number;
+  dv: [number, number];
+  rest: [P, P];
+  status: number;
+  best: boolean;
+}
+export type RoadDraw = { kind: RoadKind; pts: P[]; width: number; kerb: number; radius: number };
+export type SkidDraw = { vehicle: number; when: SkidMark['when']; kind: SkidMark['kind']; pts: P[] };
 
 /** Small UI-only state not worth persisting. */
 export const useUi = create<{
@@ -14,7 +33,29 @@ export const useUi = create<{
   /** Drawing the path of travel of vehicle i on the map (null = off). */
   pathDraw: number | null;
   setPathDraw: (i: number | null) => void;
+  /** Placing a road template / drawing a road (clicked points so far). */
+  roadDraw: RoadDraw | null;
+  setRoadDraw: (d: RoadDraw | null) => void;
+  /** Drawing tyre / scrape marks of a vehicle. */
+  skidDraw: SkidDraw | null;
+  setSkidDraw: (d: SkidDraw | null) => void;
+  /** Marking where vehicle i began to roll over (one click). */
+  rollDraw: number | null;
+  setRollDraw: (i: number | null) => void;
+  /** Live view of the search: a sample of the simulations being run (newest last). */
+  live: LiveRow[];
+  pushLive: (rows: LiveRow[]) => void;
+  clearLive: () => void;
 }>((set) => ({
+  live: [],
+  pushLive: (rows) => set((st) => ({ live: [...st.live, ...rows].slice(-400) })),
+  clearLive: () => set({ live: [] }),
+  roadDraw: null,
+  setRoadDraw: (roadDraw) => set({ roadDraw }),
+  skidDraw: null,
+  setSkidDraw: (skidDraw) => set({ skidDraw }),
+  rollDraw: null,
+  setRollDraw: (rollDraw) => set({ rollDraw }),
   objDraw: null,
   setObjDraw: (objDraw) => set({ objDraw }),
   pathDraw: null,

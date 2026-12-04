@@ -3,14 +3,48 @@ import { findModel, toVehicleParams } from '@crashit/vehicle-db';
 import { useMemo } from 'react';
 import { CarTop } from '../ui-2d/CarTop';
 import { fieldFromDamage } from '../ui-3d/deformation';
-import { type CaseDamage, damageSpec, type CaseVehicle, FACE_LABEL, ZONE_LABELS } from './case';
+import { type CaseDamage, damageSpec, type CaseVehicle, type DamageFace, FACE_LABEL, ROOF_ZONES, ZONE_LABELS } from './case';
+
+/** Toggle one zone. The first face clicked is the main impact face; zones on other faces are added as further damage. */
+export function toggleZone(d: CaseDamage | null, face: DamageFace, i: number, severity: CaseDamage['severity'] = 'medium'): CaseDamage | null {
+  if (!d) return face === 'roof' ? null : { face, zones: [i], severity };
+  if (face === d.face) {
+    let zs = d.zones.includes(i) ? d.zones.filter((z) => z !== i) : [...d.zones, i].sort();
+    // keep zones contiguous
+    if (zs.length === 2 && Math.abs(zs[0] - zs[1]) === 2) zs = [0, 1, 2];
+    if (zs.length) return { ...d, zones: zs };
+    // main face cleared: the next damaged side becomes the main one
+    const other = { ...(d.other ?? {}) };
+    const next = (Object.keys(other) as DamageFace[]).find((f) => f !== 'roof' && other[f]?.length) as Exclude<DamageFace, 'roof'> | undefined;
+    if (!next) return { ...d, zones: [] };
+    const zn = other[next]!;
+    delete other[next];
+    return { ...d, face: next, zones: zn, other };
+  }
+  const other = { ...(d.other ?? {}) };
+  const cur = other[face] ?? [];
+  const zs = cur.includes(i) ? cur.filter((z) => z !== i) : [...cur, i].sort();
+  if (zs.length) other[face] = zs;
+  else delete other[face];
+  return { ...d, other };
+}
+
+/** Make another damaged side the main impact face (the old main face joins the further damage). */
+export function setMainFace(d: CaseDamage, face: Exclude<DamageFace, 'roof'>): CaseDamage {
+  if (face === d.face) return d;
+  const other = { ...(d.other ?? {}) };
+  const zs = other[face] ?? [1];
+  delete other[face];
+  if (d.zones.length) other[d.face] = d.zones;
+  return { ...d, face, zones: zs, other };
+}
 
 const W = 300;
 const H = 170;
 
 /**
  * Car seen from above (front to the right) with 12 clickable zones (3 per side). Clicking a zone on another side
- * moves the damage to that side; the marked area is crushed on the drawing at the chosen severity.
+ * adds it as further damage (corner hit, roll-over, a post); the main face is crushed on the drawing at the chosen severity.
  */
 export function DamageDiagram({ cv, color, onChange }: { cv: CaseVehicle; color: string; onChange: (d: CaseDamage) => void }) {
   const model = cv.modelId ? findModel(cv.modelId) : undefined;
@@ -41,13 +75,12 @@ export function DamageDiagram({ cv, color, onChange }: { cv: CaseVehicle; color:
     zones.push({ face: 'right', i, x: sx(f) - ((i + 1) * Lx) / 3 + 1, y: sy(-v.width / 2) + gap, w: Lx / 3 - 2, h: band });
   }
 
-  const toggle = (face: Face, i: number) => {
-    if (!d || d.face !== face) return onChange({ face, zones: [i], severity: d?.severity ?? 'medium' });
-    let zs = d.zones.includes(i) ? d.zones.filter((z) => z !== i) : [...d.zones, i].sort();
-    // keep zones contiguous
-    if (zs.length === 2 && Math.abs(zs[0] - zs[1]) === 2) zs = [0, 1, 2];
-    onChange({ ...d, zones: zs });
+  const toggle = (face: DamageFace, i: number) => {
+    const n = toggleZone(d, face, i, d?.severity);
+    if (n) onChange(n);
   };
+  const isOn = (face: DamageFace, i: number) => !!d && ((d.face === face && d.zones.includes(i)) || !!d.other?.[face]?.includes(i));
+  const isMain = (face: DamageFace, i: number) => !!d && d.face === face && d.zones.includes(i);
 
   return (
     <div className="dd-wrap">
@@ -55,15 +88,23 @@ export function DamageDiagram({ cv, color, onChange }: { cv: CaseVehicle; color:
     <svg width={W} height={H} className="damage-diagram" data-testid="damage-diagram">
       <CarTop v={v} pose={{ x: 0, y: 0, psi: 0 }} color={color} variant="wreck" crush={field} sx={sx} sy={sy} k={k} />
       {zones.map((z) => {
-        const on = d?.face === z.face && d.zones.includes(z.i);
+        const on = isOn(z.face, z.i);
         return (
-          <g key={`${z.face}${z.i}`} className={`dz ${on ? 'on' : ''}`} onClick={() => toggle(z.face, z.i)} data-testid={`zone-${z.face}-${z.i}`}>
+          <g key={`${z.face}${z.i}`} className={`dz ${on ? 'on' : ''} ${on && !isMain(z.face, z.i) ? 'other' : ''}`} onClick={() => toggle(z.face, z.i)} data-testid={`zone-${z.face}-${z.i}`}>
             <rect x={z.x} y={z.y} width={z.w} height={z.h} rx={5} />
             <title>{`${FACE_LABEL[z.face]} — ${ZONE_LABELS[z.face][z.i]}`}</title>
           </g>
         );
       })}
     </svg>
+    <div className="dd-roof" data-testid="roof-zones">
+      <span>Dach:</span>
+      {ROOF_ZONES.map((l, i) => (
+        <button key={i} className={`chip ${isOn('roof', i) ? 'on' : ''}`} disabled={!d} onClick={() => toggle('roof', i)} data-testid={`zone-roof-${i}`}>
+          {l}
+        </button>
+      ))}
+    </div>
     </div>
   );
 }

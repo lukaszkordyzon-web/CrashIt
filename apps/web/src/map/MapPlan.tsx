@@ -2,7 +2,9 @@ import { bodyCorners, impactGeometry, layoutGeometry, NEUTRAL_VALUES, type Obsta
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { EVIDENCE_COLOR, VEH_COLORS } from '../colors';
 import { crushProgress, posesAt, smoothPath, toWorld, wheelPaths } from '../playback';
-import { caseVehicleParams, damageSpec, layoutPreview, vehicleName } from '../simple/case';
+import { caseVehicleParams, CONTACT_EFFECT, damageSpec, layoutPreview, REST_ATTITUDE, SKID_KINDS, vehicleName } from '../simple/case';
+import { makeRoad, polyLen, ROAD_KINDS } from '../simple/roads';
+import { RoadLayer } from './RoadLayer';
 import { hasSolution, useActive, useApp } from '../store';
 import { useUi } from '../store-extra';
 import { CarTop } from '../ui-2d/CarTop';
@@ -43,6 +45,15 @@ export function MapPlan() {
   const objDraw = useUi((s) => s.objDraw);
   const setObjDraw = useUi((s) => s.setObjDraw);
   const setPathDraw = useUi((s) => s.setPathDraw);
+  const roadDraw = useUi((s) => s.roadDraw);
+  const setRoadDraw = useUi((s) => s.setRoadDraw);
+  const skidDraw = useUi((s) => s.skidDraw);
+  const setSkidDraw = useUi((s) => s.setSkidDraw);
+  const rollDraw = useUi((s) => s.rollDraw);
+  const setRollDraw = useUi((s) => s.setRollDraw);
+  /** Plan sytuacyjny: a line drawing on paper while the accident is described (the map is only a faint reference). */
+  const sketch = simple && !replay && step !== 'place' && step !== 'roads';
+  const drawing = !!(curbDraw || pathDraw !== null || objDraw || roadDraw || skidDraw || rollDraw !== null);
   const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
 
   const ref = useRef<SVGSVGElement>(null);
@@ -116,6 +127,34 @@ export function MapPlan() {
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
   }, [curbDraw, setCurbDraw]);
+  // Esc / Enter: a freehand road or a mark being drawn is finished, a template being placed is dropped
+  useEffect(() => {
+    if (!roadDraw && !skidDraw && rollDraw === null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' && e.key !== 'Enter') return;
+      if (roadDraw) {
+        if (roadDraw.kind === 'free') finishRoad(roadDraw.pts);
+        setRoadDraw(roadDraw.pts.length ? { ...roadDraw, pts: [] } : null);
+      }
+      if (skidDraw) finishSkid();
+      if (rollDraw !== null) setRollDraw(null);
+      setHover(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [roadDraw, skidDraw, rollDraw]);
+  const finishRoad = (pts: Array<{ x: number; y: number }>) => {
+    if (!roadDraw) return;
+    const r = makeRoad(roadDraw.kind, pts, { width: roadDraw.width, kerb: roadDraw.kerb, radius: roadDraw.radius });
+    if (r) app.updateCase((c) => void (c.roads = [...(c.roads ?? []), r]));
+  };
+  const finishSkid = () => {
+    if (!skidDraw) return;
+    const sd = skidDraw;
+    if (sd.pts.length >= 2) app.updateCase((c) => void (c.vehicles[sd.vehicle].skids = [...(c.vehicles[sd.vehicle].skids ?? []), { pts: sd.pts, when: sd.when, kind: sd.kind }]));
+    setSkidDraw({ ...sd, pts: [] });
+  };
   const view = vb ?? fit;
   useEffect(() => setMapCenter({ x: view.cx, y: view.cy }), [view.cx, view.cy, setMapCenter]);
 
@@ -141,7 +180,7 @@ export function MapPlan() {
     drag.current = d;
   };
   const onMove = (e: React.PointerEvent) => {
-    if (curbDraw?.a || pathDraw !== null || objDraw?.a) setHover(mouse(e));
+    if (curbDraw?.a || pathDraw !== null || objDraw?.a || roadDraw?.pts.length || skidDraw?.pts.length) setHover(mouse(e));
     const d = drag.current;
     if (!d) return;
     if (d.kind === 'pan') {
@@ -175,6 +214,42 @@ export function MapPlan() {
   const onUp = (e: React.PointerEvent) => {
     const d = drag.current;
     drag.current = null;
+    if (d?.kind === 'pan' && !d.moved && simple && roadDraw) {
+      const m = mouse(e);
+      const q = { x: Math.round(m.x * 10) / 10, y: Math.round(m.y * 10) / 10 };
+      const pts = roadDraw.pts;
+      const last = pts[pts.length - 1];
+      if (roadDraw.kind === 'free' && last && Math.hypot(q.x - last.x, q.y - last.y) < Math.max(0.5, 10 / view.k)) {
+        finishRoad(pts);
+        setRoadDraw({ ...roadDraw, pts: [] });
+        setHover(null);
+        return;
+      }
+      const next = [...pts, q];
+      if (roadDraw.kind !== 'free' && next.length >= ROAD_KINDS[roadDraw.kind].clicks) {
+        finishRoad(next);
+        setRoadDraw({ ...roadDraw, pts: [] });
+        setHover(null);
+      } else setRoadDraw({ ...roadDraw, pts: next });
+      return;
+    }
+    if (d?.kind === 'pan' && !d.moved && simple && skidDraw) {
+      const m = mouse(e);
+      const q = { x: Math.round(m.x * 10) / 10, y: Math.round(m.y * 10) / 10 };
+      const last = skidDraw.pts[skidDraw.pts.length - 1];
+      if (last && Math.hypot(q.x - last.x, q.y - last.y) < Math.max(0.4, 10 / view.k)) {
+        finishSkid();
+        setHover(null);
+      } else setSkidDraw({ ...skidDraw, pts: [...skidDraw.pts, q] });
+      return;
+    }
+    if (d?.kind === 'pan' && !d.moved && simple && rollDraw !== null) {
+      const m = mouse(e);
+      const i = rollDraw;
+      app.updateCase((c) => void (c.vehicles[i].rollStart = { x: Math.round(m.x * 10) / 10, y: Math.round(m.y * 10) / 10 }));
+      setRollDraw(null);
+      return;
+    }
     if (d?.kind === 'pan' && !d.moved && simple && curbDraw) {
       const m = mouse(e);
       let q = { x: Math.round(m.x * 10) / 10, y: Math.round(m.y * 10) / 10 };
@@ -313,7 +388,7 @@ export function MapPlan() {
     <div className="plan">
       <svg
         ref={ref}
-        className={`plan-svg ${simple && (step === 'impact' || curbDraw || pathDraw !== null || objDraw) ? 'crosshair' : ''}`}
+        className={`plan-svg ${simple && (step === 'impact' || drawing) ? 'crosshair' : ''} ${sketch ? 'sketch' : ''}`}
         onWheel={onWheel}
         onPointerDown={(e) => start(e, { kind: 'pan', x0: e.clientX, y0: e.clientY, vb: view, moved: false })}
         onPointerMove={onMove}
@@ -327,8 +402,17 @@ export function MapPlan() {
             </marker>
           ))}
         </defs>
-        <BaseLayer basemap={simple ? caseData.basemap : 'none'} site={caseData.site} tx={tx} size={size} />
-        {simple && <CurbLayer curbs={caseData.curbs ?? []} tx={tx} draft={curbDraw?.a ? { a: curbDraw.a, b: hover ?? curbDraw.a, height: curbDraw.height } : null} />}
+        <BaseLayer basemap={simple ? caseData.basemap : 'none'} site={caseData.site} tx={tx} size={size} sketch={sketch} />
+        {simple && (!!caseData.roads?.length || roadDraw) && (
+          <RoadLayer
+            roads={caseData.roads ?? []}
+            tx={tx}
+            sketch={sketch}
+            draft={roadDraw && roadDraw.pts.length && hover ? makeRoad(roadDraw.kind, [...roadDraw.pts, hover], { width: roadDraw.width, kerb: roadDraw.kerb, radius: roadDraw.radius }) : null}
+          />
+        )}
+        {simple && roadDraw?.pts.map((p, k) => <circle key={`rp${k}`} cx={sx(p.x)} cy={sy(p.y)} r={4} fill="#7aa7ff" stroke="#fff" strokeWidth={1.5} />)}
+        {simple && <CurbLayer curbs={caseData.curbs ?? []} tx={tx} sketch={sketch} draft={curbDraw?.a ? { a: curbDraw.a, b: hover ?? curbDraw.a, height: curbDraw.height } : null} />}
 
         {/* uncertainty cloud of rest positions */}
         {replay &&
@@ -371,6 +455,67 @@ export function MapPlan() {
           />
         )}
 
+        {/* tyre / scrape marks found at the scene */}
+        {simple &&
+          caseData.vehicles.map((v, i) =>
+            [...(v.skids ?? []), ...(skidDraw?.vehicle === i && skidDraw.pts.length ? [{ pts: [...skidDraw.pts, ...(hover ? [hover] : [])], when: skidDraw.when, kind: skidDraw.kind, draft: true }] : [])].map((m, k) => {
+              const ink = sketch ? '#1d1f23' : '#0c0d0f';
+              const mid = m.pts[Math.floor((m.pts.length - 1) / 2)];
+              return (
+                <g key={`sk${i}-${k}`} opacity={'draft' in m ? 0.7 : replay ? 0.5 : 1} data-testid={`skid${i}-${k}`}>
+                  {!sketch && <path d={path(m.pts)} fill="none" stroke="#fff" strokeWidth={Math.max(3, 0.35 * view.k)} opacity={0.25} />}
+                  <path
+                    d={path(m.pts)}
+                    fill="none"
+                    stroke={m.kind === 'scrape' ? '#8a5a2b' : ink}
+                    strokeWidth={m.kind === 'scrape' ? 1.5 : Math.max(2, 0.22 * view.k)}
+                    strokeDasharray={m.kind === 'yaw' ? '10 4' : m.kind === 'scrape' ? '2 3' : undefined}
+                    strokeLinecap="round"
+                  >
+                    <title>{`${SKID_KINDS[m.kind]} P${i + 1} (${m.when === 'before' ? 'przed zderzeniem' : 'po zderzeniu'}) — ${polyLen(m.pts).toFixed(1)} m`}</title>
+                  </path>
+                  {mid && (
+                    <text x={sx(mid.x) + 6} y={sy(mid.y) - 6} className="sk-label" fill={VEH_COLORS[i]}>
+                      {`P${i + 1} ${polyLen(m.pts).toFixed(1)} m`}
+                    </text>
+                  )}
+                </g>
+              );
+            }),
+          )}
+
+        {/* where a roll-over began */}
+        {simple &&
+          caseData.vehicles.map((v, i) =>
+            v.rollStart ? (
+              <g key={`roll${i}`} data-testid={`rollstart${i}`} opacity={replay ? 0.6 : 1}>
+                <circle cx={sx(v.rollStart.x)} cy={sy(v.rollStart.y)} r={11} fill={sketch ? '#fff' : '#1d1f23'} stroke={VEH_COLORS[i]} strokeWidth={2.5} />
+                <text x={sx(v.rollStart.x)} y={sy(v.rollStart.y) + 5} textAnchor="middle" fontSize={14} fontWeight={700} fill={VEH_COLORS[i]} pointerEvents="none">
+                  ⟲
+                </text>
+                <text x={sx(v.rollStart.x) + 14} y={sy(v.rollStart.y) - 10} className="sk-label" fill={VEH_COLORS[i]}>
+                  {`początek dachowania P${i + 1}`}
+                </text>
+              </g>
+            ) : null,
+          )}
+
+        {/* contacts with the infrastructure found at the scene */}
+        {simple &&
+          (caseData.contacts ?? []).map((c, k) => {
+            const o = caseData.obstacles?.[c.obstacle];
+            if (!o) return null;
+            const p = o.b && o.kind !== 'shelter' ? { x: (o.a.x + o.b.x) / 2, y: (o.a.y + o.b.y) / 2 } : o.a;
+            return (
+              <g key={`ct${k}`} data-testid={`contact${k}`}>
+                <circle cx={sx(p.x)} cy={sy(p.y)} r={14} fill="none" stroke={VEH_COLORS[c.vehicle]} strokeWidth={2.5} strokeDasharray="4 3" />
+                <text x={sx(p.x) + 16} y={sy(p.y) + 4} className="sk-label" fill={VEH_COLORS[c.vehicle]}>
+                  {`P${c.vehicle + 1}: ${CONTACT_EFFECT[c.effect]}`}
+                </text>
+              </g>
+            );
+          })}
+
         {/* drawn paths of travel before the impact */}
         {simple &&
           caseData.vehicles.map((v, i) => {
@@ -411,7 +556,7 @@ export function MapPlan() {
                   v={p}
                   pose={v.rest}
                   color={VEH_COLORS[i]}
-                  variant={replay ? 'outline' : 'wreck'}
+                  variant={replay ? 'outline' : sketch ? 'sketch' : 'wreck'}
                   crush={damageFields[i]}
                   sx={sx}
                   sy={sy}
@@ -428,6 +573,20 @@ export function MapPlan() {
                       ↻
                     </text>
                     <title>Obróć wrak (przeciągnij) — {degStr(v.rest.psi)}</title>
+                  </g>
+                )}
+                {v.restAttitude && v.restAttitude !== 'wheels' && (
+                  <g pointerEvents="none" data-testid={`attitude${i}`}>
+                    {(() => {
+                      const cs = bodyCorners(p).map((q) => toWorld(v.rest!, q.x, q.y));
+                      const [a, b, c2, dd] = cs;
+                      return v.restAttitude === 'roof' ? (
+                        <path d={`M${sx(a.x)},${sy(a.y)}L${sx(c2.x)},${sy(c2.y)}M${sx(b.x)},${sy(b.y)}L${sx(dd.x)},${sy(dd.y)}`} stroke={VEH_COLORS[i]} strokeWidth={2} />
+                      ) : null;
+                    })()}
+                    <text x={sx(v.rest.x)} y={sy(v.rest.y) + 20} textAnchor="middle" className="sk-label" fill={VEH_COLORS[i]}>
+                      {REST_ATTITUDE[v.restAttitude]}
+                    </text>
                   </g>
                 )}
                 <text x={sx(v.rest.x)} y={sy(v.rest.y) + 4} className="veh-badge" textAnchor="middle">
@@ -561,8 +720,10 @@ export function MapPlan() {
 
 const HINTS: Record<string, string | null> = {
   place: 'Przesuń mapę do miejsca wypadku (przeciągnij, kółko myszy = zoom) albo wyszukaj adres po lewej.',
+  roads: 'Odwzoruj miejsce: wstaw drogi z szablonów (skrzyżowanie, rondo, łuk…) na podkładzie mapy, dorysuj krawężniki i obiekty.',
+  traces: 'Narysuj ślady hamowania i znoszenia, zaznacz obiekty, w które uderzyły pojazdy.',
   vehicles: 'Wybrane pojazdy pojawią się na mapie — w następnym kroku ustawisz je tam, gdzie się zatrzymały.',
-  wrecks: 'Przeciągnij wraki tam, gdzie się zatrzymały. Biały uchwyt ↻ obraca pojazd.',
+  wrecks: 'Przeciągnij wraki tam, gdzie się zatrzymały. Biały uchwyt ↻ obraca pojazd. Po lewej: czy leżał na dachu / boku i gdzie zaczęło się dachowanie.',
   damage: 'Zaznacz uszkodzenia po lewej — na wrakach zobaczysz je na czerwono.',
   impact: 'Kliknij miejsce zderzenia. Przeciągnij kolorowe uchwyty, aby wskazać, skąd jechały pojazdy. Półprzezroczyste sylwetki pokazują ustawienie w chwili zderzenia.',
   conditions: null,

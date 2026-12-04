@@ -11,7 +11,20 @@ export interface ViewTx {
 }
 
 /** Map background: slippy-map tiles, a schematic intersection, or a metric grid. */
-export function BaseLayer({ basemap, site, tx, size }: { basemap: Basemap; site: Site; tx: ViewTx; size: { w: number; h: number } }) {
+export function BaseLayer({ basemap, site, tx, size, sketch = false }: { basemap: Basemap; site: Site; tx: ViewTx; size: { w: number; h: number }; sketch?: boolean }) {
+  if (sketch)
+    // plan sytuacyjny: paper with a light metric grid; a map underneath only as a faint reference
+    return (
+      <g>
+        <GridLayer tx={tx} size={size} sketch />
+        {(basemap === 'osm' || basemap === 'satellite') && (
+          <g opacity={0.22} style={{ filter: 'grayscale(1)' }}>
+            <TileLayer src={basemap} site={site} tx={tx} />
+          </g>
+        )}
+        {basemap === 'schema' && <SchemaLayer tx={tx} size={size} sketch />}
+      </g>
+    );
   if (basemap === 'osm' || basemap === 'satellite') return <TileLayer src={basemap} site={site} tx={tx} />;
   if (basemap === 'schema') return <SchemaLayer tx={tx} size={size} />;
   return <GridLayer tx={tx} size={size} />;
@@ -37,7 +50,7 @@ function TileLayer({ src, site, tx }: { src: 'osm' | 'satellite'; site: Site; tx
   );
 }
 
-export function GridLayer({ tx, size }: { tx: ViewTx; size: { w: number; h: number } }) {
+export function GridLayer({ tx, size, sketch = false }: { tx: ViewTx; size: { w: number; h: number }; sketch?: boolean }) {
   const step = tx.k > 25 ? 1 : tx.k > 8 ? 5 : 10;
   const gx: number[] = [];
   const gy: number[] = [];
@@ -45,19 +58,20 @@ export function GridLayer({ tx, size }: { tx: ViewTx; size: { w: number; h: numb
   for (let y = Math.ceil(tx.bounds.y0 / step) * step; y <= tx.bounds.y1; y += step) gy.push(y);
   return (
     <g>
-      <rect width={size.w} height={size.h} fill="#1d2024" />
+      <rect width={size.w} height={size.h} fill={sketch ? '#fbfbf9' : '#1d2024'} />
       {gx.map((x) => (
-        <line key={`x${x}`} x1={tx.sx(x)} x2={tx.sx(x)} y1={0} y2={size.h} className={x === 0 ? 'grid0' : 'grid'} />
+        <line key={`x${x}`} x1={tx.sx(x)} x2={tx.sx(x)} y1={0} y2={size.h} className={sketch ? 'grid-paper' : x === 0 ? 'grid0' : 'grid'} />
       ))}
       {gy.map((y) => (
-        <line key={`y${y}`} y1={tx.sy(y)} y2={tx.sy(y)} x1={0} x2={size.w} className={y === 0 ? 'grid0' : 'grid'} />
+        <line key={`y${y}`} y1={tx.sy(y)} y2={tx.sy(y)} x1={0} x2={size.w} className={sketch ? 'grid-paper' : y === 0 ? 'grid0' : 'grid'} />
       ))}
     </g>
   );
 }
 
 /** Schematic four-arm intersection (two 7 m carriageways, sidewalks, markings) centred at the origin. */
-function SchemaLayer({ tx, size }: { tx: ViewTx; size: { w: number; h: number } }) {
+function SchemaLayer({ tx, size, sketch = false }: { tx: ViewTx; size: { w: number; h: number }; sketch?: boolean }) {
+  const pal = sketch ? { bg: 'none', walk: '#f6f6f4', road: '#e6e7ea', mark: '#8a8f98' } : { bg: '#2a3a2c', walk: '#5d6268', road: '#3d4147', mark: '#e9e9e9' };
   const E = 400;
   const half = 3.5;
   const walk = 3;
@@ -65,23 +79,23 @@ function SchemaLayer({ tx, size }: { tx: ViewTx; size: { w: number; h: number } 
     <rect key={key} x={tx.sx(Math.min(x0, x1))} y={tx.sy(Math.max(y0, y1))} width={Math.abs(x1 - x0) * tx.k} height={Math.abs(y1 - y0) * tx.k} fill={fill} />
   );
   const line = (x0: number, y0: number, x1: number, y1: number, dash: boolean, w = 0.15, key?: string) => (
-    <line key={key} x1={tx.sx(x0)} y1={tx.sy(y0)} x2={tx.sx(x1)} y2={tx.sy(y1)} stroke="#e9e9e9" strokeWidth={Math.max(1, w * tx.k)} strokeDasharray={dash ? `${3 * tx.k} ${6 * tx.k}` : undefined} opacity={0.85} />
+    <line key={key} x1={tx.sx(x0)} y1={tx.sy(y0)} x2={tx.sx(x1)} y2={tx.sy(y1)} stroke={pal.mark} strokeWidth={Math.max(1, w * tx.k)} strokeDasharray={dash ? `${3 * tx.k} ${6 * tx.k}` : undefined} opacity={0.85} />
   );
   const zebra = (axis: 'x' | 'y', at: number) => {
     const out = [];
     for (let s = -half + 0.25; s < half; s += 1) {
-      out.push(axis === 'x' ? R(at, s, at + (at > 0 ? 4 : -4), s + 0.5, '#e2e2e2', `z${axis}${at}${s}`) : R(s, at, s + 0.5, at + (at > 0 ? 4 : -4), '#e2e2e2', `z${axis}${at}${s}`));
+      out.push(axis === 'x' ? R(at, s, at + (at > 0 ? 4 : -4), s + 0.5, sketch ? '#c9ccd1' : '#e2e2e2', `z${axis}${at}${s}`) : R(s, at, s + 0.5, at + (at > 0 ? 4 : -4), sketch ? '#c9ccd1' : '#e2e2e2', `z${axis}${at}${s}`));
     }
     return out;
   };
   const off = half + 1.5;
   return (
     <g>
-      <rect width={size.w} height={size.h} fill="#2a3a2c" />
-      {R(-E, -half - walk, E, half + walk, '#5d6268')}
-      {R(-half - walk, -E, half + walk, E, '#5d6268')}
-      {R(-E, -half, E, half, '#3d4147')}
-      {R(-half, -E, half, E, '#3d4147')}
+      <rect width={size.w} height={size.h} fill={pal.bg} />
+      {R(-E, -half - walk, E, half + walk, pal.walk)}
+      {R(-half - walk, -E, half + walk, E, pal.walk)}
+      {R(-E, -half, E, half, pal.road)}
+      {R(-half, -E, half, E, pal.road)}
       {/* centre lines (dashed) outside the junction box, stop lines, zebra crossings */}
       {line(-E, 0, -off - 4, 0, true)}
       {line(off + 4, 0, E, 0, true)}
@@ -100,7 +114,7 @@ function SchemaLayer({ tx, size }: { tx: ViewTx; size: { w: number; h: number } 
 }
 
 /** Kerbs: the face as a light edge, short hatching on the raised (pavement) side. */
-export function CurbLayer({ curbs, tx, draft }: { curbs: Curb[]; tx: ViewTx; draft: Curb | null }) {
+export function CurbLayer({ curbs, tx, draft, sketch = false }: { curbs: Curb[]; tx: ViewTx; draft: Curb | null; sketch?: boolean }) {
   const { x0, x1, y0, y1 } = tx.bounds;
   const draw = (c: Curb, key: string, isDraft = false) => {
     // clip the face to the view (schema kerbs run for hundreds of metres)
@@ -140,8 +154,8 @@ export function CurbLayer({ curbs, tx, draft }: { curbs: Curb[]; tx: ViewTx; dra
     const w = Math.max(1.5, Math.min(4, 0.15 * tx.k));
     return (
       <g key={key} className="curb" opacity={isDraft ? 0.75 : 1}>
-        <path d={ticks.join('')} stroke="#c9ced6" strokeWidth={1} opacity={0.55} />
-        <line x1={tx.sx(A.x)} y1={tx.sy(A.y)} x2={tx.sx(B.x)} y2={tx.sy(B.y)} stroke="#e4e7eb" strokeWidth={w} strokeLinecap="round" strokeDasharray={isDraft ? '6 5' : undefined} />
+        <path d={ticks.join('')} stroke={sketch ? '#6b7280' : '#c9ced6'} strokeWidth={1} opacity={0.55} />
+        <line x1={tx.sx(A.x)} y1={tx.sy(A.y)} x2={tx.sx(B.x)} y2={tx.sy(B.y)} stroke={sketch ? '#1d1f23' : '#e4e7eb'} strokeWidth={w} strokeLinecap="round" strokeDasharray={isDraft ? '6 5' : undefined} />
         {c.height >= 0.18 && <line x1={tx.sx(A.x)} y1={tx.sy(A.y)} x2={tx.sx(B.x)} y2={tx.sy(B.y)} stroke="#1b1d21" strokeWidth={Math.max(0.6, w * 0.25)} />}
       </g>
     );

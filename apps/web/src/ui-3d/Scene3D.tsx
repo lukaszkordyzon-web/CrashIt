@@ -1,17 +1,19 @@
 import { Line, OrbitControls, RoundedBox, Sky } from '@react-three/drei';
 import { Bloom, EffectComposer, N8AO } from '@react-three/postprocessing';
 import { Canvas, useFrame, useLoader, useThree } from '@react-three/fiber';
-import { bodyCorners, cogHeightOf, type Curb, type WheelDamage, groundHeight, type Pose, rollCogHeight, type Scenario, type SimOutcome, type VehicleParams } from '@crashit/physics-core';
+import { bodyCorners, cogHeightOf, type Curb, type Obstacle, type WheelDamage, groundHeight, type Pose, rollCogHeight, type Scenario, type SimOutcome, type VehicleParams } from '@crashit/physics-core';
 import { type default as React, Suspense, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { EVIDENCE_COLOR, type Paint, paintOf, VEH_COLORS } from '../colors';
 import { TILE_SOURCES, tilesFor } from '../map/geo';
 import { crushProgress, posesAt, replayStart, rollAt, staticAttitude, suspensionTrack, wheelPaths } from '../playback';
-import { caseVehicleParams, damageSpec, type SimpleCase } from '../simple/case';
+import { caseCurbs, caseVehicleParams, damageSpec, type SimpleCase } from '../simple/case';
 import { getActive, hasSolution, PRE_IMPACT_T, useActive, useApp } from '../store';
 import { useCustomModel } from './customModel';
 import { type LampMat, buildCarGeometry } from './carShape';
 import { RoadObjects3D } from './RoadObjects3D';
+import { noiseTexture } from './textures';
+import { Roads3D } from './Roads3D';
 import { computeDisplacements, type CrushField, crushFieldFor, fieldFromDamage, fieldFromProfile } from './deformation';
 
 
@@ -32,6 +34,8 @@ interface CarSpec {
   wheelDmg?: WheelDamage[];
   /** Outcome being replayed (crush grows with the contact phase of the detailed model). */
   outcome?: SimOutcome;
+  /** Roll of a wreck shown at rest (on its side / roof) [rad]. */
+  staticRoll?: number;
 }
 
 /** Physically based materials shared by all procedural cars (paint is per car). */
@@ -95,7 +99,8 @@ function Car({ spec, index, tStart }: { spec: CarSpec; index: number; tStart: nu
       ),
     [geo, custom, spec.field, spec.v.height],
   );
-  const curbs = useApp((s) => (s.mode === 'simple' ? s.caseData.curbs : undefined));
+  const simpleCase = useApp((s) => (s.mode === 'simple' ? s.caseData : null));
+  const curbs = useMemo(() => (simpleCase ? caseCurbs(simpleCase) : undefined), [simpleCase]);
   const active = useActive();
   const susp = useMemo(() => {
     if (spec.staticPose) return null;
@@ -120,7 +125,7 @@ function Car({ spec, index, tStart }: { spec: CarSpec; index: number; tStart: nu
       group.current.rotation.set(0, 0, pose.psi);
     }
     // roll-over: the whole car (wheels included) turns about its CoG, resting on the lowest corner of its section
-    const phi = !spec.staticPose && act ? rollAt(act.outcome, st.time, index) : 0;
+    const phi = spec.staticPose ? (spec.staticRoll ?? 0) : act ? rollAt(act.outcome, st.time, index) : 0;
     if (rollG.current) {
       rollG.current.position.z = phi ? rollCogHeight(rollGeom, phi) : hc;
       rollG.current.rotation.x = phi;
@@ -353,44 +358,6 @@ function Marks({ sc, out }: { sc: Scenario; out: SimOutcome }) {
 
 /* ----------------------------- ground ----------------------------- */
 
-/** Small deterministic noise texture (asphalt, grass, pavement) — no downloads. */
-function noiseTexture(base: string, spread: number, repeat: number, seed: number, tiles = 0): THREE.CanvasTexture {
-  const n = 256;
-  const cv = document.createElement('canvas');
-  cv.width = cv.height = n;
-  const g = cv.getContext('2d')!;
-  g.fillStyle = base;
-  g.fillRect(0, 0, n, n);
-  let st = seed >>> 0 || 1;
-  const rnd = () => ((st = (st * 1664525 + 1013904223) >>> 0) / 4294967296);
-  const img = g.getImageData(0, 0, n, n);
-  for (let i = 0; i < img.data.length; i += 4) {
-    const d = (rnd() - 0.5) * spread * 255;
-    img.data[i] += d;
-    img.data[i + 1] += d;
-    img.data[i + 2] += d;
-  }
-  g.putImageData(img, 0, 0);
-  if (tiles) {
-    g.strokeStyle = 'rgba(0,0,0,0.18)';
-    g.lineWidth = 2;
-    for (let k = 0; k <= n; k += n / tiles) {
-      g.beginPath();
-      g.moveTo(k, 0);
-      g.lineTo(k, n);
-      g.moveTo(0, k);
-      g.lineTo(n, k);
-      g.stroke();
-    }
-  }
-  const t = new THREE.CanvasTexture(cv);
-  t.wrapS = t.wrapT = THREE.RepeatWrapping;
-  t.repeat.set(repeat, repeat);
-  t.colorSpace = THREE.SRGBColorSpace;
-  t.anisotropy = 8;
-  return t;
-}
-
 function useGroundTextures() {
   return useMemo(
     () => ({
@@ -528,20 +495,24 @@ function GroundFirst({ children }: { children: React.ReactNode }) {
 }
 
 /** drei's Sky assumes y-up; this scene is z-up. */
-function ZUpSky() {
+function ZUpSky({ dusk = false }: { dusk?: boolean }) {
   const ref = useRef<THREE.Mesh>(null);
   useEffect(() => {
     const m = ref.current?.material as THREE.ShaderMaterial | undefined;
     m?.uniforms.up?.value.set(0, 0, 1);
   }, []);
-  return <Sky ref={ref as never} distance={4500} sunPosition={[22, -16, 30]} turbidity={4} rayleigh={0.9} mieCoefficient={0.003} mieDirectionalG={0.82} />;
+  return dusk ? (
+    <Sky ref={ref as never} distance={4500} sunPosition={[40, -30, 2]} turbidity={8} rayleigh={2.5} mieCoefficient={0.006} mieDirectionalG={0.9} />
+  ) : (
+    <Sky ref={ref as never} distance={4500} sunPosition={[22, -16, 30]} turbidity={4} rayleigh={0.9} mieCoefficient={0.003} mieDirectionalG={0.82} />
+  );
 }
 
 /**
  * Outdoor image-based lighting: a procedural sky dome (bright horizon, blue zenith, dark ground) with a low skyline
  * of buildings and a sun spot, filtered to a PMREM — gives car paint and glass the horizon reflection of a street.
  */
-function EnvLight() {
+function EnvLight({ dim = 0.85 }: { dim?: number }) {
   const { gl, scene } = useThree();
   useEffect(() => {
     const env = new THREE.Scene();
@@ -577,15 +548,34 @@ function EnvLight() {
     const pm = new THREE.PMREMGenerator(gl);
     const tex = pm.fromScene(env, 0.02).texture;
     scene.environment = tex;
-    scene.environmentIntensity = 0.85;
+    scene.environmentIntensity = dim;
     return () => {
       scene.environment = null;
       tex.dispose();
       pm.dispose();
       env.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
     };
-  }, [gl, scene]);
+  }, [gl, scene, dim]);
   return null;
+}
+
+/** Night: street lamps near the scene light the road (warm pools), the rest is dark. */
+function NightLights({ obstacles, focus, lit }: { obstacles: Obstacle[]; focus: { x: number; y: number }; lit: boolean }) {
+  const lamps = lit
+    ? obstacles
+        .filter((o) => o.kind === 'lamp')
+        .sort((a, b) => Math.hypot(a.a.x - focus.x, a.a.y - focus.y) - Math.hypot(b.a.x - focus.x, b.a.y - focus.y))
+        .slice(0, 6)
+    : [];
+  return (
+    <>
+      {lamps.map((o, k) => (
+        <pointLight key={k} position={[o.a.x, o.a.y, 7.6]} intensity={160} distance={30} decay={2} color="#ffd59a" />
+      ))}
+      {/* without lamps: a weak moonlight-like fill, plus generic street lighting when the scene is lit but no lamp was placed */}
+      {lit && lamps.length === 0 && <pointLight position={[focus.x, focus.y, 9]} intensity={260} distance={45} decay={2} color="#ffd59a" />}
+    </>
+  );
 }
 
 function TileGround({ c }: { c: SimpleCase }) {
@@ -646,10 +636,20 @@ export function Scene3D() {
       const v = caseVehicleParams(cv);
       if (!v || !cv.rest) return null;
       const d = damageSpec(cv);
-      return { v, field: d ? fieldFromDamage(v, d) : null, staticPose: cv.rest, paint: paintOf(cv.paint, i), model3d: cv.model3d };
+      // a wreck lying on its side / roof (rotation about the forward axis: + lifts the left side)
+      const staticRoll = cv.restAttitude === 'roof' ? Math.PI : cv.restAttitude === 'right' ? Math.PI / 2 : cv.restAttitude === 'left' ? -Math.PI / 2 : 0;
+      return { v, field: d ? fieldFromDamage(v, d) : null, staticPose: cv.rest, paint: paintOf(cv.paint, i), model3d: cv.model3d, staticRoll };
     });
   }, [replay, active, c.vehicles, simple]);
-  const curbs = simple ? (c.curbs ?? []) : (active?.scenario.curbs ?? []);
+  const curbs = simple ? caseCurbs(c) : (active?.scenario.curbs ?? []);
+  const roads = simple ? (c.roads ?? []) : [];
+  const wx = simple ? c.weather : undefined;
+  const night = wx?.light === 'night' || wx?.light === 'nightLit';
+  const dusk = wx?.light === 'dusk';
+  const overcast = wx?.sky === 'cloudy' || wx?.sky === 'rain' || wx?.sky === 'heavyRain' || wx?.sky === 'snow' || wx?.sky === 'fog';
+  const fogFar = wx?.sky === 'fog' ? Math.max(25, (wx.visibility ?? 100) * 1.3) : wx?.sky === 'heavyRain' ? 160 : wx?.sky === 'snow' ? 200 : 380;
+  const fogNear = wx?.sky === 'fog' ? 4 : wx?.sky === 'heavyRain' ? 30 : 110;
+  const fogColor = night ? '#0b0e14' : wx?.sky === 'fog' ? '#c7ccd1' : overcast ? '#aeb5bd' : '#d3dde6';
   const schemaKerb = curbs.filter((k) => Math.hypot(k.b.x - k.a.x, k.b.y - k.a.y) > 100);
   const drawnKerbs = curbs.filter((k) => !schemaKerb.includes(k));
 
@@ -675,15 +675,18 @@ export function Scene3D() {
       camera={{ position: [center.x - 0.5 * d, center.y - 0.85 * d, 0.48 * d], up: [0, 0, 1], fov: 40, near: 0.1, far: 2000 }}
       data-testid="scene3d"
     >
-      <ZUpSky />
-      <fog attach="fog" args={['#d3dde6', 110, 380]} />
-      <EnvLight />
-      <hemisphereLight args={['#e6efff', '#4a4a44', 0.35]} />
-      <directionalLight position={sun} intensity={2.6} color="#fff4e6" castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0003} shadow-normalBias={0.02}>
+      {night ? <color attach="background" args={['#0b0e14']} /> : overcast ? <color attach="background" args={[fogColor]} /> : <ZUpSky dusk={dusk} />}
+      <fog attach="fog" args={[fogColor, fogNear, fogFar]} />
+      <EnvLight dim={night ? 0.12 : overcast ? 0.6 : dusk ? 0.55 : 0.85} />
+      <hemisphereLight args={[night ? '#3a4a6a' : '#e6efff', '#4a4a44', night ? 0.25 : overcast ? 0.6 : 0.35]} />
+      {night && <NightLights obstacles={c.obstacles ?? []} focus={focus} lit={wx?.light === 'nightLit'} />}
+      <directionalLight position={sun} intensity={night ? 0.15 : overcast ? 1.1 : dusk ? 1.6 : 2.6} color={night ? '#9db4ff' : dusk ? '#ffb27a' : '#fff4e6'} castShadow shadow-mapSize={[2048, 2048]} shadow-bias={-0.0003} shadow-normalBias={0.02}>
         <orthographicCamera attach="shadow-camera" args={[-45, 45, 45, -45, 1, 140]} />
       </directionalLight>
       <GroundFirst>
-      {basemap === 'schema' ? <SchemaGround curbH={schemaKerb.length ? Math.max(...schemaKerb.map((k) => k.height)) : 0} /> : basemap === 'osm' || basemap === 'satellite' ? <TileGround c={c} /> : <GridGround />}
+      {roads.length > 0 ? (
+        <Roads3D roads={roads} snow={c.surface === 'snow' || wx?.sky === 'snow'} wet={c.surface === 'wet' || wx?.sky === 'rain' || wx?.sky === 'heavyRain'} />
+      ) : basemap === 'schema' ? <SchemaGround curbH={schemaKerb.length ? Math.max(...schemaKerb.map((k) => k.height)) : 0} /> : basemap === 'osm' || basemap === 'satellite' ? <TileGround c={c} /> : <GridGround />}
       </GroundFirst>
       <RoadObjects3D obstacles={(simple ? c.obstacles : active?.scenario.obstacles) ?? []} focus={focus} active={replay ? active : null} />
       {(basemap !== 'schema' ? curbs : drawnKerbs).length > 0 && <KerbStones curbs={basemap !== 'schema' ? curbs : drawnKerbs} />}

@@ -68,10 +68,12 @@ try {
   check(st.caseData.vehicles[1].rest.x > x0 + 0.5, `wreck dragged on the map (x ${x0.toFixed(1)} → ${st.caseData.vehicles[1].rest.x.toFixed(1)} m)`);
   await page.click('[data-testid=step-damage]');
   await page.click('[data-testid=damage0] [data-testid=zone-front-1]');
+  await page.click('[data-testid=damage0] [data-testid=zone-left-0]');
   await page.click('[data-testid=damage1] [data-testid=zone-left-0]');
   await page.click('[data-testid=damage1] [data-testid=zone-left-1]');
   st = await state();
   check(st.caseData.vehicles[1].damage?.face === 'left' && st.caseData.vehicles[1].damage.zones.length === 2, 'damage zones marked');
+  check(st.caseData.vehicles[0].damage?.face === 'front' && st.caseData.vehicles[0].damage.other?.left?.[0] === 0, 'damage on two sides: front (main impact) and front of the left side');
   await page.click('[data-testid=step-impact]');
   const pb = (await page.locator('[data-testid=plan2d]').boundingBox())!;
   await page.mouse.click(pb.x + pb.width * 0.45, pb.y + pb.height * 0.55);
@@ -94,7 +96,15 @@ try {
   st = await state();
   check(st.caseData.vehicles[0].path?.length === 2 && st.built?.scenario.approach?.[0]?.length === 2 && st.caseData.impact && Math.abs(st.caseData.impact.x - st.caseData.vehicles[0].path[1].x) > 1, 'path of travel drawn on the map, used by the replay');
   // kerb drawn on the map (conditions step) becomes part of the physics scenario
-  await page.click('[data-testid=step-conditions]');
+  await page.click('[data-testid=step-roads]');
+  // road from a template: crossroads (centre + direction), its kerbs join the physics
+  await page.click('[data-testid=road-cross]');
+  const rb = (await page.locator('[data-testid=plan2d]').boundingBox())!;
+  await page.mouse.click(rb.x + rb.width * 0.5, rb.y + rb.height * 0.5);
+  await page.mouse.click(rb.x + rb.width * 0.7, rb.y + rb.height * 0.5);
+  await page.click('[data-testid=road-cross]');
+  st = await state();
+  check(st.caseData.roads?.length === 1 && st.caseData.roads[0].strips.length === 2 && (st.built?.scenario.curbs?.length ?? 0) === 8, 'crossroads placed from a template, its 8 kerbs used by the physics');
   await page.click('[data-testid=curb-draw]');
   const kb = (await page.locator('[data-testid=plan2d]').boundingBox())!;
   await page.mouse.click(kb.x + kb.width * 0.2, kb.y + kb.height * 0.15);
@@ -104,7 +114,7 @@ try {
   await page.click('[data-testid=curb-draw]');
   st = await state();
   const cs = st.caseData.curbs ?? [];
-  check(cs.length === 2 && cs[0].b.x === cs[1].a.x && cs[0].b.y === cs[1].a.y && st.built?.scenario.curbs?.length === 2, 'kerb drawn on the map as one continuous run, used by the physics');
+  check(cs.length === 2 && cs[0].b.x === cs[1].a.x && cs[0].b.y === cs[1].a.y && st.built?.scenario.curbs?.length === 10, 'kerb drawn on the map as one continuous run, used by the physics');
   // roadside objects: a lamp post (one click) and a steel barrier (two clicks)
   await page.click('[data-testid=obj-lamp]');
   await page.mouse.click(kb.x + kb.width * 0.3, kb.y + kb.height * 0.85);
@@ -115,6 +125,32 @@ try {
   st = await state();
   const ob = st.caseData.obstacles ?? [];
   check(ob.length === 2 && ob[0].kind === 'lamp' && ob[1].kind === 'guardrail' && !!ob[1].b && st.built?.scenario.obstacles?.length === 2, 'lamp post and steel barrier placed on the map, used by the physics');
+  // weather
+  await page.click('[data-testid=step-conditions]');
+  await page.click('[data-testid=sky] >> text=deszcz');
+  st = await state();
+  check(st.caseData.weather?.sky === 'rain' && st.caseData.surface === 'wet', 'weather set; rain switches the dry road to wet');
+  // plan: wreck on its roof, start of the roll-over, braking marks, struck object
+  await page.click('[data-testid=step-wrecks]');
+  await page.click('[data-testid=attitude-chips1] >> text=na dachu');
+  await page.click('[data-testid=roll-start1]');
+  await page.mouse.click(rb.x + rb.width * 0.62, rb.y + rb.height * 0.35);
+  await page.click('[data-testid=step-traces]');
+  await page.click('[data-testid=skid-draw0-before]');
+  await page.mouse.click(rb.x + rb.width * 0.2, rb.y + rb.height * 0.62);
+  await page.mouse.click(rb.x + rb.width * 0.4, rb.y + rb.height * 0.62);
+  await page.keyboard.press('Escape');
+  await page.selectOption('[data-testid=contacts] select[aria-label=pojazd]', '1');
+  await page.selectOption('[data-testid=contacts] select[aria-label=skutek]', 'broken');
+  await page.click('[data-testid=contact-add]');
+  st = await state();
+  const ev = st.built?.scenario.evidence;
+  check(
+    st.caseData.vehicles[1].restAttitude === 'roof' && !!st.caseData.vehicles[1].rollStart && ev?.roll?.[1]?.rest === 'roof' && !!ev?.roll?.[1]?.start,
+    'wreck on its roof and start of the roll-over marked, used as evidence',
+  );
+  check((st.caseData.vehicles[0].skids?.[0]?.pts.length ?? 0) === 2 && st.caseData.vehicles[0].skids[0].when === 'before', 'braking mark drawn on the plan');
+  check(ev?.contacts?.length === 1 && ev.contacts[0].vehicle === 1 && ev.contacts[0].broken === true, 'struck object (lamp knocked down by P2) used as evidence');
   await page.click('[data-testid=step-result]');
   check(await page.locator('[data-testid=solve]').isVisible(), 'complete case is ready to compute');
   check(st.built !== null && st.built.scenario.unknowns.length === 10, 'physics scenario built from the case');
@@ -122,7 +158,9 @@ try {
   // ---------- 1b. example case solved in the browser ----------
   await page.click('[data-testid=step-place]');
   await page.click('text=★ Wczytaj przykład');
-  // the example starts computing by itself
+  // the example starts computing by itself, the computations stream past live
+  await page.waitForSelector('[data-testid=live-log] .live-row', { timeout: 60_000 });
+  check(true, 'live computation log streams during the search');
   await page.waitForSelector('[data-testid=report]', { timeout: 180_000 });
   st = await state();
   const v1 = st.caseValues.v1 * 3.6;

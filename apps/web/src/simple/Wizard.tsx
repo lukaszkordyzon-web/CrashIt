@@ -4,6 +4,8 @@ import { useEffect, useState } from 'react';
 import { PAINTS, paintOf, VEH_COLORS } from '../colors';
 import { modelParts, saveModel } from '../ui-3d/customModel';
 import { ConfirmButton } from '../components/fields';
+import { LiveLog } from './LiveLog';
+import { makeRoad, ROAD_KINDS, type RoadKind, roadLabel, ROUNDABOUTS, polyLen } from './roads';
 import { geocode, localToLonLat } from '../map/geo';
 import { defaultWorkers, useSolver } from '../solver/useSolver';
 import { useApp } from '../store';
@@ -11,9 +13,22 @@ import { useUi } from '../store-extra';
 import {
   type Basemap,
   BRAKING,
+  CONTACT_EFFECT,
+  type ContactEffect,
+  LIGHT,
+  type Light,
+  REST_ATTITUDE,
+  type RestAttitude,
+  SKID_KINDS,
+  type SkidMark,
+  skidBeforeOf,
+  SKY,
+  type Sky,
   type Braking,
   type CaseVehicle,
   caseVehicleParams,
+  type DamageFace,
+  ROOF_ZONES,
   CURB_HEIGHTS,
   damageEes,
   schemaCurbs,
@@ -30,20 +45,25 @@ import {
   vehicleName,
   ZONE_LABELS,
 } from './case';
-import { DamageDiagram } from './DamageDiagram';
+import { DamageDiagram, setMainFace } from './DamageDiagram';
 import { demoCase } from './demo';
 import { Report } from './Report';
 import { VehiclePicker } from './VehiclePicker';
 
-export const STEPS: Array<{ id: StepId; label: string; title: string }> = [
-  { id: 'place', label: 'Miejsce', title: 'Gdzie doszło do wypadku?' },
-  { id: 'vehicles', label: 'Pojazdy', title: 'Jakie pojazdy brały udział?' },
-  { id: 'wrecks', label: 'Wraki', title: 'Gdzie zatrzymały się pojazdy?' },
-  { id: 'damage', label: 'Uszkodzenia', title: 'Co zostało uszkodzone?' },
-  { id: 'impact', label: 'Zderzenie', title: 'Gdzie i jak się zderzyły?' },
-  { id: 'conditions', label: 'Warunki', title: 'Nawierzchnia i hamowanie' },
-  { id: 'result', label: 'Wynik', title: 'Jak mogło do tego dojść?' },
+export const STEPS: Array<{ id: StepId; label: string; title: string; phase: 0 | 1 | 2 }> = [
+  { id: 'place', label: 'Miejsce', title: 'Gdzie doszło do wypadku?', phase: 0 },
+  { id: 'roads', label: 'Drogi', title: 'Odwzoruj miejsce zdarzenia', phase: 0 },
+  { id: 'conditions', label: 'Warunki', title: 'Pogoda, oświetlenie, nawierzchnia', phase: 0 },
+  { id: 'vehicles', label: 'Pojazdy', title: 'Jakie pojazdy brały udział?', phase: 1 },
+  { id: 'impact', label: 'Tor', title: 'Tor jazdy i miejsce zderzenia', phase: 1 },
+  { id: 'wrecks', label: 'Wraki', title: 'Położenie końcowe pojazdów', phase: 1 },
+  { id: 'traces', label: 'Ślady', title: 'Ślady na jezdni i uderzone obiekty', phase: 1 },
+  { id: 'damage', label: 'Uszkodzenia', title: 'Co zostało uszkodzone?', phase: 1 },
+  { id: 'result', label: 'Symulacja', title: 'Symulacja: jak do tego doszło?', phase: 2 },
 ];
+/** Steps with required data (a tick once complete). */
+const REQUIRED = new Set<StepId>(['vehicles', 'impact', 'wrecks', 'damage']);
+const PHASES = ['1 · Świat: miejsce i drogi', '2 · Plan sytuacyjny zdarzenia', '3 · Symulacja'];
 
 function Chips<T extends string | number>({ value, options, onChange, testId }: { value: T; options: Array<[T, string, string?]>; onChange: (v: T) => void; testId?: string }) {
   return (
@@ -73,11 +93,18 @@ export function Wizard() {
 
   return (
     <div className="wizard">
+      <div className="phases" data-testid="phases">
+        {PHASES.map((p, k) => (
+          <button key={k} className={cur.phase === k ? 'on' : ''} onClick={() => setStep(STEPS.find((s) => s.phase === k)!.id)}>
+            {p}
+          </button>
+        ))}
+      </div>
       <ol className="stepper">
         {STEPS.map((s, i) => (
-          <li key={s.id} className={`${s.id === step ? 'cur' : ''} ${i < STEPS.length - 1 && done(s.id) && i !== 0 ? 'done' : ''}`}>
+          <li key={s.id} className={`${s.id === step ? 'cur' : ''} ${REQUIRED.has(s.id) && done(s.id) ? 'done' : ''}`}>
             <button onClick={() => setStep(s.id)} data-testid={`step-${s.id}`}>
-              <span className="num">{i < STEPS.length - 1 && i > 0 && done(s.id) ? '✓' : i + 1}</span>
+              <span className="num">{REQUIRED.has(s.id) && done(s.id) ? '✓' : i + 1}</span>
               <span className="lbl">{s.label}</span>
             </button>
           </li>
@@ -86,8 +113,10 @@ export function Wizard() {
       <div className="scroll wizard-body">
         <h2>{cur.title}</h2>
         {step === 'place' && <StepPlace />}
+        {step === 'roads' && <StepRoads />}
         {step === 'vehicles' && <StepVehicles />}
         {step === 'wrecks' && <StepWrecks />}
+        {step === 'traces' && <StepTraces />}
         {step === 'damage' && <StepDamage />}
         {step === 'impact' && <StepImpact />}
         {step === 'conditions' && <StepConditions />}
@@ -140,6 +169,15 @@ function StepPlace() {
       // keep everything in place on the ground: shift local coordinates
       c.vehicles.forEach((v) => v.rest && (v.rest = { ...v.rest, x: v.rest.x - m.x, y: v.rest.y - m.y }));
       if (c.impact) c.impact = { x: c.impact.x - m.x, y: c.impact.y - m.y };
+      const sh = (p: { x: number; y: number }) => ({ x: p.x - m.x, y: p.y - m.y });
+      c.vehicles.forEach((v) => {
+        if (v.path) v.path = v.path.map(sh);
+        if (v.rollStart) v.rollStart = sh(v.rollStart);
+        if (v.skids) v.skids = v.skids.map((k) => ({ ...k, pts: k.pts.map(sh) }));
+      });
+      if (c.curbs) c.curbs = c.curbs.map((k) => ({ ...k, a: sh(k.a), b: sh(k.b) }));
+      if (c.obstacles) c.obstacles = c.obstacles.map((o) => ({ ...o, a: sh(o.a), ...(o.b ? { b: sh(o.b) } : {}) }));
+      if (c.roads) c.roads = c.roads.map((r) => ({ ...r, ctrl: r.ctrl.map(sh), strips: r.strips.map((st) => ({ ...st, pts: st.pts.map(sh) })) }));
     });
   };
 
@@ -359,24 +397,49 @@ function Looks({ i, cv }: { i: number; cv: CaseVehicle }) {
 }
 
 function StepWrecks() {
-  const { caseData } = useApp();
+  const { caseData, updateCase } = useApp();
+  const { rollDraw, setRollDraw } = useUi();
+  useEffect(() => () => setRollDraw(null), [setRollDraw]);
   return (
     <div className="stack">
       <p className="lead">
         Przeciągnij sylwetki na mapie tam, gdzie pojazdy <b>zatrzymały się po wypadku</b> (np. ze zdjęć lub szkicu policji). Uchwyt ↻ przy przodzie obraca pojazd.
       </p>
       {caseData.vehicles.map((cv, i) => (
-        <div key={i} className="card row">
-          <VehHead i={i} cv={cv} />
-          <span className="grow" />
-          {cv.rest ? (
-            <span className="muted small">
-              ({cv.rest.x.toFixed(1)}, {cv.rest.y.toFixed(1)}) m · {((cv.rest.psi * 180) / Math.PI).toFixed(0)}°
-            </span>
-          ) : (
-            <span className="status status-warning">najpierw wybierz model</span>
+        <section key={i} className="card" data-testid={`wreckcard${i}`}>
+          <div className="row">
+            <VehHead i={i} cv={cv} />
+            <span className="grow" />
+            {cv.rest ? (
+              <span className="muted small">
+                ({cv.rest.x.toFixed(1)}, {cv.rest.y.toFixed(1)}) m · {((cv.rest.psi * 180) / Math.PI).toFixed(0)}°
+              </span>
+            ) : (
+              <span className="status status-warning">najpierw wybierz model</span>
+            )}
+          </div>
+          <div className="field">
+            <span>Jak leżał po zatrzymaniu?</span>
+            <Chips<RestAttitude | 'unknown'>
+              testId={`attitude-chips${i}`}
+              value={cv.restAttitude ?? 'unknown'}
+              onChange={(a) => updateCase((c) => void (a === 'unknown' ? delete c.vehicles[i].restAttitude : (c.vehicles[i].restAttitude = a)))}
+              options={[['unknown', 'nie wiadomo'], ...(Object.keys(REST_ATTITUDE) as RestAttitude[]).map((a): [RestAttitude, string] => [a, REST_ATTITUDE[a]])]}
+            />
+          </div>
+          <div className="row wrap">
+            <button className={rollDraw === i ? 'primary' : ''} onClick={() => setRollDraw(rollDraw === i ? null : i)} data-testid={`roll-start${i}`}>
+              {rollDraw === i ? 'Kliknij na mapie…' : cv.rollStart ? '⟲ Przestaw początek dachowania' : '⟲ Zaznacz początek dachowania'}
+            </button>
+            {cv.rollStart && <button onClick={() => updateCase((c) => void delete c.vehicles[i].rollStart)}>Usuń</button>}
+          </div>
+          {(cv.rollStart || (cv.restAttitude && cv.restAttitude !== 'wheels')) && (
+            <p className="muted small">
+              Symulacja będzie szukać przebiegu, w którym pojazd przewraca się{cv.rollStart ? ' w zaznaczonym miejscu (rysy na jezdni, ślad na krawężniku, wybity rów)' : ''}
+              {cv.restAttitude && cv.restAttitude !== 'wheels' ? ` i zatrzymuje ${REST_ATTITUDE[cv.restAttitude]}` : ''}.
+            </p>
           )}
-        </div>
+        </section>
       ))}
       <p className="muted small">Dokładność rzędu pół metra w zupełności wystarczy — program uwzględnia niepewność.</p>
     </div>
@@ -387,7 +450,10 @@ function StepDamage() {
   const { caseData, updateCase } = useApp();
   return (
     <div className="stack">
-      <p className="lead">Kliknij strefy, które są wgniecione, i oceń, jak głęboko. Z tego program oszacuje energię zderzenia.</p>
+      <p className="lead">
+        Kliknij strefy, które są wgniecione, i oceń, jak głęboko. Uszkodzenia mogą być z kilku stron (np. przód i narożnik boku, dach po dachowaniu): pierwsza zaznaczona strona to{' '}
+        <b>główne uderzenie</b> (czerwone) — z niego program liczy energię zderzenia pojazdów; pozostałe (pomarańczowe) to uszkodzenia dodatkowe.
+      </p>
       {caseData.vehicles.map((cv, i) => {
         const ees = damageEes(cv);
         return (
@@ -396,9 +462,25 @@ function StepDamage() {
             <DamageDiagram cv={cv} color={VEH_COLORS[i]} onChange={(d) => updateCase((c) => void (c.vehicles[i].damage = d))} />
             {cv.damage && cv.damage.zones.length > 0 && (
               <>
-                <div className="muted small">
-                  Uszkodzony {FACE_LABEL[cv.damage.face]}: {cv.damage.zones.map((z) => ZONE_LABELS[cv.damage!.face][z]).join(', ')}
+                <div className="muted small" data-testid={`damage-text${i}`}>
+                  Główne uderzenie — {FACE_LABEL[cv.damage.face]}: {cv.damage.zones.map((z) => ZONE_LABELS[cv.damage!.face][z]).join(', ')}
+                  {(Object.entries(cv.damage.other ?? {}) as Array<[DamageFace, number[]]>).map(([f, zs]) => (
+                    <span key={f}>
+                      {' · '}
+                      {f === 'roof' ? `dach: ${zs.map((z) => ROOF_ZONES[z]).join(', ')}` : `${FACE_LABEL[f]}: ${zs.map((z) => ZONE_LABELS[f][z]).join(', ')}`}
+                    </span>
+                  ))}
                 </div>
+                {Object.keys(cv.damage.other ?? {}).some((f) => f !== 'roof') && (
+                  <div className="field">
+                    <span>Która strona przyjęła uderzenie drugiego pojazdu?</span>
+                    <Chips<string>
+                      value={cv.damage.face}
+                      onChange={(f) => updateCase((c) => void (c.vehicles[i].damage = setMainFace(c.vehicles[i].damage!, f as Exclude<DamageFace, 'roof'>)))}
+                      options={[cv.damage.face, ...Object.keys(cv.damage.other ?? {}).filter((f) => f !== 'roof')].map((f) => [f, FACE_LABEL[f as keyof typeof FACE_LABEL]])}
+                    />
+                  </div>
+                )}
                 <Chips<Severity>
                   value={cv.damage.severity}
                   onChange={(s) => updateCase((c) => void (c.vehicles[i].damage!.severity = s))}
@@ -494,8 +576,46 @@ export function headingWord(h: number): string {
 
 function StepConditions() {
   const { caseData, updateCase } = useApp();
+  const w = caseData.weather ?? { sky: 'clear' as Sky, light: 'day' as Light };
+  const setW = (f: (w: NonNullable<typeof caseData.weather>) => void) =>
+    updateCase((c) => {
+      c.weather = { ...(c.weather ?? { sky: 'clear', light: 'day' }) };
+      f(c.weather);
+    });
   return (
     <div className="stack">
+      <div className="field">
+        <span>Pogoda</span>
+        <Chips<Sky>
+          testId="sky"
+          value={w.sky}
+          onChange={(s) =>
+            updateCase((c) => {
+              c.weather = { ...(c.weather ?? { sky: 'clear', light: 'day' }), sky: s };
+              // rain / snow make a dry road unlikely: suggest the matching surface
+              const sf = SKY[s].surface;
+              if (sf && c.surface === 'dry') c.surface = sf;
+            })
+          }
+          options={(Object.keys(SKY) as Sky[]).map((k) => [k, SKY[k].label])}
+        />
+      </div>
+      <div className="field">
+        <span>Oświetlenie</span>
+        <Chips<Light> testId="light" value={w.light} onChange={(l) => setW((x) => void (x.light = l))} options={(Object.keys(LIGHT) as Light[]).map((k) => [k, LIGHT[k]])} />
+      </div>
+      <div className="grid2">
+        <label className="field">
+          <span>Temperatura [°C]</span>
+          <input type="number" step={1} value={w.temp ?? ''} placeholder="—" onChange={(e) => setW((x) => void (e.target.value === '' ? delete x.temp : (x.temp = Number(e.target.value))))} />
+        </label>
+        {w.sky === 'fog' && (
+          <label className="field">
+            <span>Widoczność [m]</span>
+            <input type="number" min={10} step={10} value={w.visibility ?? 100} onChange={(e) => setW((x) => void (x.visibility = Math.max(10, Number(e.target.value))))} />
+          </label>
+        )}
+      </div>
       <div className="field">
         <span>Nawierzchnia</span>
         <Chips<Surface>
@@ -504,29 +624,222 @@ function StepConditions() {
           options={(Object.keys(SURFACES) as Surface[]).map((s) => [s, SURFACES[s].label, `przyczepność ≈ ${SURFACES[s].mu}`])}
         />
       </div>
-      {caseData.vehicles.map((cv, i) => (
-        <section key={i} className="card">
-          <VehHead i={i} cv={cv} />
-          {cv.stationary ? (
-            <div className="muted">pojazd stał w chwili zderzenia</div>
-          ) : (
-            <>
-              <div className="field">
-                <span>Czy kierowca hamował po zderzeniu / przed nim?</span>
-                <Chips<Braking> value={cv.braking} onChange={(b) => updateCase((c) => void (c.vehicles[i].braking = b))} options={(Object.keys(BRAKING) as Braking[]).map((b) => [b, BRAKING[b]])} />
-              </div>
-              <label className="field">
-                <span>Ślady hamowania przed miejscem zderzenia [m] (0 = brak)</span>
-                <input type="number" min={0} step={1} value={cv.skidBefore} onChange={(e) => updateCase((c) => void (c.vehicles[i].skidBefore = Math.max(0, Number(e.target.value))))} />
-              </label>
-            </>
-          )}
-        </section>
-      ))}
-      <p className="muted small">Mocno uszkodzone koła program traktuje jako zablokowane — tak zwykle bywa po silnym uderzeniu.</p>
+      <p className="muted small">
+        Nawierzchnia ustala przyczepność opon (program bada też wartości wokół niej). Pogoda i oświetlenie trafiają do opisu sprawy i do widoku 3D
+        {w.temp !== undefined && w.temp <= 3 && caseData.surface !== 'ice' && caseData.surface !== 'snow' ? ' — przy temperaturze bliskiej zera rozważ gołoledź (lód)' : ''}.
+      </p>
+    </div>
+  );
+}
+
+function StepRoads() {
+  return (
+    <div className="stack">
+      <p className="lead">
+        Zbuduj miejsce zdarzenia na podkładzie mapy: <b>drogi z krawężnikami</b> wstawisz z szablonów, potem dorysuj pojedyncze krawężniki i <b>infrastrukturę</b> — latarnie, słupy, bariery,
+        wiaty, rowy. To jest świat, w którym potem policzymy wypadek.
+      </p>
+      <Roads />
       <Curbs />
       <RoadObjects />
     </div>
+  );
+}
+
+const ROAD_WIDTHS: Array<[number, string, string]> = [
+  [5.5, '5,5 m', 'droga lokalna, osiedlowa'],
+  [7, '7 m', 'typowa jezdnia dwupasowa'],
+  [10.5, '10,5 m', 'trzy pasy / szeroka ulica'],
+  [14, '14 m', 'cztery pasy (bez pasa dzielącego)'],
+];
+const KERBS: Array<[number, string, string]> = [[0, 'brak (pobocze)', 'droga zamiejska'], ...CURB_HEIGHTS];
+
+/** Roads from templates: straight, curve, crossroads, T-junction, roundabout, freehand — kerbs come with them. */
+function Roads() {
+  const { caseData, updateCase } = useApp();
+  const { roadDraw, setRoadDraw } = useUi();
+  const roads = caseData.roads ?? [];
+  const [opts, setOpts] = useState({ width: 7, kerb: 0.12, radius: 18 });
+  useEffect(() => () => setRoadDraw(null), [setRoadDraw]);
+  const set = (o: Partial<typeof opts>) => {
+    const n = { ...opts, ...o };
+    setOpts(n);
+    if (roadDraw) setRoadDraw({ ...roadDraw, ...n });
+  };
+  const pick = (k: RoadKind) => setRoadDraw(roadDraw?.kind === k ? null : { kind: k, pts: [], ...opts });
+  void makeRoad;
+  return (
+    <section className="card" data-testid="roads">
+      <div className="veh-head">
+        <b>Drogi</b> <span className="muted">{roads.length ? `${roads.length} na mapie` : 'brak'}</span>
+      </div>
+      <div className="row wrap">
+        {(Object.keys(ROAD_KINDS) as RoadKind[]).map((k) => (
+          <button key={k} className={roadDraw?.kind === k ? 'primary' : ''} onClick={() => pick(k)} data-testid={`road-${k}`}>
+            {ROAD_KINDS[k].label}
+          </button>
+        ))}
+      </div>
+      <div className="field">
+        <span>Szerokość jezdni</span>
+        <Chips<number> value={opts.width} onChange={(w) => set({ width: w })} options={ROAD_WIDTHS} />
+      </div>
+      <div className="field">
+        <span>Krawężnik</span>
+        <Chips<number> value={opts.kerb} onChange={(k) => set({ kerb: k })} options={KERBS} />
+      </div>
+      {roadDraw?.kind === 'roundabout' && (
+        <div className="field">
+          <span>Wielkość ronda</span>
+          <Chips<number> value={opts.radius} onChange={(r) => set({ radius: r })} options={ROUNDABOUTS} />
+        </div>
+      )}
+      {roadDraw && <p className="muted small">{ROAD_KINDS[roadDraw.kind].hint} Esc przerywa.</p>}
+      {roads.length > 0 && (
+        <ul className="curb-list">
+          {roads.map((r, k) => (
+            <li key={k}>
+              <span>
+                #{k + 1} · {roadLabel(r)}
+              </span>
+              <button className="link" onClick={() => updateCase((c) => void c.roads!.splice(k, 1))}>
+                usuń
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {roads.length > 0 && (
+        <div className="row">
+          <ConfirmButton onConfirm={() => updateCase((c) => void (c.roads = []))} label="Usuń wszystkie drogi" confirmLabel="Na pewno usunąć?" />
+        </div>
+      )}
+      <p className="muted small">Krawężniki dróg powstają same i są przerywane tam, gdzie drogi się łączą (wloty skrzyżowań, rondo). Pojedyncze krawężniki (zatoki, wysepki) dorysujesz niżej.</p>
+    </section>
+  );
+}
+
+/** Tyre marks, braking and the objects the vehicles struck — what was found on the road. */
+function StepTraces() {
+  const { caseData, updateCase } = useApp();
+  const { skidDraw, setSkidDraw } = useUi();
+  useEffect(() => () => setSkidDraw(null), [setSkidDraw]);
+  const [kind, setKind] = useState<SkidMark['kind']>('skid');
+  return (
+    <div className="stack">
+      <p className="lead">
+        Narysuj na planie <b>ślady opon</b> (hamowania, znoszenia) i rysy, wskaż, czy kierowcy hamowali, oraz które <b>obiekty</b> pojazdy uderzyły.
+      </p>
+      <div className="field">
+        <span>Rodzaj śladu do narysowania</span>
+        <Chips<SkidMark['kind']> value={kind} onChange={(k) => (setKind(k), skidDraw && setSkidDraw({ ...skidDraw, kind: k }))} options={(Object.keys(SKID_KINDS) as Array<SkidMark['kind']>).map((k) => [k, SKID_KINDS[k]])} />
+      </div>
+      {caseData.vehicles.map((cv, i) => (
+        <section key={i} className="card" data-testid={`traces${i}`}>
+          <VehHead i={i} cv={cv} />
+          {!cv.stationary && (
+            <div className="field">
+              <span>Czy kierowca hamował?</span>
+              <Chips<Braking> value={cv.braking} onChange={(b) => updateCase((c) => void (c.vehicles[i].braking = b))} options={(Object.keys(BRAKING) as Braking[]).map((b) => [b, BRAKING[b]])} />
+            </div>
+          )}
+          <div className="row wrap">
+            {(['before', 'after'] as const).map((when) => {
+              const on = skidDraw?.vehicle === i && skidDraw.when === when;
+              return (
+                <button key={when} className={on ? 'primary' : ''} data-testid={`skid-draw${i}-${when}`} onClick={() => setSkidDraw(on ? null : { vehicle: i, when, kind, pts: [] })}>
+                  {on ? 'Gotowe' : when === 'before' ? '✎ Ślad przed zderzeniem' : '✎ Ślad po zderzeniu'}
+                </button>
+              );
+            })}
+          </div>
+          {skidDraw?.vehicle === i && <p className="muted small">Klikaj punkty wzdłuż śladu (na łuku kilka). Koniec: drugie kliknięcie w ostatni punkt albo Esc. Każde koło osobno albo jeden ślad dla pojazdu.</p>}
+          {(cv.skids ?? []).length > 0 && (
+            <ul className="curb-list">
+              {cv.skids!.map((m, k) => (
+                <li key={k}>
+                  <span>
+                    {SKID_KINDS[m.kind]} · {m.when === 'before' ? 'przed zderzeniem' : 'po zderzeniu'} · {polyLen(m.pts).toFixed(1)} m
+                  </span>
+                  <button className="link" onClick={() => updateCase((c) => void c.vehicles[i].skids!.splice(k, 1))}>
+                    usuń
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {!cv.stationary && !(cv.skids ?? []).some((m) => m.when === 'before') && (
+            <label className="field">
+              <span>albo wpisz długość śladów hamowania przed zderzeniem [m] (0 = brak)</span>
+              <input type="number" min={0} step={1} value={cv.skidBefore} onChange={(e) => updateCase((c) => void (c.vehicles[i].skidBefore = Math.max(0, Number(e.target.value))))} />
+            </label>
+          )}
+          {skidBeforeOf(cv) > 0 && !cv.stationary && <div className="muted small">Hamowanie przed zderzeniem na odcinku {skidBeforeOf(cv).toFixed(1)} m — raport poda prędkość przed hamowaniem.</div>}
+        </section>
+      ))}
+      <Contacts />
+      <p className="muted small">Mocno uszkodzone koła program traktuje jako zablokowane — tak zwykle bywa po silnym uderzeniu.</p>
+    </div>
+  );
+}
+
+/** Which objects of the infrastructure the vehicles struck and with what effect. */
+function Contacts() {
+  const { caseData, updateCase } = useApp();
+  const objs = caseData.obstacles ?? [];
+  const contacts = caseData.contacts ?? [];
+  const [draft, setDraft] = useState<{ vehicle: 0 | 1; obstacle: number; effect: ContactEffect }>({ vehicle: 0, obstacle: 0, effect: 'damaged' });
+  const name = (k: number) => (objs[k] ? `#${k + 1} ${OBSTACLE_PROPS[objs[k].kind].label}` : `#${k + 1} (usunięty)`);
+  return (
+    <section className="card" data-testid="contacts">
+      <div className="veh-head">
+        <b>Uderzone obiekty</b> <span className="muted">{contacts.length ? `${contacts.length}` : 'brak'}</span>
+      </div>
+      {objs.length === 0 ? (
+        <p className="muted small">Na planie nie ma obiektów — dodasz je w kroku „Drogi” (latarnie, bariery, słupy…).</p>
+      ) : (
+        <>
+          <div className="row wrap">
+            <select aria-label="pojazd" value={draft.vehicle} onChange={(e) => setDraft({ ...draft, vehicle: Number(e.target.value) as 0 | 1 })}>
+              <option value={0}>P1</option>
+              <option value={1}>P2</option>
+            </select>
+            <select aria-label="obiekt" value={draft.obstacle} onChange={(e) => setDraft({ ...draft, obstacle: Number(e.target.value) })}>
+              {objs.map((_, k) => (
+                <option key={k} value={k}>
+                  {name(k)}
+                </option>
+              ))}
+            </select>
+            <select aria-label="skutek" value={draft.effect} onChange={(e) => setDraft({ ...draft, effect: e.target.value as ContactEffect })}>
+              {(Object.keys(CONTACT_EFFECT) as ContactEffect[]).map((k) => (
+                <option key={k} value={k}>
+                  {CONTACT_EFFECT[k]}
+                </option>
+              ))}
+            </select>
+            <button onClick={() => updateCase((c) => void (c.contacts = [...(c.contacts ?? []), { ...draft, obstacle: Math.min(draft.obstacle, objs.length - 1) }]))} data-testid="contact-add">
+              Dodaj
+            </button>
+          </div>
+          {contacts.length > 0 && (
+            <ul className="curb-list">
+              {contacts.map((c, k) => (
+                <li key={k}>
+                  <span>
+                    P{c.vehicle + 1} {CONTACT_EFFECT[c.effect]}: {name(c.obstacle)}
+                  </span>
+                  <button className="link" onClick={() => updateCase((cc) => void cc.contacts!.splice(k, 1))}>
+                    usuń
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          <p className="muted small">Symulacja będzie szukać przebiegu, w którym pojazd trafia w ten obiekt (i np. ścina słup albo odbija się od bariery).</p>
+        </>
+      )}
+    </section>
   );
 }
 
@@ -730,6 +1043,7 @@ function StepResult() {
           </button>
         </div>
       )}
+      {solver.running && <LiveLog />}
       {solver.running && (
         <div className="cta">
           <div className="progress">
@@ -743,6 +1057,12 @@ function StepResult() {
       )}
       {solver.error && <div className="status status-critical">⛔ {solver.error}</div>}
       {caseValues && !solver.running && <Report />}
+      {!solver.running && solver.history.length > 0 && (
+        <details className="looks">
+          <summary>Zapis obliczeń ({solver.history[solver.history.length - 1].evaluations.toLocaleString('pl')} symulacji)</summary>
+          <LiveLog />
+        </details>
+      )}
     </div>
   );
 }

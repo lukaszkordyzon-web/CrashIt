@@ -30,6 +30,8 @@ export interface CemOptions {
   postInflate: number;
   signal?: AbortSignal;
   onProgress?: (p: CemProgress) => void;
+  /** Every evaluated batch (physical parameters x: N×d, outputs: N×OUT_STRIDE) — for a live view of the search. */
+  onBatch?: (iter: number, x: Float64Array, out: Float64Array, n: number) => void;
 }
 
 export const DEFAULT_CEM: CemOptions = {
@@ -152,6 +154,7 @@ export async function runCem(sc: Scenario, evaluator: Evaluator, options: Partia
 
     const out = await evaluator.evaluate(x, N);
     evaluations += N;
+    o.onBatch?.(iter, x, out, N);
     if (o.signal?.aborted) {
       stopReason = 'aborted';
       break;

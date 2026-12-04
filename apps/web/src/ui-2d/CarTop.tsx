@@ -3,7 +3,7 @@ import { useMemo } from 'react';
 import { type CrushField, computeDisplacements } from '../ui-3d/deformation';
 import { type Pt, shade, topShape } from './topShape';
 
-export type CarVariant = 'solid' | 'wreck' | 'ghost' | 'outline';
+export type CarVariant = 'solid' | 'wreck' | 'ghost' | 'outline' | 'sketch';
 
 /** Deform plan-view polygons (body frame) with the 3D crush field evaluated at mid height. */
 function makeDeformer(v: VehicleParams, field: CrushField | null, progress: number) {
@@ -89,6 +89,22 @@ export function CarTop({
         {ghost && <polygon points={poly(d.glass)} fill={color} fillOpacity={0.18} />}
         {ghost && <polygon points={poly(d.headlights[0])} fill="#fff" fillOpacity={0.35} />}
         {ghost && <polygon points={poly(d.headlights[1])} fill="#fff" fillOpacity={0.35} />}
+      </g>
+    );
+  }
+
+  if (variant === 'sketch') {
+    // plan sytuacyjny: line drawing — outline in the vehicle colour, windscreen, front marked, crush in red
+    const damaged = d.body.pts.filter((_, i) => d.body.hit[i]);
+    return (
+      <g transform={transform} onPointerDown={onPointerDown} style={style} data-testid={testId}>
+        {title && <title>{title}</title>}
+        <polygon points={poly(d.body.pts)} fill="#ffffff" fillOpacity={0.92} stroke={color} strokeWidth={2} vectorEffect="non-scaling-stroke" strokeLinejoin="round" />
+        <polygon points={poly(d.glass)} fill="none" stroke="#6b7280" strokeWidth={0.8} vectorEffect="non-scaling-stroke" />
+        {d.headlights.map((h, i) => (
+          <polygon key={`h${i}`} points={poly(h)} fill={color} />
+        ))}
+        {damaged.length > 1 && <polyline points={poly(damaged)} fill="none" stroke="#d11a2a" strokeWidth={3.5} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />}
       </g>
     );
   }

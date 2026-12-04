@@ -86,6 +86,25 @@ export interface Evidence {
   ees: [ScalarEvidence | null, ScalarEvidence | null];
   /** PDOF "from" angle per vehicle [rad, body frame]. */
   pdof: [ScalarEvidence | null, ScalarEvidence | null];
+  /** How each wreck lies at rest and where its roll-over began, from the scene (null = not stated). */
+  roll?: [RollEvidence | null, RollEvidence | null];
+  /** Vehicle ↔ object contacts found at the scene (index into Scenario.obstacles). */
+  contacts?: ContactEvidence[];
+}
+
+export interface RollEvidence {
+  /** Resting attitude (undefined = not stated). */
+  rest?: 'wheels' | 'side' | 'roof';
+  /** Where the roll-over began. */
+  start?: Vec2;
+  sigmaStart?: number;
+}
+
+export interface ContactEvidence {
+  vehicle: 0 | 1;
+  obstacle: number;
+  /** The object was broken off / knocked down (true), stood (false), or not stated (null). */
+  broken: boolean | null;
 }
 
 export interface Scenario {

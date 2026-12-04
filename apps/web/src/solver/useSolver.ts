@@ -1,7 +1,8 @@
-import { computePosterior, ParamSpace, runCem } from '@crashit/cem-solver';
+import { computePosterior, OUT, OUT_STRIDE, ParamSpace, runCem } from '@crashit/cem-solver';
 import { createEvalWorker, WorkerPool } from '@crashit/worker';
 import { useRef } from 'react';
 import { useApp } from '../store';
+import { type LiveRow, useUi } from '../store-extra';
 
 export interface SolverSettings {
   samples: number;
@@ -36,6 +37,7 @@ export function useSolver() {
     abort.current = ctl;
     const t0 = performance.now();
     setSolver({ running: true, history: [], result: null, posterior: null, error: null, elapsed: 0, stale: false });
+    useUi.getState().clearLive();
     try {
       await pool.init(scenario, space.keys);
       const result = await runCem(scenario, pool, {
@@ -43,6 +45,34 @@ export function useSolver() {
         maxIter: s.maxIter,
         seed: s.seed,
         signal: ctl.signal,
+        onBatch: (iter, x, out, n) => {
+          // a handful of the variants of this batch (and its best one) for the live log
+          const d = space.d;
+          const pick: number[] = [];
+          let best = 0;
+          for (let i = 0; i < n; i++) if (out[i * OUT_STRIDE + OUT.J] < out[best * OUT_STRIDE + OUT.J]) best = i;
+          const every = Math.max(1, Math.floor(n / 14));
+          for (let i = 0; i < n; i += every) pick.push(i);
+          pick.push(best);
+          const row = (i: number): LiveRow => {
+            const o = i * OUT_STRIDE;
+            return {
+              iter,
+              n: i,
+              x: Array.from(x.subarray(i * d, i * d + d)),
+              J: out[o + OUT.J],
+              edef: out[o + OUT.EDEF],
+              dv: [out[o + OUT.DV1], out[o + OUT.DV2]],
+              rest: [
+                { x: out[o + OUT.RX1], y: out[o + OUT.RY1] },
+                { x: out[o + OUT.RX2], y: out[o + OUT.RY2] },
+              ],
+              status: out[o + OUT.STATUS],
+              best: i === best,
+            };
+          };
+          useUi.getState().pushLive(pick.map(row));
+        },
         onProgress: (p) => {
           const st = useApp.getState().solver;
           useApp.getState().setSolver({ history: [...st.history, p], elapsed: (performance.now() - t0) / 1000 });

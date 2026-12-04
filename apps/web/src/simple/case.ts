@@ -16,6 +16,7 @@ import {
   type WheelConfig,
 } from '@crashit/physics-core';
 import { findModel, modelLabel, stiffnessFor, toVehicleParams } from '@crashit/vehicle-db';
+import { polyLen, type Road, roadKerbs } from './roads';
 
 /* ------------------------------------------------------------------ *
  * "Case" = what a non-expert user describes. Everything else derives. *
@@ -62,9 +63,79 @@ export const ZONE_LABELS: Record<Face, [string, string, string]> = {
 export const FACE_LABEL: Record<Face, string> = { front: 'przód', rear: 'tył', left: 'lewy bok', right: 'prawy bok' };
 
 export interface CaseDamage {
+  /** Main impact face (the one that took the collision with the other vehicle). */
   face: Face;
   zones: number[];
   severity: Severity;
+  /** Further damaged faces (a corner hit wraps round, a roll-over crushes the roof, a post dents a side). */
+  other?: Partial<Record<Face | 'roof', number[]>>;
+}
+
+/** Damaged face of the body, roof included. */
+export type DamageFace = Face | 'roof';
+export const ROOF_ZONES: [string, string, string] = ['przód dachu', 'środek dachu', 'tył dachu'];
+
+/** How a wreck lies at rest. */
+export type RestAttitude = 'wheels' | 'left' | 'right' | 'roof';
+export const REST_ATTITUDE: Record<RestAttitude, string> = {
+  wheels: 'na kołach',
+  left: 'na lewym boku',
+  right: 'na prawym boku',
+  roof: 'na dachu',
+};
+
+/** Tyre / scrape marks drawn on the plan. */
+export interface SkidMark {
+  pts: Vec2[];
+  /** Before the impact (braking) or after it (sliding wreck). */
+  when: 'before' | 'after';
+  /** Kind of mark. */
+  kind: 'skid' | 'yaw' | 'scrape';
+}
+export const SKID_KINDS: Record<SkidMark['kind'], string> = {
+  skid: 'ślad hamowania (blokada kół)',
+  yaw: 'ślad bocznego znoszenia',
+  scrape: 'rysy / żłobienia nawierzchni',
+};
+
+/** What a vehicle did to an object of the infrastructure, as found at the scene. */
+export type ContactEffect = 'broken' | 'damaged' | 'bounced' | 'touched';
+export const CONTACT_EFFECT: Record<ContactEffect, string> = {
+  broken: 'ściął / przewrócił',
+  damaged: 'uszkodził (wygiął, naruszył)',
+  bounced: 'uderzył i odbił się',
+  touched: 'otarł się',
+};
+export interface Contact {
+  vehicle: 0 | 1;
+  /** Index into SimpleCase.obstacles. */
+  obstacle: number;
+  effect: ContactEffect;
+}
+
+export type Sky = 'clear' | 'cloudy' | 'rain' | 'heavyRain' | 'snow' | 'fog';
+export const SKY: Record<Sky, { label: string; surface?: Surface }> = {
+  clear: { label: 'bezchmurnie' },
+  cloudy: { label: 'pochmurno' },
+  rain: { label: 'deszcz', surface: 'wet' },
+  heavyRain: { label: 'ulewa', surface: 'wet' },
+  snow: { label: 'opady śniegu', surface: 'snow' },
+  fog: { label: 'mgła' },
+};
+export type Light = 'day' | 'dusk' | 'night' | 'nightLit';
+export const LIGHT: Record<Light, string> = {
+  day: 'dzień',
+  dusk: 'zmierzch / świt',
+  night: 'noc, bez oświetlenia',
+  nightLit: 'noc, oświetlenie uliczne',
+};
+export interface Weather {
+  sky: Sky;
+  light: Light;
+  /** Air temperature [°C]. */
+  temp?: number;
+  /** Visibility [m] (fog). */
+  visibility?: number;
 }
 
 export interface CaseVehicle {
@@ -87,6 +158,12 @@ export interface CaseVehicle {
   model3d?: { key: string; name: string; flip: boolean; part?: number };
   /** Path of travel before the impact drawn on the map (from far away towards the impact). */
   path?: Vec2[];
+  /** How the wreck lies at rest (default on its wheels). */
+  restAttitude?: RestAttitude;
+  /** Where the roll-over most likely began (marks on the road, scraped kerb). */
+  rollStart?: Vec2;
+  /** Tyre and scrape marks of this vehicle. */
+  skids?: SkidMark[];
 }
 
 export type Basemap = 'osm' | 'satellite' | 'schema' | 'none';
@@ -104,6 +181,12 @@ export interface SimpleCase {
   curbs?: Curb[];
   /** Roadside objects: posts, trees, shelters, barriers, ditches. */
   obstacles?: Obstacle[];
+  /** Roads built from templates or drawn; their kerbs join the drawn ones. */
+  roads?: Road[];
+  /** Weather and light at the time of the accident. */
+  weather?: Weather;
+  /** Vehicle ↔ infrastructure contacts found at the scene. */
+  contacts?: Contact[];
 }
 
 /** Kerb heights offered in the UI [m]. */
@@ -115,7 +198,21 @@ export const CURB_HEIGHTS: Array<[number, string, string]> = [
 /** Kerbs of the schematic intersection (carriageways 7 m). */
 export const schemaCurbs = (height = 0.12): Curb[] => intersectionCurbs(3.5, height, 400);
 /** Kerbs used by the physics for a case. */
-export const caseCurbs = (c: SimpleCase): Curb[] => c.curbs ?? [];
+const roadKerbCache = new WeakMap<Road[], Curb[]>();
+export const caseRoadKerbs = (c: SimpleCase): Curb[] => {
+  if (!c.roads?.length) return [];
+  let k = roadKerbCache.get(c.roads);
+  if (!k) roadKerbCache.set(c.roads, (k = roadKerbs(c.roads)));
+  return k;
+};
+export const caseCurbs = (c: SimpleCase): Curb[] => [...(c.curbs ?? []), ...caseRoadKerbs(c)];
+
+/** Length of the braking marks before the impact [m] (drawn marks win over the typed value). */
+export const skidBeforeOf = (v: CaseVehicle): number => {
+  const drawn = (v.skids ?? []).filter((s) => s.when === 'before');
+  // several marks of one vehicle (left and right wheels) are parallel: the longest one counts
+  return drawn.length ? Math.max(...drawn.map((s) => polyLen(s.pts))) : v.skidBefore;
+};
 
 export const emptyVehicle = (): CaseVehicle => ({
   modelId: null,
@@ -141,7 +238,7 @@ export const emptyCase = (): SimpleCase => ({
 
 /* ------------------------------ readiness ------------------------------ */
 
-export type StepId = 'place' | 'vehicles' | 'wrecks' | 'damage' | 'impact' | 'conditions' | 'result';
+export type StepId = 'place' | 'roads' | 'conditions' | 'vehicles' | 'impact' | 'wrecks' | 'traces' | 'damage' | 'result';
 
 export function missingFor(c: SimpleCase): Array<{ step: StepId; text: string }> {
   const out: Array<{ step: StepId; text: string }> = [];
@@ -294,6 +391,17 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
   const curbs = caseCurbs(c);
   if (curbs.length) sc.curbs = curbs;
   if (c.obstacles?.length) sc.obstacles = c.obstacles;
+  if (c.vehicles.some((v) => v.restAttitude || v.rollStart))
+    sc.evidence.roll = c.vehicles.map((v) =>
+      v.restAttitude || v.rollStart
+        ? {
+            ...(v.restAttitude ? { rest: v.restAttitude === 'roof' ? 'roof' : v.restAttitude === 'wheels' ? 'wheels' : 'side' } : {}),
+            ...(v.rollStart ? { start: v.rollStart } : {}),
+          }
+        : null,
+    ) as NonNullable<Scenario['evidence']['roll']>;
+  const contacts = (c.contacts ?? []).filter((k) => c.obstacles?.[k.obstacle]);
+  if (contacts.length) sc.evidence.contacts = contacts.map((k) => ({ vehicle: k.vehicle, obstacle: k.obstacle, broken: k.effect === 'broken' ? true : k.effect === 'touched' ? null : false }));
   if (c.vehicles.some((v) => v.path?.length)) sc.approach = c.vehicles.map((v) => (v.path?.length ? v.path : null));
   return { scenario: sc, ees };
 }

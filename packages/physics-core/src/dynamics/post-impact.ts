@@ -1,3 +1,4 @@
+import type { Vec2 } from '../math/vec2';
 import { Rk4 } from '../math/rk4';
 import { solveImpact } from '../impact/kudlich-slibar';
 import { bodyCorners, type VehicleParams } from '../model/vehicle';
@@ -74,6 +75,8 @@ export interface RollSummary {
   rest: 'wheels' | 'side' | 'roof';
   /** Roll angle at rest [rad]. */
   phi: number;
+  /** CoG position where the car tipped past ~35° (start of the roll-over); null when it did not. */
+  start: Vec2 | null;
 }
 
 export interface CurbEvent {
@@ -121,6 +124,8 @@ export interface PostImpactResult {
   curbEvents: CurbEvent[];
   /** Impacts with roadside objects (only with options.obstacles). */
   obstacleEvents: ObstacleEvent[];
+  /** Closest approach of each vehicle's CoG to each object [m], [vehicle][obstacle]. */
+  obstacleNear: number[][];
   /** Roll-over of each vehicle. */
   roll: [RollSummary, RollSummary];
 }
@@ -351,7 +356,7 @@ export function simulatePostImpact(
     const h = cogHeightOf(v);
     const g0: RollGeom = { b: v.track / 2 + 0.08, h, br: 0.36 * v.width, H: v.height };
     const Ic = (v.mass * (v.width * v.width + v.height * v.height)) / 12;
-    return { g: g0, Ic, phi: 0, p: 0, active: false, max: 0, settled: true };
+    return { g: g0, Ic, phi: 0, p: 0, active: false, max: 0, settled: true, start: null as Vec2 | null };
   });
   const record = (t: number): void => {
     traj?.push({
@@ -617,6 +622,7 @@ export function simulatePostImpact(
     }
     R.phi = phiNew;
     R.max = Math.max(R.max, Math.abs(R.phi));
+    if (!R.start && R.max > 0.6) R.start = { x: s[o + IX], y: s[o + IY] };
     const dT = T0 - kineticOf(c, s, o);
     s[o + IW] += dT;
     // on the wheels and nearly level again: back to the tyre model
@@ -642,6 +648,8 @@ export function simulatePostImpact(
   const obsPoly = obstacles ? obstacles.map((o) => obstacleOutline(o)) : [];
   const obsState = obstacles ? obstacles.map(() => ({ energy: 0, broken: false })) : [];
   const obstacleEvents: ObstacleEvent[] = [];
+  /** Closest approach of each vehicle's CoG to each object [m] (for contacts stated at the scene). */
+  const obstacleNear: number[][] = [0, 1].map(() => (obstacles ?? []).map(() => Infinity));
   const evOf = new Map<string, ObstacleEvent>();
   const ditches = obstacles ? obstacles.filter((o) => o.kind === 'ditch') : [];
   const prevDitch = [0, 1].map(() => [0, 0, 0, 0]);
@@ -663,6 +671,18 @@ export function simulatePostImpact(
       const cy = s[o + IY];
       for (let k = 0; k < obstacles.length; k++) {
         const poly = obsPoly[k];
+        {
+          const ob = obstacles[k];
+          let d: number;
+          if (ob.b && ob.kind !== 'shelter') {
+            const ex = ob.b.x - ob.a.x;
+            const ey = ob.b.y - ob.a.y;
+            const l2 = ex * ex + ey * ey || 1;
+            const t = Math.max(0, Math.min(1, ((cx - ob.a.x) * ex + (cy - ob.a.y) * ey) / l2));
+            d = Math.hypot(cx - ob.a.x - ex * t, cy - ob.a.y - ey * t);
+          } else d = Math.hypot(cx - ob.a.x, cy - ob.a.y);
+          if (d < obstacleNear[i][k]) obstacleNear[i][k] = d;
+        }
         if (!poly || obsState[k].broken) continue;
         // quick reject on distance
         const P = OBSTACLE_PROPS[obstacles[k].kind];
@@ -828,6 +848,7 @@ export function simulatePostImpact(
     secondary,
     curbEvents,
     obstacleEvents,
-    roll: roll.map((R) => ({ maxRoll: R.max, quarterTurns: Math.floor(R.max / (Math.PI / 2) + 0.15), rest: restOrientation(R.phi), phi: R.phi })) as [RollSummary, RollSummary],
+    obstacleNear,
+    roll: roll.map((R) => ({ maxRoll: R.max, quarterTurns: Math.floor(R.max / (Math.PI / 2) + 0.15), rest: restOrientation(R.phi), phi: R.phi, start: R.start })) as [RollSummary, RollSummary],
   };
 }

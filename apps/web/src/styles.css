@@ -121,6 +121,10 @@ input[type='number']::-webkit-inner-spin-button { opacity: 0.4; }
 .chart { position: relative; }
 .chart svg { display: block; overflow: visible; }
 .chart .grid, .plan .grid { stroke: #2c3036; stroke-width: 1; }
+.plan .grid-paper { stroke: #e7e7e2; stroke-width: 1; }
+.plan-svg.sketch .veh-badge { fill: #1d1f23; stroke: #fff; }
+.plan .sk-label { font-size: 11px; font-weight: 600; paint-order: stroke; stroke: #fff; stroke-width: 3px; }
+.plan-svg:not(.sketch) .sk-label { stroke: #111; fill: #eee; }
 .chart .axis { stroke: #4a4f57; }
 .chart .crosshair { stroke: #8a9099; stroke-dasharray: 3 3; }
 .tick { fill: var(--text-secondary); font-size: 10px; }
@@ -190,7 +194,7 @@ input[type='number']::-webkit-inner-spin-button { opacity: 0.4; }
 .stepper li { flex: 1; }
 .stepper button { width: 100%; background: transparent; border: none; display: flex; flex-direction: column; align-items: center; gap: 3px; padding: 2px 0; color: var(--text-secondary); }
 .stepper .num { width: 24px; height: 24px; border-radius: 50%; border: 1.5px solid #4a5058; display: grid; place-items: center; font-size: 11px; font-weight: 600; }
-.stepper .lbl { font-size: 10.5px; }
+.stepper .lbl { font-size: 9.5px; white-space: nowrap; letter-spacing: -0.1px; }
 .stepper li.done .num { background: #0e2413; border-color: var(--good); color: #7fd88c; }
 .stepper li.cur .num { background: var(--accent); border-color: var(--accent); color: #fff; }
 .stepper li.cur .lbl { color: var(--text-primary); font-weight: 600; }
@@ -228,6 +232,7 @@ button:disabled { opacity: 0.45; cursor: default; }
 .dz rect { fill: #ffffff08; stroke: #5a6068; stroke-dasharray: 3 3; cursor: pointer; }
 .dz:hover rect { fill: #ffffff18; stroke: #c9ccd1; }
 .dz.on rect { fill: #e5484d55; stroke: #ff6b6b; stroke-dasharray: none; }
+.dz.on.other rect { fill: #f5a52455; stroke: #f5a524; }
 .dd-label { color: var(--text-secondary); font-size: 11px; text-align: center; }
 .hint-box { background: #13263d; border: 1px solid #1f4470; border-radius: 8px; padding: 7px 10px; font-size: 12.5px; }
 .results { display: flex; flex-direction: column; gap: 3px; }
@@ -377,3 +382,29 @@ ul.wheels li.bent { color: #f0c462; }
 .safety h3 .badge-detail { border-color: #2f6db0; color: #9cc6f2; background: #10223a; }
 ul.parts { margin: 0; padding-left: 18px; font-size: 13px; }
 ul.parts li b { font-weight: 600; }
+
+/* live computation log */
+.live { border: 1px solid var(--border); border-radius: 8px; background: #0b0d10; overflow: hidden; }
+.live-head { display: flex; flex-wrap: wrap; gap: 4px 14px; padding: 7px 10px; font-size: 11.5px; color: var(--text-secondary); border-bottom: 1px solid #1d2228; background: #10141a; }
+.live-head b { color: #8fe3a2; font-variant-numeric: tabular-nums; }
+.live-body { height: 210px; overflow: hidden; padding: 4px 0; font: 10.5px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; color: #9fb0c0; }
+.live-row { display: flex; flex-wrap: nowrap; gap: 9px; padding: 0 10px; white-space: nowrap; animation: livein 0.25s ease-out; }
+.live-row .it { color: #5d6b78; }
+.live-row .arrow { color: #5d6b78; }
+.live-row .j { color: #e8c46a; min-width: 62px; }
+.live-row.best { color: #c9f5d4; background: #0f2416; }
+.live-row.best .j { color: #8fe3a2; font-weight: 700; }
+.live-row.bad { color: #6b5257; }
+.live-row.bad .j { color: #d46a6a; }
+.live-row .tag { color: #8fe3a2; }
+.live-row.cursor { color: #8fe3a2; animation: blink 1s steps(2) infinite; }
+@keyframes livein { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+@keyframes blink { 50% { opacity: 0; } }
+.phases { display: flex; gap: 6px; padding: 8px 10px 0; font-size: 11px; }
+.phases button { flex: 1; border: 1px solid var(--border); background: transparent; color: var(--text-secondary); border-radius: 6px; padding: 4px 6px; }
+.phases button.on { border-color: var(--accent); color: var(--text-primary); background: #17223a; font-weight: 600; }
+.dd-roof { display: flex; gap: 4px; align-items: center; font-size: 12px; }
+.plan-check { margin: 4px 0 0; padding-left: 0; list-style: none; font-size: 13px; }
+.plan-check li { padding: 2px 0; }
+.plan-check li.ok { color: #8fe3a2; }
+.plan-check li.bad { color: #f0a35e; }
