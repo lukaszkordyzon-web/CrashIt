@@ -3,6 +3,26 @@ import { type ParamValues, presetSideImpact, type Scenario, simulate, type SimOu
 import { create } from 'zustand';
 import { buildScenario, emptyCase, type SimpleCase, type StepId } from './simple/case';
 import type { FreeRunView } from './simple/freerun';
+import { makeRoad } from './simple/roads';
+
+/**
+ * Roads keep their computed outline in the case; a case saved by an older version would show the old shapes
+ * (corners, roundabouts). Rebuild every road from its control points with the current geometry.
+ */
+function freshRoads(c: SimpleCase): SimpleCase {
+  if (!c.roads?.length) return c;
+  return {
+    ...c,
+    roads: c.roads.map((r) => {
+      try {
+        const n = makeRoad(r.kind, r.ctrl, r.opts ?? { width: r.strips?.[0]?.width ?? 7, kerb: r.kerb });
+        return n ? { ...r, ...n } : r;
+      } catch {
+        return r;
+      }
+    }),
+  };
+}
 
 export type View = '2d' | '3d';
 export type Mode = 'simple' | 'expert';
@@ -86,7 +106,7 @@ function loadSaved(): { caseData: SimpleCase; caseValues: ParamValues | null; st
 }
 
 const saved = loadSaved();
-const initialCase = saved?.caseData ?? emptyCase();
+const initialCase = saved?.caseData ? freshRoads(saved.caseData) : emptyCase();
 const initialExpert = presetSideImpact();
 
 export const useApp = create<AppState>((set, get) => ({
@@ -113,7 +133,10 @@ export const useApp = create<AppState>((set, get) => ({
     } else set({ mode });
   },
   setStep: (step) => set({ step }),
-  setCase: (c, values = null) => set({ caseData: c, caseValues: values, built: build(c, values), solver: emptySolver, freeRun: null, time: -PRE_IMPACT_T, playing: false }),
+  setCase: (c0, values = null) => {
+    const c = freshRoads(c0);
+    set({ caseData: c, caseValues: values, built: build(c, values), solver: emptySolver, freeRun: null, time: -PRE_IMPACT_T, playing: false });
+  },
   updateCase: (fn) => {
     const c = structuredClone(get().caseData);
     fn(c);
