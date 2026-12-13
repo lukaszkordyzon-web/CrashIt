@@ -77,6 +77,9 @@ export function contactGeometry(sc: Scenario, pv: ParamValues): { point: Vec2; a
   return { point: g.point, angle: g.angle };
 }
 
+/** Track sampling for comparing the motion with marks on the road [s]. */
+export const MARK_TRACK_DT = 0.03;
+
 /** Full forward model: impact (Kudlich–Slibar impulse or detailed deformable structures) → post-impact motion (RK4) → rest poses. */
 export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): SimOutcome {
   const [v1, v2] = sc.vehicles;
@@ -140,7 +143,8 @@ export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): 
     tMax: sc.sim.tMax,
     mu: pv.muRoad,
     peak: sc.muPeak,
-    recordDt: opts.recordDt,
+    // marks after the impact are compared with the wheel tracks: keep a coarse track even while solving
+    recordDt: opts.recordDt ?? (sc.evidence.marks?.some((m) => m.when === 'after') ? MARK_TRACK_DT : undefined),
     contact: { e: pv.e, muC: pv.muC },
     curbs: sc.curbs,
     obstacles: sc.obstacles,

@@ -1,4 +1,4 @@
-import { computeCost, type Marginal } from '@crashit/cem-solver';
+import { computeCost, type Marginal, markFit } from '@crashit/cem-solver';
 import { BRAKE_BUILD_UP, OBSTACLE_PROPS, pdofToClock, speedBeforeBraking } from '@crashit/physics-core';
 import { VEH_COLORS } from '../colors';
 import { SafetyPanel } from '../components/Safety';
@@ -307,6 +307,18 @@ function PlanCheck() {
         ok: c.effect === 'touched' ? true : c.effect === 'broken' ? broken : !broken,
         text: `${label}: w symulacji uderzenie, ${Math.round(ev.reduce((a, e) => a + e.energy, 0) / 1000)} kJ${broken ? ', obiekt ścięty' : ', obiekt stoi'}`,
       });
+  });
+  built.scenario.evidence.marks?.forEach((m, k) => {
+    const f = markFit(built.scenario, built.outcome, m);
+    if (f.missing) return;
+    items.push({
+      key: `m${k}`,
+      ok: f.rms < 2 * m.sigma,
+      text:
+        m.when === 'before'
+          ? `P${m.vehicle + 1}: ślad hamowania kończy się ${f.rms.toFixed(1)} m od przedniego koła w chwili zderzenia`
+          : `P${m.vehicle + 1}: ${m.kind === 'tyre' ? 'ślad opon' : 'rysy nawierzchni'} po zderzeniu — tor w symulacji średnio ${f.rms.toFixed(1)} m od śladu (najdalej ${f.max.toFixed(1)} m)`,
+    });
   });
   if (!items.length) return null;
   return (

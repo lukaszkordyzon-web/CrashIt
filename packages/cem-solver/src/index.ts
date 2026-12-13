@@ -6,3 +6,4 @@ export * from './evaluate';
 export * from './cem';
 export * from './posterior';
 export * from './importance';
+export * from './marks';

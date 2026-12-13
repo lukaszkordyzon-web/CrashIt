@@ -94,6 +94,9 @@ export const REST_ATTITUDE: Record<RestAttitude, string> = {
   roof: 'na dachu',
 };
 
+/** Position uncertainty of a mark drawn on the plan [m] (drawing on an aerial map ≈ ½ m). */
+export const MARK_SIGMA = 0.5;
+
 /** Tyre / scrape marks drawn on the plan. */
 export interface SkidMark {
   pts: Vec2[];
@@ -439,6 +442,13 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
     ) as NonNullable<Scenario['evidence']['roll']>;
   const contacts = (c.contacts ?? []).filter((k) => c.obstacles?.[k.obstacle]);
   if (contacts.length) sc.evidence.contacts = contacts.map((k) => ({ vehicle: k.vehicle, obstacle: k.obstacle, broken: k.effect === 'broken' ? true : k.effect === 'touched' ? null : false }));
+  // marks drawn on the plan: the wheel tracks of the simulation must follow them
+  const marks = c.vehicles.flatMap((v, i) =>
+    (v.skids ?? [])
+      .filter((m) => m.pts.length >= 2)
+      .map((m) => ({ vehicle: i as 0 | 1, pts: m.pts, when: m.when, kind: m.kind === 'scrape' ? ('scrape' as const) : ('tyre' as const), sigma: MARK_SIGMA })),
+  );
+  if (marks.length) sc.evidence.marks = marks;
   if (c.vehicles.some((v) => v.path?.length)) {
     sc.approach = c.vehicles.map((v) => (v.path?.length ? v.path : null));
     sc.approachBrake = c.vehicles.map((v) => {

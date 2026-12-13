@@ -23,11 +23,9 @@ export function demoCase(): SimpleCase {
         damage: { face: 'front', zones: [0, 1, 2], severity: 'medium' },
         heading: 0,
         headingCertainty: 'approx',
-        braking: 'abs',
+        braking: 'locked',
         stationary: false,
         skidBefore: 8,
-        // braking marks of the front wheels, ending just before the impact
-        skids: [-0.77, 0.77].map((dy) => ({ pts: [{ x: -8.4, y: -1.5 + dy }, { x: -0.4, y: -1.5 + dy }], when: 'before' as const, kind: 'skid' as const })),
       },
       {
         modelId: 'skoda-fabia-3',
@@ -48,7 +46,35 @@ export function demoCase(): SimpleCase {
     weather: { sky: 'cloudy', light: 'day', temp: 12 },
   };
   const sc = buildScenario(c)!.scenario;
-  const out = simulate(sc, DEMO_TRUTH);
+  const out = simulate(sc, DEMO_TRUTH, { recordDt: 0.05 });
+  // braking marks of P1's front wheels: 8 m, ending under the wheels at the impact
+  const p = out.poi[0];
+  const v0 = sc.vehicles[0];
+  const [cs, sn] = [Math.cos(p.psi), Math.sin(p.psi)];
+  const r1 = (x: number) => Math.round(x * 10) / 10;
+  c.vehicles[0].skids = [-1, 1].map((side) => {
+    const wx = p.x + cs * v0.lf - sn * side * (v0.track / 2);
+    const wy = p.y + sn * v0.lf + cs * side * (v0.track / 2);
+    return {
+      pts: [
+        { x: r1(wx - 8 * cs), y: r1(wy - 8 * sn) },
+        { x: r1(wx), y: r1(wy) },
+      ],
+      when: 'before' as const,
+      kind: 'skid' as const,
+    };
+  });
+  // yaw mark of P2's rear-left wheel as it was shoved sideways (first 0.8 s after the contact)
+  const v1 = sc.vehicles[1];
+  const tr = out.post!.trajectory!;
+  const t0 = tr[0].t;
+  const yaw = tr
+    .filter((q, k) => q.t - t0 <= 0.8 && k % 2 === 0)
+    .map((q) => {
+      const [x, y, psi] = q.s[1];
+      return { x: r1(x - Math.cos(psi) * v1.lr - Math.sin(psi) * (v1.track / 2)), y: r1(y - Math.sin(psi) * v1.lr + Math.cos(psi) * (v1.track / 2)) };
+    });
+  c.vehicles[1].skids = [{ pts: yaw, when: 'after', kind: 'yaw' }];
   c.vehicles.forEach((v, i) => {
     const r = out.rest[i];
     v.rest = { x: Math.round(r.x * 10) / 10, y: Math.round(r.y * 10) / 10, psi: Math.atan2(Math.sin(r.psi), Math.cos(r.psi)) };

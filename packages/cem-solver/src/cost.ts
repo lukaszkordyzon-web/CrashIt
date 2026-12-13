@@ -8,6 +8,7 @@ import {
   type SimOutcome,
   wrapToPi,
 } from "@crashit/physics-core";
+import { markFit } from "./marks";
 
 /** Huber threshold (in σ). */
 export const HUBER_C = 3;
@@ -188,6 +189,23 @@ export function computeCost(
       `kontakt P${c.vehicle + 1} z obiektem #${c.obstacle + 1}`,
       r * r,
       1,
+      r,
+    );
+  });
+
+  // tyre and scrape marks: the simulated wheel tracks must run along them; a braking mark ends under a wheel at the POI
+  ev.marks?.forEach((m, k) => {
+    const f = markFit(sc, out, m);
+    if (f.missing) return;
+    // a whole mark counts as two residuals: its position across and along the track are what the drawing fixes
+    const r = f.rms / m.sigma;
+    push(
+      `mark${k + 1}`,
+      m.when === "before"
+        ? `koniec śladu hamowania P${m.vehicle + 1} (${f.rms.toFixed(1)} m od koła w chwili zderzenia)`
+        : `${m.kind === "tyre" ? "ślad opon" : "rysy nawierzchni"} P${m.vehicle + 1} po zderzeniu (średnio ${f.rms.toFixed(1)} m od toru)`,
+      2 * r * r,
+      2,
       r,
     );
   });

@@ -94,6 +94,21 @@ export interface Evidence {
   roll?: [RollEvidence | null, RollEvidence | null];
   /** Vehicle ↔ object contacts found at the scene (index into Scenario.obstacles). */
   contacts?: ContactEvidence[];
+  /** Tyre and scrape marks measured at the scene, assigned to a vehicle. */
+  marks?: MarkEvidence[];
+}
+
+/**
+ * A mark on the road left by one vehicle. 'after': the simulated wheel tracks (tyre marks) or body path (scrapes)
+ * must pass along it. 'before': a braking mark ending at the impact — its end lies under a wheel at the POI.
+ */
+export interface MarkEvidence {
+  vehicle: 0 | 1;
+  pts: Vec2[];
+  when: 'before' | 'after';
+  kind: 'tyre' | 'scrape';
+  /** Measurement / drawing uncertainty of the mark position [m]. */
+  sigma: number;
 }
 
 export interface RollEvidence {
