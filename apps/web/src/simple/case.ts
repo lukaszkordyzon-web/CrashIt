@@ -2,7 +2,9 @@ import {
   type Curb,
   type Obstacle,
   intersectionCurbs,
+  clockToPdof,
   crash3Energy,
+  crushStations,
   type DamageSpec,
   eesFromEnergy,
   type Face,
@@ -94,6 +96,43 @@ export const REST_ATTITUDE: Record<RestAttitude, string> = {
   roof: 'na dachu',
 };
 
+/** Measured crush profile, PDOF and stiffness of the struck face. */
+export interface Measured {
+  /** Damage width L [m] and crush C1..C6 [m] (front / rear: from the left side, sides: from the front). */
+  L?: number;
+  c?: number[];
+  /** Offset of the middle of L from the middle of the face [m] (+ left for front / rear, + forward for the sides). */
+  offset?: number;
+  /** Direction of the impact force (clock: 12 = head-on). */
+  pdofClock?: number;
+  /** CRASH3 stiffness of the struck face with its source (crash test, database); absent: indicative class values. */
+  A?: number;
+  B?: number;
+  source?: string;
+}
+
+/** Uncertainty of a crush station measured at the inspection [m]. */
+export const CRUSH_SIGMA = 0.05;
+
+/** Uncertainty of a PDOF read from the damage (≈ ± half an hour on the clock) [rad]. */
+export const PDOF_SIGMA = (20 * Math.PI) / 180;
+
+/** A complete measured crush profile (L and six stations). */
+export const measuredProfile = (v: CaseVehicle): { L: number; c: number[] } | null => {
+  const m = v.measured;
+  return m?.L && m.L > 0.1 && m.c?.length === 6 && m.c.every((x) => Number.isFinite(x) && x >= 0) ? { L: m.L, c: m.c } : null;
+};
+
+/** CRASH3 stiffness of the struck face: measured / from a source when given, else the indicative class value. */
+export function caseStiffness(v: CaseVehicle): { A: number; B: number; source: string } | null {
+  const model = v.modelId ? findModel(v.modelId) : undefined;
+  if (!model) return null;
+  const est = stiffnessFor(model, v.damage?.face ?? 'front');
+  const m = v.measured;
+  if (m?.A && m.B) return { A: m.A, B: m.B, source: m.source?.trim() || 'podane przez użytkownika' };
+  return { ...est, source: 'wartości orientacyjne wg klasy nadwozia i masy (nie z testu zderzeniowego tego modelu)' };
+}
+
 /** Position uncertainty of a mark drawn on the plan [m] (drawing on an aerial map ≈ ½ m). */
 export const MARK_SIGMA = 0.5;
 
@@ -182,6 +221,8 @@ export interface CaseVehicle {
   restAttitude?: RestAttitude;
   /** Where the roll-over most likely began (marks on the road, scraped kerb). */
   rollStart?: Vec2;
+  /** Measurements from the vehicle inspection (optional, override the estimates). */
+  measured?: Measured;
   /** Tyre and scrape marks of this vehicle. */
   skids?: SkidMark[];
 }
@@ -317,6 +358,12 @@ export function damageSpec(c: CaseVehicle): DamageSpec | null {
     // shift so that the side centre sits at the middle of the body length (in CoG coordinates)
     center += vp.lf + vp.frontOverhang - vp.length / 2;
   }
+  const prof = measuredProfile(c);
+  if (prof) {
+    // measured: width and position from the inspection, depth = mean crush
+    const mid = c.damage.face === 'left' || c.damage.face === 'right' ? vp.lf + vp.frontOverhang - vp.length / 2 : 0;
+    return { face: c.damage.face, center: mid + (c.measured?.offset ?? center - mid), width: prof.L, depth: prof.c.reduce((a, x) => a + x, 0) / 6 };
+  }
   return { face: c.damage.face, center, width: zs.length * zone, depth: SEVERITY[c.damage.severity].depth };
 }
 
@@ -325,8 +372,9 @@ export function damageEes(c: CaseVehicle): number | null {
   const d = damageSpec(c);
   const model = c.modelId ? findModel(c.modelId) : undefined;
   if (!d || !model || !c.damage) return null;
-  const { A, B } = stiffnessFor(model, d.face);
-  const E = crash3Energy([d.depth, d.depth], d.width, A, B);
+  const { A, B } = caseStiffness(c)!;
+  const prof = measuredProfile(c);
+  const E = prof ? crash3Energy(prof.c, prof.L, A, B) : crash3Energy([d.depth, d.depth], d.width, A, B);
   return eesFromEnergy(E, model.mass + c.extraMass);
 }
 
@@ -353,6 +401,12 @@ export function layoutPreview(c: SimpleCase): { vehicles: Scenario['vehicles']; 
   const vehicles = c.vehicles.map((v) => {
     const p = toVehicleParams(findModel(v.modelId!)!, v.extraMass, v.damage!.face);
     p.damageWidth = damageSpec(v)!.width;
+    if (v.measured?.A && v.measured.B) {
+      const f = v.damage!.face;
+      p.crushA = v.measured.A;
+      p.crushB = v.measured.B;
+      p.stiffness = { ...p.stiffness, [f === 'left' || f === 'right' ? 'side' : f]: { A: v.measured.A, B: v.measured.B } };
+    }
     return p;
   }) as Scenario['vehicles'];
   return {
@@ -429,8 +483,9 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
     unknowns,
     evidence: {
       rest: c.vehicles.map((v) => ({ ...v.rest!, sigmaPos: 0.4, sigmaPsi: 6 * D2R, unwrapped: false })) as Scenario['evidence']['rest'],
-      ees: ees.map((e) => ({ value: e, sigma: Math.max(2, 0.3 * e) })) as Scenario['evidence']['ees'],
-      pdof: [null, null],
+      // measured crush: the stiffness dominates the uncertainty (≈ 20 %); estimated severity: ≈ 30 %
+      ees: ees.map((e, i) => ({ value: e, sigma: Math.max(measuredProfile(c.vehicles[i]) ? 1.5 : 2, (measuredProfile(c.vehicles[i]) ? 0.2 : 0.3) * e) })) as Scenario['evidence']['ees'],
+      pdof: c.vehicles.map((v) => (v.measured?.pdofClock ? { value: clockToPdof(v.measured.pdofClock), sigma: PDOF_SIGMA } : null)) as Scenario['evidence']['pdof'],
     },
     // detailed structure model: crush, force history and wheel damage come from the deformable outlines
     sim: { dt: 0.004, tMax: 15, impactModel: 'deformable' },
@@ -456,6 +511,12 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
     ) as NonNullable<Scenario['evidence']['roll']>;
   const contacts = (c.contacts ?? []).filter((k) => c.obstacles?.[k.obstacle]);
   if (contacts.length) sc.evidence.contacts = contacts.map((k) => ({ vehicle: k.vehicle, obstacle: k.obstacle, broken: k.effect === 'broken' ? true : k.effect === 'touched' ? null : false }));
+  if (c.vehicles.some((v) => measuredProfile(v)))
+    sc.evidence.crush = c.vehicles.map((v) => {
+      const prof = measuredProfile(v);
+      const d = damageSpec(v);
+      return prof && d ? { face: d.face, s: crushStations(d.center, prof.L, 6), c: prof.c, sigma: CRUSH_SIGMA } : null;
+    }) as NonNullable<Scenario['evidence']['crush']>;
   // marks drawn on the plan: the wheel tracks of the simulation must follow them
   const marks = c.vehicles.flatMap((v, i) =>
     (v.skids ?? [])

@@ -1,5 +1,5 @@
 import { computeCost, type Marginal, markFit } from '@crashit/cem-solver';
-import { BRAKE_BUILD_UP, OBSTACLE_PROPS, pdofToClock, speedBeforeBraking } from '@crashit/physics-core';
+import { BRAKE_BUILD_UP, crushAt, OBSTACLE_PROPS, pdofToClock, speedBeforeBraking } from '@crashit/physics-core';
 import { VEH_COLORS } from '../colors';
 import { SafetyPanel } from '../components/Safety';
 import { useApp } from '../store';
@@ -310,6 +310,26 @@ function PlanCheck() {
         ok: c.effect === 'touched' ? true : c.effect === 'broken' ? broken : !broken,
         text: `${label}: w symulacji uderzenie, ${Math.round(ev.reduce((a, e) => a + e.energy, 0) / 1000)} kJ${broken ? ', obiekt ścięty' : ', obiekt stoi'}`,
       });
+  });
+  built.scenario.evidence.crush?.forEach((cr, i) => {
+    const prof = built.outcome.detail?.profile[i];
+    if (!cr || !prof) return;
+    const sim = cr.s.map((s) => crushAt(prof, cr.face, s));
+    const rms = Math.sqrt(sim.reduce((a, x, k) => a + (x - cr.c[k]) ** 2, 0) / sim.length);
+    items.push({
+      key: `cr${i}`,
+      ok: rms < 2 * cr.sigma,
+      text: `P${i + 1}: profil zgniotu C1–C6 zmierzony ${cr.c.map((x) => Math.round(x * 100)).join('/')} cm, w symulacji ${sim.map((x) => Math.round(x * 100)).join('/')} cm (średnio ${Math.round(rms * 100)} cm różnicy)`,
+    });
+  });
+  built.scenario.evidence.pdof.forEach((p, i) => {
+    if (!p) return;
+    const d = Math.abs(Math.atan2(Math.sin(built.outcome.impact.pdof[i] - p.value), Math.cos(built.outcome.impact.pdof[i] - p.value)));
+    items.push({
+      key: `pd${i}`,
+      ok: d < 2 * p.sigma,
+      text: `P${i + 1}: kierunek uderzenia z oględzin godz. ${Math.round(pdofToClock(p.value))}, w symulacji godz. ${Math.round(pdofToClock(built.outcome.impact.pdof[i]))}`,
+    });
   });
   built.scenario.evidence.marks?.forEach((m, k) => {
     const f = markFit(built.scenario, built.outcome, m);

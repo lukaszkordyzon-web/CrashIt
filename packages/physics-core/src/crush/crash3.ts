@@ -41,3 +41,24 @@ export function splitEnergy(eDef: number, k1: number, k2: number): [number, numb
   const c2 = 1 / k2;
   return [(eDef * c1) / (c1 + c2), (eDef * c2) / (c1 + c2)];
 }
+
+/** Stations C1..Cn of a measured crush profile: equally spaced over width L around centre s0, C1 at the + end. */
+export function crushStations(center: number, width: number, n = 6): number[] {
+  return Array.from({ length: n }, (_, k) => center + width / 2 - (k * width) / (n - 1));
+}
+
+/**
+ * Permanent crush of a simulated outline at coordinate s along a face (linear between the element centres; 0 beyond
+ * the face). elements: the detailed structure model's crush profile of one vehicle.
+ */
+export function crushAt(elements: ReadonlyArray<{ face: string; s: number; crush: number }>, face: string, s: number): number {
+  const es = elements.filter((e) => e.face === face).sort((a, b) => a.s - b.s);
+  if (!es.length || s < es[0].s - 0.05 || s > es[es.length - 1].s + 0.05) return 0;
+  if (s <= es[0].s) return es[0].crush;
+  for (let k = 1; k < es.length; k++)
+    if (s <= es[k].s) {
+      const f = (s - es[k - 1].s) / (es[k].s - es[k - 1].s || 1);
+      return es[k - 1].crush + f * (es[k].crush - es[k - 1].crush);
+    }
+  return es[es.length - 1].crush;
+}

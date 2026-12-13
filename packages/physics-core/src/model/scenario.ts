@@ -2,6 +2,7 @@ import type { Vec2 } from '../math/vec2';
 import type { VehicleParams } from './vehicle';
 import type { WheelConfig } from './wheel';
 import type { ImpactLayout } from './layout';
+import type { Face } from './layout';
 import type { Curb } from './curb';
 import type { Obstacle } from './obstacle';
 
@@ -96,6 +97,17 @@ export interface Evidence {
   contacts?: ContactEvidence[];
   /** Tyre and scrape marks measured at the scene, assigned to a vehicle. */
   marks?: MarkEvidence[];
+  /** Measured crush profile (CRASH3 stations C1..Cn) of each vehicle's struck face. */
+  crush?: [CrushEvidence | null, CrushEvidence | null];
+}
+
+/** Crush measured at stations along a face (s: body y for front / rear, body x for the sides, CoG frame) [m]. */
+export interface CrushEvidence {
+  face: Face;
+  s: number[];
+  c: number[];
+  /** Measurement uncertainty of one station [m]. */
+  sigma: number;
 }
 
 /**

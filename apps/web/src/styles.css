@@ -436,3 +436,11 @@ ul.parts li b { font-weight: 600; }
 .ts-chart svg .crosshair { stroke: var(--text-secondary); stroke-width: 1; }
 .ts-chart figcaption { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--text-primary); }
 .ts-chart .legend-item { display: inline-flex; align-items: center; gap: 4px; }
+
+/* inspection measurements */
+.measured { border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; background: var(--surface-0); }
+.measured summary { cursor: pointer; font-size: 13px; color: var(--text-secondary); }
+.measured[open] summary { margin-bottom: 6px; }
+.measured-row { gap: 8px; align-items: flex-end; margin: 6px 0; }
+.opt-num { margin: 0; }
+.opt-num .row { gap: 4px; align-items: center; }

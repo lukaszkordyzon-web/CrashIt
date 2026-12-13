@@ -34,6 +34,9 @@ import {
   ROOF_ZONES,
   CURB_HEIGHTS,
   damageEes,
+  caseStiffness,
+  type Measured,
+  measuredProfile,
   schemaCurbs,
   emptyCase,
   FACE_LABEL,
@@ -493,15 +496,107 @@ function StepDamage() {
                 <div className="muted small">{SEVERITY[cv.damage.severity].hint}</div>
                 {ees !== null && (
                   <div className="hint-box">
-                    Takie uszkodzenia odpowiadają mniej więcej uderzeniu w sztywną ścianę z prędkością <b>{Math.round(ees * 3.6)} km/h</b> (EES).
+                    {measuredProfile(cv) ? 'Zmierzony profil zgniotu odpowiada' : 'Takie uszkodzenia odpowiadają mniej więcej'} uderzeniu w sztywną ścianę z prędkością{' '}
+                    <b>{Math.round(ees * 3.6)} km/h</b> (EES).
                   </div>
                 )}
+                <MeasuredForm i={i} cv={cv} />
               </>
             )}
           </section>
         );
       })}
     </div>
+  );
+}
+
+/** Optional number field: empty = not measured. */
+function OptNum({ label, value, unit, onChange, testId, width = 64 }: { label: string; value: number | undefined; unit?: string; onChange: (v: number | undefined) => void; testId?: string; width?: number }) {
+  const [text, setText] = useState(value === undefined ? '' : String(value));
+  useEffect(() => setText(value === undefined ? '' : String(value)), [value]);
+  const commit = () => {
+    const t = text.trim().replace(',', '.');
+    const v = t === '' ? undefined : Number(t);
+    if (v === undefined || Number.isFinite(v)) onChange(v);
+    else setText(value === undefined ? '' : String(value));
+  };
+  return (
+    <label className="field opt-num">
+      <span>{label}</span>
+      <span className="row">
+        <input value={text} style={{ width }} inputMode="decimal" data-testid={testId} onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && commit()} />
+        {unit && <span className="unit">{unit}</span>}
+      </span>
+    </label>
+  );
+}
+
+/** Measurements from the vehicle inspection: crush profile C1..C6, PDOF, stiffness with its source. */
+function MeasuredForm({ i, cv }: { i: number; cv: CaseVehicle }) {
+  const { updateCase } = useApp();
+  const m = cv.measured ?? {};
+  const set = (fn: (m: Measured) => void) =>
+    updateCase((c) => {
+      const mm: Measured = { ...(c.vehicles[i].measured ?? {}) };
+      fn(mm);
+      c.vehicles[i].measured = mm;
+    });
+  const st = caseStiffness(cv);
+  const side = cv.damage?.face === 'left' || cv.damage?.face === 'right';
+  const c = m.c ?? [];
+  const partial = (m.L !== undefined || c.some((x) => x !== undefined)) && !measuredProfile(cv);
+  return (
+    <details className="measured" data-testid={`measured${i}`} open={!!cv.measured}>
+      <summary>Pomiary z oględzin (opcjonalnie) — profil zgniotu C1–C6, kierunek uderzenia, sztywność</summary>
+      <p className="muted small">
+        Profil zgniotu wg CRASH3: szerokość strefy L i sześć głębokości w równych odstępach, {side ? 'od przodu do tyłu' : 'od lewej do prawej strony pojazdu'}. Zastępuje ocenę „lekko /
+        średnio / mocno” i jest porównywany z odkształceniem w symulacji.
+      </p>
+      <div className="row wrap measured-row">
+        <OptNum label="L" unit="m" value={m.L} onChange={(v) => set((mm) => void (mm.L = v))} testId={`crushL${i}`} />
+        {[0, 1, 2, 3, 4, 5].map((k) => (
+          <OptNum
+            key={k}
+            label={`C${k + 1}`}
+            unit="cm"
+            width={48}
+            value={c[k] !== undefined && c[k] !== null ? Math.round(c[k] * 1000) / 10 : undefined}
+            testId={`crushC${k + 1}-${i}`}
+            onChange={(v) =>
+              set((mm) => {
+                const arr = [...(mm.c ?? [])];
+                arr[k] = v === undefined ? (undefined as unknown as number) : v / 100;
+                mm.c = arr;
+              })
+            }
+          />
+        ))}
+        <OptNum label={side ? 'przesunięcie (+ do przodu)' : 'przesunięcie (+ w lewo)'} unit="m" value={m.offset} onChange={(v) => set((mm) => void (mm.offset = v))} />
+      </div>
+      {partial && <div className="status status-warning small">Profil niepełny — podaj L i wszystkie C1–C6 (0 tam, gdzie brak zgniotu). Do tego czasu liczona jest ocena z zaznaczenia.</div>}
+      <div className="field">
+        <span>Kierunek siły uderzenia (PDOF) z oględzin</span>
+        <Chips<number>
+          value={m.pdofClock ?? 0}
+          onChange={(h) => set((mm) => void (mm.pdofClock = h || undefined))}
+          options={[[0, 'nie określono'], ...[12, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((h) => [h, `godz. ${h}`] as [number, string])]}
+          testId={`pdof${i}`}
+        />
+      </div>
+      <div className="row wrap measured-row">
+        <OptNum label="sztywność A" unit="N/m" width={80} value={m.A} onChange={(v) => set((mm) => void (mm.A = v))} />
+        <OptNum label="sztywność B" unit="N/m²" width={90} value={m.B} onChange={(v) => set((mm) => void (mm.B = v))} />
+        <label className="field" style={{ flex: 1, minWidth: 160 }}>
+          <span>źródło sztywności</span>
+          <input value={m.source ?? ''} placeholder="np. test NHTSA nr …" onChange={(e) => set((mm) => void (mm.source = e.target.value))} />
+        </label>
+      </div>
+      {st && (
+        <div className="muted small" data-testid={`stiffness-src${i}`}>
+          Przyjęto A = {Math.round(st.A / 1000)} kN/m, B = {Math.round(st.B / 1000)} kN/m² — {st.source}.
+        </div>
+      )}
+    </details>
   );
 }
 

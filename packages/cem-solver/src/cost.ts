@@ -1,4 +1,5 @@
 import {
+  crushAt,
   type PathCurve,
   pathCurve,
   pathDemand,
@@ -137,6 +138,21 @@ export function computeCost(
     if (!p) return;
     const r = wrapToPi(out.impact.pdof[i] - p.value) / p.sigma;
     push(`pdof${i + 1}`, `PDOF P${i + 1}`, r * r, 1, r);
+  });
+
+  // measured crush profile vs the permanent crush of the detailed structure model at the same stations
+  ev.crush?.forEach((cr, i) => {
+    const prof = out.detail?.profile[i];
+    if (!cr || !prof) return;
+    let r2 = 0;
+    let sum = 0;
+    cr.s.forEach((s, k) => {
+      const r = (crushAt(prof, cr.face, s) - cr.c[k]) / cr.sigma;
+      r2 += r * r;
+      sum += r;
+    });
+    const n = cr.s.length;
+    push(`crush${i + 1}`, `profil zgniotu P${i + 1} (C1–C${n})`, r2, n, Math.sign(sum) * Math.sqrt(r2 / n));
   });
 
   // roll-over as found at the scene: resting attitude and where it began
