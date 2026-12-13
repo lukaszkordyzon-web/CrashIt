@@ -12,6 +12,8 @@ import { defaultWorkers, useSolver } from '../solver/useSolver';
 import { useApp } from '../store';
 import { useUi } from '../store-extra';
 import {
+  AFTER_IMPACT,
+  type AfterImpact,
   type Basemap,
   BRAKING,
   CONTACT_EFFECT,
@@ -1102,6 +1104,18 @@ function StepTraces() {
               <Chips<Braking> value={cv.braking} onChange={(b) => updateCase((c) => void (c.vehicles[i].braking = b))} options={(Object.keys(BRAKING) as Braking[]).map((b) => [b, BRAKING[b]])} />
             </div>
           )}
+          <div className="field">
+            <span title="Wpływa na drogę po zderzeniu tak samo jak prędkość. Jeśli nie wiadomo, program wyznaczy hamowanie razem z prędkościami (szerszy, ale uczciwy przedział).">
+              Koła po zderzeniu
+            </span>
+            <Chips<AfterImpact>
+              testId={`after${i}`}
+              value={cv.afterImpact ?? cv.braking}
+              onChange={(b) => updateCase((c) => void (c.vehicles[i].afterImpact = b))}
+              options={(Object.keys(AFTER_IMPACT) as AfterImpact[]).map((b) => [b, AFTER_IMPACT[b]])}
+            />
+            <span className="muted small">koła uszkodzone przez zgniot (zablokowane, wygięte) program uwzględnia sam</span>
+          </div>
           <div className="row wrap">
             {(['before', 'after'] as const).map((when) => {
               const on = skidDraw?.vehicle === i && skidDraw.when === when;

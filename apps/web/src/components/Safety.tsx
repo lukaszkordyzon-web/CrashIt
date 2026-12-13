@@ -215,6 +215,10 @@ export function SafetyPanel({ sc, out, names }: { sc: Scenario; out: SimOutcome;
           {pulse.source === 'structure' ? 'model szczegółowy konstrukcji' : 'model impulsowy (szacunek)'}
         </span>
       </h3>
+      <p className="status status-warning small" data-testid="safety-note">
+        Ocena orientacyjna — poza zakresem rekonstrukcji ruchu. Skala obrażeń (MAIS) pochodzi z ogólnych zależności statystycznych od Δv i przyspieszeń, nie uwzględnia pasów, poduszek,
+        pozycji ani wieku osób i nie była walidowana na danych medycznych. O obrażeniach rozstrzyga dokumentacja medyczna i biegły lekarz.
+      </p>
       <p className="muted small">
         Zderzenie trwało ok. <b>{(pulse.duration * 1000).toFixed(0)} ms</b>. Siła między pojazdami narastała do ok. <b>{(pulse.peakForce / 1000).toFixed(0)} kN</b> (średnio{' '}
         {(pulse.meanForce / 1000).toFixed(0)} kN) — to ciężar ok. {Math.round(pulse.peakForce / G / 1000)} t. Na oba auta działała ta sama siła, ale lżejsze doznało większego przeciążenia.

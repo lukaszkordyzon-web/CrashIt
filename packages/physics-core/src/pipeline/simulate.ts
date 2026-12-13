@@ -129,7 +129,11 @@ export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): 
     const zone = sc.layout ? sc.layout.damage[i] : zoneFromImpact(v, cg.poi[i], cg.point, forces[i]);
     return vehicleDamage(v, { face: zone.face, center: zone.center, width: zone.width }, energy[i], forces[i], cg.poi[i].psi);
   }) as [VehicleDamage, VehicleDamage];
-  const wheels = sc.sim.wheelDamage === false ? sc.wheels : ([0, 1].map((i) => applyWheelDamage(sc.wheels[i], damage[i].wheels)) as Scenario['wheels']);
+  // braking after the impact as an unknown: every wheel brakes with that share of its grip
+  const base = sc.wheels.map((ws, i) =>
+    sc.postBrake?.[i] || sc.unknowns.some((u) => u.key === (i === 0 ? 'kb1' : 'kb2')) ? ws.map((w) => ({ ...w, mode: 'braked' as const, brakeFactor: Math.max(0, Math.min(0.93, pv[i === 0 ? 'kb1' : 'kb2'] ?? 0)) })) : ws,
+  ) as Scenario['wheels'];
+  const wheels = sc.sim.wheelDamage === false ? base : ([0, 1].map((i) => applyWheelDamage(base[i], damage[i].wheels)) as Scenario['wheels']);
 
   const post = simulatePostImpact(sc.vehicles, wheels, init, {
     dt: opts.dt ?? sc.sim.dt,

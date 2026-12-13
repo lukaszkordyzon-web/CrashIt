@@ -19,6 +19,8 @@ const DEFAULT_BOUNDS: Record<ParamKey, [number, number]> = {
   impactDy: [-2, 2],
   psi1Off: [-0.3, 0.3],
   psi2Off: [-0.3, 0.3],
+  kb1: [0, 0.93],
+  kb2: [0, 0.93],
 };
 
 /** Current parameter values (forward simulation) + which ones are unknowns for CEM (with bounds). */

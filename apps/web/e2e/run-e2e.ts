@@ -174,7 +174,7 @@ try {
   check(ev?.contacts?.length === 1 && ev.contacts[0].vehicle === 1 && ev.contacts[0].broken === true, 'struck object (lamp knocked down by P2) used as evidence');
   await page.click('[data-testid=step-result]');
   check(await page.locator('[data-testid=solve]').isVisible(), 'complete case is ready to compute');
-  check(st.built !== null && st.built.scenario.unknowns.length === 10, 'physics scenario built from the case');
+  check(st.built !== null && st.built.scenario.unknowns.length === 12, 'physics scenario built from the case (incl. braking after the impact)');
 
   // ---------- 1b. example case solved in the browser ----------
   await page.click('[data-testid=step-place]');

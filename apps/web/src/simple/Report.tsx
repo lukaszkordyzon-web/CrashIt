@@ -1,5 +1,5 @@
 import { computeCost, type Marginal } from '@crashit/cem-solver';
-import { OBSTACLE_PROPS, pdofToClock, speedBeforeBraking } from '@crashit/physics-core';
+import { BRAKE_BUILD_UP, OBSTACLE_PROPS, pdofToClock, speedBeforeBraking } from '@crashit/physics-core';
 import { VEH_COLORS } from '../colors';
 import { SafetyPanel } from '../components/Safety';
 import { useApp } from '../store';
@@ -18,15 +18,49 @@ export function Report() {
   const cost = computeCost(sc, sc.values, out);
   const ratio = cost.J / Math.max(1, cost.nResiduals);
   const worst = [...cost.terms].sort((a, b) => b.contribution - a.contribution)[0];
+  // degrees of freedom: measured residuals left over after fitting the unknowns
+  const nu = cost.nResiduals - sc.unknowns.length;
+  const thin = nu <= 2;
   const quality =
     out.status !== 'OK'
       ? { cls: 'status-critical', text: 'Model nie odtworzył zderzenia — sprawdź ustawienie pojazdów i miejsce zderzenia.' }
       : ratio < 2
-        ? { cls: 'status-good', text: 'Dobre dopasowanie — symulacja zgadza się ze śladami.' }
+        ? thin
+          ? { cls: 'status-warning', text: 'Symulacja zgadza się ze śladami, ale danych jest za mało, by to był mocny test — wynik zależy od przyjętych założeń.' }
+          : { cls: 'status-good', text: 'Dobre dopasowanie — symulacja zgadza się ze śladami.' }
         : ratio < 6
           ? { cls: 'status-warning', text: `Przybliżone dopasowanie — największa rozbieżność: ${worst?.label ?? '—'}.` }
           : { cls: 'status-serious', text: `Słabe dopasowanie — sprawdź dane (${worst?.label ?? '—'}).` };
   const mu = sc.values.muRoad;
+  const peak = sc.muPeak ?? 1;
+  const warnings: Array<{ key: string; text: string }> = [];
+  if (thin)
+    warnings.push({
+      key: 'nu',
+      text: `Dane niewystarczające: ${cost.nResiduals} pomiarów na ${sc.unknowns.length} niewiadomych (nadmiar ν = ${nu}). Wynik zależy od założeń — dodaj ślady hamowania lub znoszenia, dokładne położenia końcowe i uszkodzenia.`,
+    });
+  if (post && post.ess < 200)
+    warnings.push({ key: 'ess', text: `Przedziały oparte na małej liczbie efektywnych próbek (ESS ≈ ${Math.round(post.ess)}) — są przybliżone; przelicz ponownie lub dodaj dane.` });
+  caseData.vehicles.forEach((cv, i) => {
+    if (cv.braking === 'abs' && skidBeforeOf(cv) > 0)
+      warnings.push({
+        key: `abs${i}`,
+        text: `P${i + 1}: zaznaczono hamowanie z ABS i ślad hamowania — ABS zwykle nie zostawia wyraźnych śladów blokowania kół. Sprawdź, czy auto miało sprawny ABS (ślad może świadczyć o blokadzie).`,
+      });
+  });
+  const brakeShare = (cv: (typeof caseData.vehicles)[number]) => (cv.braking === 'abs' ? 0.93 * peak : 1);
+  const speedOf = (i: number) => marg(i === 0 ? 'v1' : 'v2')?.q50 ?? sc.values[i === 0 ? 'v1' : 'v2'];
+  const der = (key: string) => post?.derived.find((m) => m.key === key);
+  const afterText = (i: number) => {
+    const m = marg(i === 0 ? 'kb1' : 'kb2');
+    if (!m) return null;
+    const what = m.q50 < 0.15 ? 'koła raczej toczyły się' : m.q50 > 0.6 ? 'raczej hamował dalej' : 'nie da się rozstrzygnąć';
+    return `po zderzeniu: ${what} (k_b ≈ ${m.q50.toFixed(2)}, 90%: ${m.q05.toFixed(2)}–${m.q95.toFixed(2)})`;
+  };
+  const modelText =
+    sc.sim.impactModel === 'deformable'
+      ? 'szczegółowy model zderzenia odkształcalnych konstrukcji (siły z charakterystyk sztywności CRASH3 na obrysach pojazdów)'
+      : 'impulsowy model zderzenia Kudlicha–Slibara (ciała sztywne, chwilowy impuls)';
   const moved = [0, 1].map((i) => Math.hypot(out.rest[i].x - out.poi[i].x, out.rest[i].y - out.poi[i].y));
 
   return (
@@ -36,7 +70,9 @@ export function Report() {
           const m = marg(i === 0 ? 'v1' : 'v2');
           const v = sc.values[i === 0 ? 'v1' : 'v2'];
           const skid = skidBeforeOf(cv);
-          const before = skid > 0 && !cv.stationary ? speedBeforeBraking(v, skid, mu, cv.braking === 'abs' ? 0.85 : 1) : null;
+          const sb = (vi: number) => speedBeforeBraking(vi, skid, mu, brakeShare(cv), 9.81, BRAKE_BUILD_UP);
+          const before = skid > 0 && !cv.stationary ? sb(m ? m.q50 : v) : null;
+          const after = afterText(i);
           return (
             <div key={i} className="hero-card" style={{ borderColor: VEH_COLORS[i] }} data-testid={`hero${i}`}>
               <div className="hero-name">
@@ -58,7 +94,16 @@ export function Report() {
                       'najlepsze dopasowanie (przelicz, aby zobaczyć przedział)'
                     )}
                   </div>
-                  {before !== null && <div className="hero-sub">przed hamowaniem ok. {kmh(before)} km/h</div>}
+                  {before !== null && (
+                    <div className="hero-sub" title={`ślad ${skid.toFixed(1)} m, opóźnienie ${(brakeShare(cv) * mu).toFixed(2)}·g, narastanie ${BRAKE_BUILD_UP} s`}>
+                      przed hamowaniem ok. {kmh(before)} km/h{m ? ` (${kmh(sb(m.q05))}–${kmh(sb(m.q95))})` : ''}
+                    </div>
+                  )}
+                  {after && (
+                    <div className="hero-sub small" data-testid={`after-est${i}`}>
+                      {after}
+                    </div>
+                  )}
                 </>
               )}
               <div className="hero-foot muted small">prędkość w chwili zderzenia</div>
@@ -67,7 +112,14 @@ export function Report() {
         })}
       </div>
 
-      <div className={`status ${quality.cls}`}>{quality.text}</div>
+      <div className={`status ${quality.cls}`} data-testid="quality">
+        {quality.text}
+      </div>
+      {warnings.map((w) => (
+        <div key={w.key} className="status status-warning small" data-testid={`warn-${w.key}`}>
+          ⚠ {w.text}
+        </div>
+      ))}
 
       <div className="story">
         <h3>Najbardziej prawdopodobny przebieg</h3>
@@ -75,10 +127,15 @@ export function Report() {
           {caseData.vehicles.map((cv, i) => (
             <span key={i}>
               <b style={{ color: VEH_COLORS[i] }}>{vehicleName(cv, i)}</b>{' '}
-              {cv.stationary && sc.values[i === 0 ? 'v1' : 'v2'] < 0.6 ? 'stał' : `jechał ${headingWord(caseData.vehicles[i].heading ?? 0)} z prędkością ok. ${kmh(sc.values[i === 0 ? 'v1' : 'v2'])} km/h`}
+              {cv.stationary && speedOf(i) < 0.6 ? 'stał' : `jechał ${headingWord(caseData.vehicles[i].heading ?? 0)} z prędkością ok. ${kmh(speedOf(i))} km/h`}
               {i === 0 ? '. ' : '. '}
             </span>
           ))}
+          {post && [0, 1].some((i) => Math.abs(kmh(speedOf(i)) - kmh(sc.values[i === 0 ? 'v1' : 'v2'])) >= 2) && (
+            <span className="muted">
+              (Prędkości to mediany rozkładu; pokazana symulacja jest najlepiej dopasowanym wariantem: {kmh(sc.values.v1)} i {kmh(sc.values.v2)} km/h.){' '}
+            </span>
+          )}
           W chwili zderzenia prędkość {vehicleName(caseData.vehicles[0], 0)} zmieniła się o <b>{kmh(Math.hypot(out.impact.dv[0].x, out.impact.dv[0].y))} km/h</b>, a{' '}
           {vehicleName(caseData.vehicles[1], 1)} o <b>{kmh(Math.hypot(out.impact.dv[1].x, out.impact.dv[1].y))} km/h</b>.
         </p>
@@ -138,9 +195,14 @@ export function Report() {
         <tbody>
           <tr>
             <td title="zmiana prędkości w zderzeniu — miara obciążenia osób w pojeździe">Δv (zmiana prędkości)</td>
-            {out.impact.dv.map((d, i) => (
-              <td key={i}>{kmh(Math.hypot(d.x, d.y))} km/h</td>
-            ))}
+            {out.impact.dv.map((d, i) => {
+              const m = der(i === 0 ? 'dv1' : 'dv2');
+              return (
+                <td key={i}>
+                  {m ? `${kmh(m.q50)} km/h (${kmh(m.q05)}–${kmh(m.q95)})` : `${kmh(Math.hypot(d.x, d.y))} km/h`}
+                </td>
+              );
+            })}
           </tr>
           <tr>
             <td title="energia zgniotu wyrażona jako prędkość uderzenia w sztywną ścianę">EES (z modelu / z uszkodzeń)</td>
@@ -200,7 +262,8 @@ export function Report() {
       </div>
 
       <p className="disclaimer">
-        Wynik to rekonstrukcja modelowa (impulsowy model zderzenia Kudlicha–Slibara i symulacja ruchu po zderzeniu) — zależy od jakości wprowadzonych danych. Nie zastępuje opinii biegłego.
+        Wynik to rekonstrukcja modelowa: {modelText} oraz symulacja ruchu po zderzeniu (opony z przyczepnością szczytową i poślizgową, ABS). Prędkości podano jako medianę i przedział 90%
+        rozkładu a posteriori — przedział obejmuje niepewność danych tylko w zakresie przyjętych niewiadomych. Wynik zależy od jakości wprowadzonych danych i nie zastępuje opinii biegłego.
       </p>
     </div>
   );

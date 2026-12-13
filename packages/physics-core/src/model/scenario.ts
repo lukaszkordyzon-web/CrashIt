@@ -29,6 +29,8 @@ export const PARAM_KEYS = [
   'impactDy',
   'psi1Off',
   'psi2Off',
+  'kb1',
+  'kb2',
 ] as const;
 export type ParamKey = (typeof PARAM_KEYS)[number];
 export type ParamValues = Record<ParamKey, number>;
@@ -54,6 +56,8 @@ export const PARAM_META: Record<ParamKey, ParamMeta> = {
   impactDy: { label: 'miejsce zderzenia: przesunięcie y', unit: 'm' },
   psi1Off: { label: 'korekta kierunku jazdy P1', unit: 'rad' },
   psi2Off: { label: 'korekta kierunku jazdy P2', unit: 'rad' },
+  kb1: { label: 'hamowanie P1 po zderzeniu (udział przyczepności)', unit: '-' },
+  kb2: { label: 'hamowanie P2 po zderzeniu (udział przyczepności)', unit: '-' },
 };
 
 /** One unknown of the inverse problem. */
@@ -138,6 +142,11 @@ export interface Scenario {
    * values.muRoad is the sliding friction (what a locked-wheel skid mark measures). Default 1.
    */
   muPeak?: number;
+  /**
+   * Braking of vehicle i after the impact not known: its wheels brake with the share pv.kb1 / pv.kb2 of the grip
+   * (0 = rolling, 0.93 = full ABS; an unknown of the solver), before the crush damage to the wheels is applied.
+   */
+  postBrake?: [boolean, boolean];
   /** Kerbs on the scene (raised pavement / verges). */
   curbs?: Curb[];
   /**

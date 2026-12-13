@@ -44,7 +44,20 @@ export function VehiclesEditor() {
               step={step}
               min={0}
               value={v[k] as number}
-              onChange={(val) => update((sc) => void ((sc.vehicles[i][k] as number) = val))}
+              onChange={(val) =>
+                update((sc) => {
+                  const veh = sc.vehicles[i];
+                  // CRASH3 A/B shown here are those of the damaged face: the structure model reads the per-face table, so keep it in step
+                  if ((k === 'crushA' || k === 'crushB') && veh.stiffness) {
+                    const f = k === 'crushA' ? 'A' : 'B';
+                    for (const face of ['front', 'rear', 'side'] as const) {
+                      const st = veh.stiffness[face];
+                      if (st && st.A === veh.crushA && st.B === veh.crushB) veh.stiffness[face] = { ...st, [f]: val };
+                    }
+                  }
+                  (veh[k] as number) = val;
+                })
+              }
             />
           ))}
           <div className="subhead">Stan kół po zderzeniu</div>

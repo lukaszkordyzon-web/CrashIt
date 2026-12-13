@@ -39,6 +39,15 @@ export const BRAKING: Record<Braking, string> = {
   locked: 'hamował z blokadą kół',
 };
 
+/** Wheels after the impact: unknown (the solver estimates the braking), rolling, ABS braking, locked. */
+export type AfterImpact = 'unknown' | Braking;
+export const AFTER_IMPACT: Record<AfterImpact, string> = {
+  unknown: 'nie wiadomo',
+  none: 'toczyły się',
+  abs: 'hamował dalej (ABS)',
+  locked: 'zablokowane',
+};
+
 export type Severity = 'light' | 'medium' | 'heavy' | 'severe';
 export const SEVERITY: Record<Severity, { label: string; hint: string; depth: number }> = {
   light: { label: 'lekkie', hint: 'wgniecenia, zarysowania, pęknięty zderzak (do ~10 cm)', depth: 0.08 },
@@ -150,6 +159,11 @@ export interface CaseVehicle {
   heading: number | null;
   headingCertainty: HeadingCertainty;
   braking: Braking;
+  /**
+   * Wheels after the impact (before the damage the crush did to them). Absent: as `braking` (older cases);
+   * 'unknown': the braking share is an unknown of the solver.
+   */
+  afterImpact?: AfterImpact;
   stationary: boolean;
   /** Braking marks before the impact [m] (0 = none). */
   skidBefore: number;
@@ -236,6 +250,7 @@ export const emptyVehicle = (): CaseVehicle => ({
   heading: null,
   headingCertainty: 'approx',
   braking: 'abs',
+  afterImpact: 'unknown',
   stationary: false,
   skidBefore: 0,
 });
@@ -303,10 +318,11 @@ export function damageEes(c: CaseVehicle): number | null {
  * every simulated impact from the crush depth (wheel reached by the crush → bent, driven to the hub → jammed).
  */
 export function wheelsFor(c: CaseVehicle): WheelConfig[] {
+  const b = c.afterImpact === 'unknown' ? 'none' : (c.afterImpact ?? c.braking);
   const base: WheelConfig =
-    c.braking === 'abs'
+    b === 'abs'
       ? { mode: 'braked', brakeFactor: 0.93, steer: 0, muFactor: 1 }
-      : c.braking === 'locked'
+      : b === 'locked'
         ? { mode: 'locked', brakeFactor: 1, steer: 0, muFactor: 1 }
         : { mode: 'rolling', brakeFactor: 0, steer: 0, muFactor: 1 };
   return [0, 1, 2, 3].map(() => ({ ...base }));
@@ -363,7 +379,7 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
     { key: 'psi1Off', lo: -2.5 * hs[0], hi: 2.5 * hs[0], prior: { mean: 0, sigma: hs[0] } },
     { key: 'psi2Off', lo: -2.5 * hs[1], hi: 2.5 * hs[1], prior: { mean: 0, sigma: hs[1] } },
     { key: 'contactAngle', lo: -0.26, hi: 0.26 },
-    { key: 'e', lo: 0, hi: 0.3 },
+    { key: 'e', lo: 0, hi: 0.5, prior: { mean: 0.1, sigma: 0.12 } },
     { key: 'muC', lo: 0.2, hi: 0.8 },
     {
       key: 'muRoad',
@@ -403,6 +419,12 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
     sim: { dt: 0.004, tMax: 15, impactModel: 'deformable' },
     muPeak: surface.peak,
   };
+  // wheels after the impact not known: their braking is estimated with the speeds
+  const unknownAfter = c.vehicles.map((v) => v.afterImpact === 'unknown') as [boolean, boolean];
+  if (unknownAfter.some(Boolean)) {
+    sc.postBrake = unknownAfter;
+    unknownAfter.forEach((u, i) => u && sc.unknowns.push({ key: i === 0 ? 'kb1' : 'kb2', lo: 0, hi: 0.93 }));
+  }
   const curbs = caseCurbs(c);
   if (curbs.length) sc.curbs = curbs;
   if (c.obstacles?.length) sc.obstacles = c.obstacles;

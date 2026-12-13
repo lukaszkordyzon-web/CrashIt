@@ -179,6 +179,8 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
     impactDy: 0,
     psi1Off: 0,
     psi2Off: 0,
+    kb1: 0,
+    kb2: 0,
   };
   // the wheels keep the driver's steering and braking into the impact (then nobody steers)
   const wheels2 = sc.wheels.map((ws, i) => {
