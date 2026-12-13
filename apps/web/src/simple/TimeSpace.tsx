@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { VEH_COLORS } from '../colors';
 import { NumberInput } from '../components/fields';
 import { useApp } from '../store';
-import { DEFAULT_ANALYSIS, skidBeforeOf, SURFACES, vehicleName } from './case';
+import { DEFAULT_ANALYSIS, gradeAlong, skidBeforeOf, SURFACES, vehicleName } from './case';
 
 const kmh = (v: number) => Math.round(v * 3.6);
 
@@ -30,7 +30,7 @@ export function TimeSpacePanel({ marg }: { marg: (key: string) => Marginal | und
     const skid = skidBeforeOf(cv);
     // marks mean the wheels were braking; without braking assume an ABS emergency stop for the what-if variants
     const share = cv.braking === 'abs' || (cv.braking === 'none' && skid <= 0) ? 0.93 * peak : 1;
-    const program: BrakeProgram = { tReact: an.tReact, tBuild: an.tBuild, decel: share * mu * 9.81 };
+    const program: BrakeProgram = { tReact: an.tReact, tBuild: an.tBuild, decel: Math.max(0.5, share * mu * 9.81 + 9.81 * gradeAlong(caseData, cv.heading ?? 0)) };
     const lim = an.limit[i];
     const res = timeSpace({ vImpact: vImp, skid, program, tDanger: an.tDanger[i] ?? undefined, vLimit: lim ? lim / 3.6 : undefined });
     const j = 1 - i;

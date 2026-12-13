@@ -143,6 +143,7 @@ export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): 
     tMax: sc.sim.tMax,
     mu: pv.muRoad,
     peak: sc.muPeak,
+    slope: sc.slope,
     // marks after the impact are compared with the wheel tracks: keep a coarse track even while solving
     recordDt: opts.recordDt ?? (sc.evidence.marks?.some((m) => m.when === 'after') ? MARK_TRACK_DT : undefined),
     contact: { e: pv.e, muC: pv.muC },

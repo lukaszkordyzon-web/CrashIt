@@ -252,7 +252,36 @@ export interface SimpleCase {
   contacts?: Contact[];
   /** Assumptions of the time–space (avoidability) analysis — do not change the reconstruction. */
   analysis?: TimeSpaceSettings;
+  /** Friction measured at the scene (test braking, decelerometer) — replaces the surface's typical value. */
+  muMeasured?: { mu: number; sigma: number; note?: string };
+  /** Road gradient: rise [%] and the direction it rises towards [rad, as headings]. */
+  slope?: { grade: number; dir: number };
+  /** How the wreck positions were obtained (sets their uncertainty in the fit). */
+  accuracy?: Accuracy;
+  /** Survey reference for typing positions: point (local metres) and baseline direction [rad]. */
+  survey?: { x0: number; y0: number; angle: number };
 }
+
+export type Accuracy = 'measured' | 'plan' | 'estimate';
+export const ACCURACY: Record<Accuracy, { label: string; hint: string; pos: number; psiDeg: number }> = {
+  measured: { label: 'zmierzone na miejscu', hint: 'taśma / dalmierz / tachimetr od punktu odniesienia: ± 0,15 m, ± 3°', pos: 0.15, psiDeg: 3 },
+  plan: { label: 'z planu / szkicu policji', hint: 'naniesione ze szkicu lub zdjęć: ± 0,4 m, ± 6°', pos: 0.4, psiDeg: 6 },
+  estimate: { label: 'szacunkowe', hint: 'z relacji lub ogólnych zdjęć: ± 1 m, ± 12°', pos: 1, psiDeg: 12 },
+};
+
+/** Friction (sliding) and its uncertainty used for the case: measured when given, else the surface's typical value. */
+export const caseMu = (c: SimpleCase): { mu: number; sigma: number; measured: boolean } =>
+  c.muMeasured && c.muMeasured.mu > 0 ? { mu: c.muMeasured.mu, sigma: Math.max(0.02, c.muMeasured.sigma), measured: true } : { mu: SURFACES[c.surface].mu, sigma: SURFACES[c.surface].sigma, measured: false };
+
+/** Gradient plane of the case (z = x·sx + y·sy). */
+export const caseSlope = (c: SimpleCase): { x: number; y: number } | undefined =>
+  c.slope && c.slope.grade ? { x: (c.slope.grade / 100) * Math.cos(c.slope.dir), y: (c.slope.grade / 100) * Math.sin(c.slope.dir) } : undefined;
+
+/** Rise of the road along a direction of travel (dz/ds; + uphill). */
+export const gradeAlong = (c: SimpleCase, heading: number): number => {
+  const s = caseSlope(c);
+  return s ? s.x * Math.cos(heading) + s.y * Math.sin(heading) : 0;
+};
 
 export interface TimeSpaceSettings {
   /** Reaction time [s] and deceleration build-up time [s]. */
@@ -438,6 +467,8 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
   const { vehicles, layout } = layoutPreview(c)!;
   const ees = c.vehicles.map((v) => damageEes(v)!) as [number, number];
   const surface = SURFACES[c.surface];
+  const fr = caseMu(c);
+  const acc = ACCURACY[c.accuracy ?? 'plan'];
 
   const vBounds = (v: CaseVehicle): [number, number] => (v.stationary ? [0, 1.5] : [0.5, 45]);
   const hs = c.vehicles.map((v) => HEADING_CERTAINTY[v.headingCertainty].sigmaDeg * D2R);
@@ -454,9 +485,9 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
     { key: 'muC', lo: 0.2, hi: 0.8 },
     {
       key: 'muRoad',
-      lo: Math.max(0.05, surface.mu - 3 * surface.sigma),
-      hi: Math.min(1.1, surface.mu + 3 * surface.sigma),
-      prior: { mean: surface.mu, sigma: surface.sigma },
+      lo: Math.max(0.05, fr.mu - 3 * fr.sigma),
+      hi: Math.min(1.2, fr.mu + 3 * fr.sigma),
+      prior: { mean: fr.mu, sigma: fr.sigma },
     },
   ];
 
@@ -464,7 +495,7 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
     ...NEUTRAL_VALUES,
     v1: c.vehicles[0].stationary ? 0 : 50 / 3.6,
     v2: c.vehicles[1].stationary ? 0 : 40 / 3.6,
-    muRoad: surface.mu,
+    muRoad: fr.mu,
     ...values,
   };
 
@@ -482,7 +513,7 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
     values: pv,
     unknowns,
     evidence: {
-      rest: c.vehicles.map((v) => ({ ...v.rest!, sigmaPos: 0.4, sigmaPsi: 6 * D2R, unwrapped: false })) as Scenario['evidence']['rest'],
+      rest: c.vehicles.map((v) => ({ ...v.rest!, sigmaPos: acc.pos, sigmaPsi: acc.psiDeg * D2R, unwrapped: false })) as Scenario['evidence']['rest'],
       // measured crush: the stiffness dominates the uncertainty (≈ 20 %); estimated severity: ≈ 30 %
       ees: ees.map((e, i) => ({ value: e, sigma: Math.max(measuredProfile(c.vehicles[i]) ? 1.5 : 2, (measuredProfile(c.vehicles[i]) ? 0.2 : 0.3) * e) })) as Scenario['evidence']['ees'],
       pdof: c.vehicles.map((v) => (v.measured?.pdofClock ? { value: clockToPdof(v.measured.pdofClock), sigma: PDOF_SIGMA } : null)) as Scenario['evidence']['pdof'],
@@ -490,6 +521,7 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
     // detailed structure model: crush, force history and wheel damage come from the deformable outlines
     sim: { dt: 0.004, tMax: 15, impactModel: 'deformable' },
     muPeak: surface.peak,
+    slope: caseSlope(c),
   };
   // wheels after the impact not known: their braking is estimated with the speeds
   const unknownAfter = c.vehicles.map((v) => v.afterImpact === 'unknown') as [boolean, boolean];
@@ -529,7 +561,9 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
     sc.approachBrake = c.vehicles.map((v) => {
       const d = skidBeforeOf(v);
       // locked wheels decelerate at μ_slide·g; ABS at ≈ 0.93 of the peak grip
-      return d > 0 && v.braking !== 'none' ? { dist: d, share: v.braking === 'locked' ? 1 : 0.93 * surface.peak } : null;
+      // uphill helps the brakes, downhill works against them
+      const share = (v.braking === 'locked' ? 1 : 0.93 * surface.peak) + gradeAlong(c, v.heading ?? 0) / fr.mu;
+      return d > 0 && v.braking !== 'none' ? { dist: d, share: Math.max(0.05, share) } : null;
     });
   }
   return { scenario: sc, ees };

@@ -69,6 +69,8 @@ export interface PostImpactOptions {
    * a spinning car). Default 1 (one friction value).
    */
   peak?: number;
+  /** Road gradient as a plane z = x·slope.x + y·slope.y (e.g. 0.05 = 5 % rising along +x). */
+  slope?: { x: number; y: number };
   /**
    * Driver of vehicle i, called once per step: front-wheel steering angle and longitudinal force demand per wheel
    * [N] (+ traction, − braking; the tyre's friction circle limits it and what is left of it the side force).
@@ -204,6 +206,9 @@ interface VehCtx {
   /** Tyre-force scale (0 while the car is on its side / roof) and body sliding friction (μ·g) then. */
   tyre: number;
   slide: number;
+  /** Downhill pull of gravity on a sloped road, global frame [m/s²]. */
+  gsx: number;
+  gsy: number;
   /** Extra rolling resistance per wheel (soft soil in a ditch). */
   soil: Float64Array;
   /** Driver's longitudinal force demand per wheel [N] (used while `driven`). */
@@ -249,6 +254,8 @@ function makeCtx(v: VehicleParams, wheels: WheelConfig[], mu: number, g: number,
     transfer,
     tyre: 1,
     slide: 0,
+    gsx: 0,
+    gsy: 0,
     soil: new Float64Array(4),
     drive: new Float64Array(4),
     driven: false,
@@ -371,11 +378,14 @@ function vehicleRhs(c: VehCtx, s: Float64Array, o: number, out: Float64Array, ep
     // power of the sliding friction (negative: dissipated)
     P += (-F * (u * u + v * v)) / sp2 + Mf * r;
   }
+  // slope: the downhill component of gravity (not a tyre force: no load transfer, no dissipation)
+  const gu = c.gsx * cp + c.gsy * sp;
+  const gv = -c.gsx * sp + c.gsy * cp;
   out[o + IX] = u * cp - v * sp;
   out[o + IY] = u * sp + v * cp;
   out[o + IPSI] = r;
-  out[o + IU] = Fx / c.m + v * r;
-  out[o + IV] = Fy / c.m - u * r;
+  out[o + IU] = Fx / c.m + gu + v * r;
+  out[o + IV] = Fy / c.m + gv - u * r;
   out[o + IR] = M / c.I;
   out[o + IW] = -P;
   if (c.transfer) {
@@ -417,6 +427,14 @@ export function simulatePostImpact(
   const lt = opts.loadTransfer ?? true;
   const pk = opts.peak ?? 1;
   const ctx = [makeCtx(vehicles[0], wheels[0], opts.mu, g, lt, pk), makeCtx(vehicles[1], wheels[1], opts.mu, g, lt, pk)];
+  if (opts.slope) {
+    // plane z = sx·x + sy·y: the pull runs down the gradient
+    const k = g / Math.sqrt(1 + opts.slope.x ** 2 + opts.slope.y ** 2);
+    for (const c of ctx) {
+      c.gsx = -k * opts.slope.x;
+      c.gsy = -k * opts.slope.y;
+    }
+  }
   const dim = 2 * STATE_DIM;
   const s = new Float64Array(dim);
   for (let i = 0; i < 2; i++) {

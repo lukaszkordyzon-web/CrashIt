@@ -35,6 +35,21 @@ describe('vehicle dynamics (tyres, brakes, steering)', () => {
     expect(Math.abs(r.final[0][0] - ideal) / ideal).toBeLessThan(0.04);
   });
 
+  it('on a slope locked wheels stop in v²/2g(μ ± grade): shorter uphill, longer downhill', () => {
+    const slide = (grade: number) =>
+      simulatePostImpact([car, defaultVehicle('p')], [allWheels('locked'), allWheels('rolling')], [[0, 0, 0, kmh(80), 0, 0], [1e4, 1e4, 0, 0, 0, 0]], {
+        dt: 0.004,
+        tMax: 15,
+        mu: MU,
+        peak: PEAK,
+        slope: { x: grade, y: 0 },
+      }).final[0][0];
+    for (const g of [0.08, -0.08]) {
+      const ideal = kmh(80) ** 2 / (2 * 9.81 * (MU + g));
+      expect(Math.abs(slide(g) - ideal) / ideal).toBeLessThan(0.05);
+    }
+  });
+
   it('braking hard in a curve (R 100 m, 70 km/h) with ABS keeps the car on its line', () => {
     const v0 = kmh(70);
     const d = pathDriver(car, { path: circle(100, 120, 0.012), speed: v0, brakeAt: 30, brake: 1 }, MU, 9.81, PEAK);

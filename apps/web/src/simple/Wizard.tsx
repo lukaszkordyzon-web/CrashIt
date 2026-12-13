@@ -1,4 +1,4 @@
-import { OBSTACLE_PROPS, type ObstacleKind } from '@crashit/physics-core';
+import { OBSTACLE_PROPS, type ObstacleKind, type Pose } from '@crashit/physics-core';
 import { findModel } from '@crashit/vehicle-db';
 import { useEffect, useState } from 'react';
 import { PAINTS, paintOf, VEH_COLORS } from '../colors';
@@ -34,6 +34,8 @@ import {
   ROOF_ZONES,
   CURB_HEIGHTS,
   damageEes,
+  ACCURACY,
+  type Accuracy,
   caseStiffness,
   type Measured,
   measuredProfile,
@@ -448,8 +450,70 @@ function StepWrecks() {
           )}
         </section>
       ))}
-      <p className="muted small">Dokładność rzędu pół metra w zupełności wystarczy — program uwzględnia niepewność.</p>
+      <div className="field">
+        <span>Skąd są położenia wraków?</span>
+        <Chips<Accuracy>
+          testId="accuracy"
+          value={caseData.accuracy ?? 'plan'}
+          onChange={(a) => updateCase((c) => void (c.accuracy = a))}
+          options={(Object.keys(ACCURACY) as Accuracy[]).map((a) => [a, ACCURACY[a].label, ACCURACY[a].hint])}
+        />
+        <div className="muted small">{ACCURACY[caseData.accuracy ?? 'plan'].hint} — tyle program przyjmuje jako niepewność dopasowania.</div>
+      </div>
+      <SurveyForm />
     </div>
+  );
+}
+
+/** Typing the wreck positions from a survey: rectangular coordinates from a reference point along a baseline. */
+function SurveyForm() {
+  const { caseData, updateCase } = useApp();
+  const sv = caseData.survey ?? { x0: caseData.impact?.x ?? 0, y0: caseData.impact?.y ?? 0, angle: 0 };
+  const setSv = (f: (s: typeof sv) => void) =>
+    updateCase((c) => {
+      const n = { ...(c.survey ?? sv) };
+      f(n);
+      c.survey = n;
+    });
+  const [cs, sn] = [Math.cos(sv.angle), Math.sin(sv.angle)];
+  // pose → (along, across, angle to the baseline) and back
+  const toSurvey = (p: Pose) => {
+    const dx = p.x - sv.x0;
+    const dy = p.y - sv.y0;
+    return { a: dx * cs + dy * sn, b: -dx * sn + dy * cs, phi: ((((p.psi - sv.angle) * 180) / Math.PI + 540) % 360) - 180 };
+  };
+  const setPose = (i: number, a: number, b: number, phi: number) =>
+    updateCase((c) => {
+      c.vehicles[i].rest = { x: sv.x0 + a * cs - b * sn, y: sv.y0 + a * sn + b * cs, psi: sv.angle + (phi * Math.PI) / 180 };
+      c.survey = { ...sv };
+    });
+  return (
+    <details className="measured" data-testid="survey">
+      <summary>Wpisz położenia z pomiaru (współrzędne prostokątne od punktu odniesienia)</summary>
+      <p className="muted small">
+        Punkt odniesienia (np. słup, narożnik budynku, studzienka) i linia bazowa (np. krawędź jezdni). Odległości mierzone wzdłuż linii bazowej i prostopadle do niej (+ w lewo), kąt
+        osi pojazdu względem linii bazowej. Mierz środek pojazdu (połowa rozstawu osi i szerokości).
+      </p>
+      <div className="row wrap measured-row">
+        <OptNum label="punkt odniesienia x (wschód)" unit="m" width={70} value={Math.round(sv.x0 * 100) / 100} onChange={(v) => setSv((s) => void (s.x0 = v ?? 0))} />
+        <OptNum label="y (północ)" unit="m" width={70} value={Math.round(sv.y0 * 100) / 100} onChange={(v) => setSv((s) => void (s.y0 = v ?? 0))} />
+        <OptNum label="kierunek linii bazowej (0° = wschód, 90° = północ)" unit="°" width={60} value={Math.round((sv.angle * 180) / Math.PI)} onChange={(v) => setSv((s) => void (s.angle = ((v ?? 0) * Math.PI) / 180))} />
+      </div>
+      {caseData.vehicles.map((cv, i) => {
+        if (!cv.rest) return null;
+        const q = toSurvey(cv.rest);
+        return (
+          <div key={i} className="row wrap measured-row" data-testid={`survey${i}`}>
+            <span className="small" style={{ minWidth: 28 }}>
+              <i className="sw" style={{ background: VEH_COLORS[i] }} /> P{i + 1}
+            </span>
+            <OptNum label="wzdłuż" unit="m" width={60} value={Math.round(q.a * 100) / 100} onChange={(v) => setPose(i, v ?? 0, q.b, q.phi)} testId={`survey-a${i}`} />
+            <OptNum label="w poprzek (+ w lewo)" unit="m" width={60} value={Math.round(q.b * 100) / 100} onChange={(v) => setPose(i, q.a, v ?? 0, q.phi)} testId={`survey-b${i}`} />
+            <OptNum label="kąt do bazy" unit="°" width={50} value={Math.round(q.phi)} onChange={(v) => setPose(i, q.a, q.b, v ?? 0)} testId={`survey-phi${i}`} />
+          </div>
+        );
+      })}
+    </details>
   );
 }
 
@@ -723,6 +787,49 @@ function StepConditions() {
           onChange={(s) => updateCase((c) => void (c.surface = s))}
           options={(Object.keys(SURFACES) as Surface[]).map((s) => [s, SURFACES[s].label, `przyczepność ≈ ${SURFACES[s].mu}`])}
         />
+      </div>
+      <div className="row wrap measured-row" data-testid="mu-measured">
+        <OptNum
+          label="przyczepność zmierzona μ (opcjonalnie)"
+          value={caseData.muMeasured?.mu}
+          testId="mu-value"
+          onChange={(v) => updateCase((c) => void (v ? (c.muMeasured = { mu: v, sigma: c.muMeasured?.sigma ?? 0.05, note: c.muMeasured?.note }) : delete c.muMeasured))}
+        />
+        {caseData.muMeasured && (
+          <>
+            <OptNum label="± niepewność" value={caseData.muMeasured.sigma} onChange={(v) => updateCase((c) => void (c.muMeasured!.sigma = v ?? 0.05))} />
+            <label className="field" style={{ flex: 1, minWidth: 160 }}>
+              <span>jak zmierzono</span>
+              <input
+                value={caseData.muMeasured.note ?? ''}
+                placeholder="np. hamowanie próbne, opóźnieniomierz"
+                onChange={(e) => updateCase((c) => void (c.muMeasured!.note = e.target.value))}
+              />
+            </label>
+          </>
+        )}
+      </div>
+      <p className="muted small">
+        Opóźnienie z próby hamowania z blokadą kół a [m/s²] → μ = a / 9,81. Z ABS-em opóźnienie jest bliższe przyczepności szczytowej — wtedy μ ≈ a / (9,81 · 1,1).
+      </p>
+      <div className="row wrap measured-row" data-testid="slope">
+        <OptNum
+          label="pochylenie drogi"
+          unit="%"
+          value={caseData.slope?.grade}
+          testId="slope-grade"
+          onChange={(v) => updateCase((c) => void (v ? (c.slope = { grade: v, dir: c.slope?.dir ?? 0 }) : delete c.slope))}
+        />
+        {caseData.slope && (
+          <div className="field">
+            <span>droga wznosi się</span>
+            <Chips<number>
+              value={Math.round(((caseData.slope.dir / (2 * Math.PI)) * 8 + 16) % 8) % 8}
+              onChange={(k) => updateCase((c) => void (c.slope!.dir = (k * Math.PI) / 4))}
+              options={[0, 1, 2, 3, 4, 5, 6, 7].map((k) => [k, headingWord((k * Math.PI) / 4)])}
+            />
+          </div>
+        )}
       </div>
       <p className="muted small">
         Nawierzchnia ustala przyczepność opon (program bada też wartości wokół niej). Pogoda i oświetlenie trafiają do opisu sprawy i do widoku 3D

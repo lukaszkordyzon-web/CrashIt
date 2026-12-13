@@ -3,7 +3,7 @@ import { BRAKE_BUILD_UP, crushAt, OBSTACLE_PROPS, pdofToClock, speedBeforeBrakin
 import { VEH_COLORS } from '../colors';
 import { SafetyPanel } from '../components/Safety';
 import { useApp } from '../store';
-import { CONTACT_EFFECT, LIGHT, REST_ATTITUDE, SKY, skidBeforeOf, SURFACES, vehicleName } from './case';
+import { caseMu, CONTACT_EFFECT, gradeAlong, LIGHT, REST_ATTITUDE, SKY, skidBeforeOf, SURFACES, vehicleName } from './case';
 import { TimeSpacePanel } from './TimeSpace';
 import { headingWord } from './Wizard';
 
@@ -49,7 +49,8 @@ export function Report() {
         text: `P${i + 1}: zaznaczono hamowanie z ABS i ślad hamowania — ABS zwykle nie zostawia wyraźnych śladów blokowania kół. Sprawdź, czy auto miało sprawny ABS (ślad może świadczyć o blokadzie).`,
       });
   });
-  const brakeShare = (cv: (typeof caseData.vehicles)[number]) => (cv.braking === 'abs' ? 0.93 * peak : 1);
+  // share of μg, the grade included (uphill adds g·sinθ to the deceleration)
+  const brakeShare = (cv: (typeof caseData.vehicles)[number]) => Math.max(0.05, (cv.braking === 'abs' ? 0.93 * peak : 1) + gradeAlong(caseData, cv.heading ?? 0) / mu);
   const speedOf = (i: number) => marg(i === 0 ? 'v1' : 'v2')?.q50 ?? sc.values[i === 0 ? 'v1' : 'v2'];
   const der = (key: string) => post?.derived.find((m) => m.key === key);
   const afterText = (i: number) => {
@@ -141,8 +142,10 @@ export function Report() {
           {vehicleName(caseData.vehicles[1], 1)} o <b>{kmh(Math.hypot(out.impact.dv[1].x, out.impact.dv[1].y))} km/h</b>.
         </p>
         <p>
-          Po zderzeniu pojazdy przemieściły się o {moved[0].toFixed(1)} m i {moved[1].toFixed(1)} m i zatrzymały się po {out.post?.tStop[0].toFixed(1)} s i {out.post?.tStop[1].toFixed(1)} s. Przyjęta
-          przyczepność nawierzchni ({SURFACES[caseData.surface].label}): {mu.toFixed(2)}.
+          Po zderzeniu pojazdy przemieściły się o {moved[0].toFixed(1)} m i {moved[1].toFixed(1)} m i zatrzymały się po {out.post?.tStop[0].toFixed(1)} s i {out.post?.tStop[1].toFixed(1)} s.{' '}
+          {caseMu(caseData).measured ? 'Przyczepność zmierzona na miejscu' : `Przyjęta przyczepność nawierzchni (${SURFACES[caseData.surface].label})`}: {mu.toFixed(2)}
+          {marg('muRoad') ? ` (90%: ${marg('muRoad')!.q05.toFixed(2)}–${marg('muRoad')!.q95.toFixed(2)})` : ''}.
+          {caseData.slope?.grade ? ` Pochylenie drogi ${caseData.slope.grade} %.` : ''}
           {caseData.weather && (
             <>
               {' '}

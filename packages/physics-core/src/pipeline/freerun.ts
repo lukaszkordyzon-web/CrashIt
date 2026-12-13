@@ -90,6 +90,7 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
     tMax,
     mu,
     peak: sc.muPeak,
+    slope: sc.slope,
     recordDt: opts.recordDt ?? 0.04,
     curbs: sc.curbs,
     obstacles: sc.obstacles,

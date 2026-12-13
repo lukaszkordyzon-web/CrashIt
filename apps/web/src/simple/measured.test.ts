@@ -41,4 +41,18 @@ describe('inspection measurements as evidence', () => {
     const atFast = computeCost(sc, fast, simulate(sc, fast)).terms.find((t) => t.key === 'crush2')!;
     expect(atFast.sigma).toBeGreaterThan(1);
   });
+
+  it('measured friction, position accuracy and the slope reach the scenario', () => {
+    const c2 = structuredClone(c);
+    c2.muMeasured = { mu: 0.71, sigma: 0.03 };
+    c2.accuracy = 'measured';
+    c2.slope = { grade: 4, dir: Math.PI / 2 };
+    const sc = buildScenario(c2)!.scenario;
+    const u = sc.unknowns.find((k) => k.key === 'muRoad')!;
+    expect(u.prior).toEqual({ mean: 0.71, sigma: 0.03 });
+    expect(sc.values.muRoad).toBe(0.71);
+    expect(sc.evidence.rest[0]!.sigmaPos).toBe(0.15);
+    expect(sc.slope!.x).toBeCloseTo(0, 9);
+    expect(sc.slope!.y).toBeCloseTo(0.04, 9);
+  });
 });

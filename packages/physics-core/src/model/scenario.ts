@@ -169,6 +169,8 @@ export interface Scenario {
    * values.muRoad is the sliding friction (what a locked-wheel skid mark measures). Default 1.
    */
   muPeak?: number;
+  /** Road gradient over the scene: plane z = x·slope.x + y·slope.y (a 5 % rise towards +x: { x: 0.05, y: 0 }). */
+  slope?: { x: number; y: number };
   /**
    * Braking of vehicle i after the impact not known: its wheels brake with the share pv.kb1 / pv.kb2 of the grip
    * (0 = rolling, 0.93 = full ABS; an unknown of the solver), before the crush damage to the wheels is applied.
