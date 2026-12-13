@@ -10,7 +10,7 @@ export const DEMO_TRUTH: ParamValues = { ...NEUTRAL_VALUES, v1: 52 / 3.6, v2: 31
  * heading north (right-hand traffic). Wreck positions and damage severity are produced by the model
  * so that the demo is consistent and solvable.
  */
-export function demoCase(): SimpleCase {
+export function demoCase(truth: ParamValues = DEMO_TRUTH): SimpleCase {
   const c: SimpleCase = {
     title: 'Przykład: zderzenie boczne na skrzyżowaniu',
     site: { lat: 52.2297, lon: 21.0122, label: 'skrzyżowanie (przykład)' },
@@ -46,7 +46,7 @@ export function demoCase(): SimpleCase {
     weather: { sky: 'cloudy', light: 'day', temp: 12 },
   };
   const sc = buildScenario(c)!.scenario;
-  const out = simulate(sc, DEMO_TRUTH, { recordDt: 0.05 });
+  const out = simulate(sc, truth, { recordDt: 0.05 });
   // braking marks of P1's front wheels: 8 m, ending under the wheels at the impact
   const p = out.poi[0];
   const v0 = sc.vehicles[0];

@@ -86,7 +86,9 @@ export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): 
   const pre = preImpactStates(sc, pv);
   const cg = impactGeometry(sc, pv);
   const detailed = sc.sim.impactModel === 'deformable';
-  const def = detailed ? simulateDeformable(sc.vehicles, pre, { e: pv.e, muC: pv.muC, recordDt: opts.recordDt, dt: sc.sim.impactDt }) : null;
+  // marks after the impact are compared with the wheel tracks: keep a coarse track (contact phase included) even while solving
+  const trackDt = opts.recordDt ?? (sc.evidence.marks?.some((m) => m.when === 'after') ? MARK_TRACK_DT : undefined);
+  const def = detailed ? simulateDeformable(sc.vehicles, pre, { e: pv.e, muC: pv.muC, recordDt: trackDt, dt: sc.sim.impactDt }) : null;
   const impact = def
     ? def.impact
     : solveImpact(
@@ -144,8 +146,7 @@ export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): 
     mu: pv.muRoad,
     peak: sc.muPeak,
     slope: sc.slope,
-    // marks after the impact are compared with the wheel tracks: keep a coarse track even while solving
-    recordDt: opts.recordDt ?? (sc.evidence.marks?.some((m) => m.when === 'after') ? MARK_TRACK_DT : undefined),
+    recordDt: trackDt,
     contact: { e: pv.e, muC: pv.muC },
     curbs: sc.curbs,
     obstacles: sc.obstacles,
