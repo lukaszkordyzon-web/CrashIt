@@ -444,3 +444,33 @@ ul.parts li b { font-weight: 600; }
 .measured-row { gap: 8px; align-items: flex-end; margin: 6px 0; }
 .opt-num { margin: 0; }
 .opt-num .row { gap: 4px; align-items: center; }
+
+/* printable report for the case file */
+.court-overlay { position: fixed; inset: 0; z-index: 1000; background: #e9eaec; overflow: auto; color: #111; }
+.court-tools { position: sticky; top: 0; z-index: 1; display: flex; gap: 8px; padding: 8px 12px; background: #2b2e33; }
+.court { background: #fff; color: #111; max-width: 190mm; margin: 16px auto; padding: 14mm 12mm; font: 10.5pt/1.45 'Times New Roman', Georgia, serif; box-shadow: 0 2px 12px rgba(0, 0, 0, 0.25); }
+.court h1 { font-size: 16pt; margin: 0 0 6px; }
+.court h2 { font-size: 13pt; margin: 16px 0 6px; border-bottom: 1px solid #999; padding-bottom: 2px; }
+.court h3 { font-size: 11pt; margin: 10px 0 4px; }
+.court ul { margin: 4px 0; padding-left: 18px; }
+.court .small { font-size: 9pt; }
+.court .mono { font-family: ui-monospace, Menlo, Consolas, monospace; word-break: break-all; }
+.court-meta { font-size: 9.5pt; color: #333; display: grid; gap: 2px; }
+.court-warn { border: 1px solid #b45309; background: #fff7ed; padding: 6px 8px; font-size: 9.5pt; }
+.court-tbl { width: 100%; border-collapse: collapse; font-size: 9.5pt; margin: 4px 0; }
+.court-tbl th, .court-tbl td { border: 1px solid #bbb; padding: 2px 5px; text-align: left; vertical-align: top; }
+.court-tbl th { background: #f1f1f1; font-weight: 600; }
+.court-tbl tr.strong td { font-weight: 700; }
+.court-sketch { margin: 0; }
+.court-sketch svg { display: block; max-width: 100%; height: auto; }
+.court-sketch figcaption { margin-top: 4px; }
+@media print {
+  @page { size: A4; margin: 12mm; }
+  body > *:not(.court-overlay) { display: none !important; }
+  .court-overlay { position: static; overflow: visible; background: #fff; }
+  .no-print { display: none !important; }
+  .court { box-shadow: none; margin: 0; padding: 0; max-width: none; }
+  .court-sketch-sec { break-inside: avoid; }
+  .court-sketch svg { max-width: none; }
+  .court-tbl tr { break-inside: avoid; }
+}

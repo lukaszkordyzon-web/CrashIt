@@ -36,7 +36,7 @@ export function useSolver() {
     const ctl = new AbortController();
     abort.current = ctl;
     const t0 = performance.now();
-    setSolver({ running: true, history: [], result: null, posterior: null, error: null, elapsed: 0, stale: false });
+    setSolver({ running: true, history: [], result: null, posterior: null, error: null, elapsed: 0, stale: false, settings: { ...s } });
     useUi.getState().clearLive();
     try {
       await pool.init(scenario, space.keys);

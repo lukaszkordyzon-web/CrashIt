@@ -191,6 +191,13 @@ try {
   check(m1.q05 <= DEMO_TRUTH.v1 && DEMO_TRUTH.v1 <= m1.q95, `example: true v1 inside the reported P5–P95 (${(m1.q05 * 3.6).toFixed(0)}–${(m1.q95 * 3.6).toFixed(0)} km/h)`);
   check(await page.locator('[data-testid=hero0]').innerText().then((t: string) => /km\/h/.test(t)), 'report shows speeds');
   check(await page.locator('[data-testid=safety]').isVisible(), 'report shows forces and occupant safety');
+  check(/zderzenie przestrzennie do uniknięcia/.test(await page.locator('[data-testid=ts-limit0]').innerText()), 'time–space: at 50 km/h P1 would have stopped before the collision point');
+  await page.click('[data-testid=court-open]');
+  await page.waitForSelector('[data-testid=court-report]');
+  await page.waitForFunction(() => /SHA-256\):\s*[0-9a-f]{64}/.test(document.querySelector('[data-testid=court-report]')?.textContent ?? ''));
+  const court = await page.locator('[data-testid=court-report]').innerText();
+  check(/Szkic sytuacyjny w skali/.test(court) && /skala 1:\d+/.test(court) && /ziarno losowania 1/.test(court), 'printable report: scale sketch, solver seed and input fingerprint');
+  await page.click('text=✕ Zamknij');
   check(/zablokowane/.test(await page.locator('[data-testid=safety1]').innerText()), 'struck wheel of P2 reported as jammed by the crush');
   check(/szczegółowy/.test(await page.locator('[data-testid=impact-model]').innerText()), 'impact computed with the detailed structure model');
   check(/Co się zgniotło[\s\S]*cm/i.test(await page.locator('[data-testid=safety0]').innerText()), 'crushed structural parts listed from the element crush');

@@ -1,9 +1,12 @@
 import { computeCost, type Marginal, markFit } from '@crashit/cem-solver';
 import { BRAKE_BUILD_UP, crushAt, OBSTACLE_PROPS, pdofToClock, speedBeforeBraking } from '@crashit/physics-core';
+import { useState } from 'react';
+import { createPortal } from 'react-dom';
 import { VEH_COLORS } from '../colors';
 import { SafetyPanel } from '../components/Safety';
 import { useApp } from '../store';
 import { caseMu, CONTACT_EFFECT, gradeAlong, LIGHT, REST_ATTITUDE, SKY, skidBeforeOf, SURFACES, vehicleName } from './case';
+import { CourtReport } from './CourtReport';
 import { TimeSpacePanel } from './TimeSpace';
 import { headingWord } from './Wizard';
 
@@ -12,6 +15,7 @@ const kmh = (v: number) => Math.round(v * 3.6);
 /** Plain-language result: speeds with uncertainty, what happened, how well the model fits the traces. */
 export function Report() {
   const { built, caseData, solver, setMode, setView, setTime, setPlaying } = useApp();
+  const [print, setPrint] = useState(false);
   if (!built) return null;
   const { scenario: sc, outcome: out } = built;
   const post = solver.posterior && !solver.stale ? solver.posterior : null;
@@ -262,10 +266,15 @@ export function Report() {
         >
           Zobacz w 3D
         </button>
+        <button onClick={() => setPrint(true)} data-testid="court-open" title="Raport do akt: dane, założenia, model, wyniki z przedziałami, szkic w skali, dane do odtworzenia obliczeń">
+          📄 Raport do akt
+        </button>
         <button onClick={() => setMode('expert')} title="Wszystkie parametry, dowody, rozkłady a posteriori i bilans energii">
           Szczegóły dla eksperta →
         </button>
       </div>
+
+      {print && createPortal(<CourtReport onClose={() => setPrint(false)} />, document.body)}
 
       <p className="disclaimer">
         Wynik to rekonstrukcja modelowa: {modelText} oraz symulacja ruchu po zderzeniu (opony z przyczepnością szczytową i poślizgową, ABS). Prędkości podano jako medianę i przedział 90%

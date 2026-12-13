@@ -36,6 +36,8 @@ export interface SolverState {
   elapsed: number;
   /** Scenario/case changed after the result was computed. */
   stale: boolean;
+  /** Settings of the run that produced the result (for the printed report). */
+  settings?: { samples: number; maxIter: number; seed: number; workers: number };
 }
 
 export interface Built {
