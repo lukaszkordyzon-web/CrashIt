@@ -71,6 +71,8 @@ interface AppState {
   setStep: (s: StepId) => void;
   setCase: (c: SimpleCase, values?: ParamValues | null) => void;
   updateCase: (fn: (draft: SimpleCase) => void) => void;
+  /** Change the case without touching the reconstruction (analysis assumptions, notes). */
+  updateCaseMeta: (fn: (draft: SimpleCase) => void) => void;
   applyCaseSolution: (values: ParamValues) => void;
   setWelcome: (w: boolean) => void;
   setAutoSolve: (a: boolean) => void;
@@ -147,6 +149,11 @@ export const useApp = create<AppState>((set, get) => ({
       solver: st.solver.result ? { ...st.solver, stale: true } : st.solver,
       freeRun: null,
     });
+  },
+  updateCaseMeta: (fn) => {
+    const c = structuredClone(get().caseData);
+    fn(c);
+    set({ caseData: c });
   },
   applyCaseSolution: (values) => {
     const c = get().caseData;

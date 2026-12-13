@@ -418,3 +418,21 @@ ul.parts li b { font-weight: 600; }
 .road-editor th, .road-editor td { padding: 2px 3px; text-align: left; }
 .road-editor td input[type='number'] { width: 52px; }
 .osm-msg.warn, p.small.warn { color: var(--warning); }
+
+/* time–space analysis */
+.timespace { margin-top: 14px; }
+.timespace h3 { margin: 0 0 6px; }
+.ts-inputs { gap: 10px; align-items: flex-end; }
+.ts-inputs .field { margin: 0; }
+.ts-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(300px, 100%), 1fr)); gap: 10px; margin-top: 10px; }
+.ts-card { min-width: 0; border: 1px solid; border-left-width: 4px; border-radius: 8px; padding: 10px; display: flex; flex-direction: column; gap: 8px; background: var(--surface-1); }
+.ts-tbl { table-layout: fixed; }
+.tbl.ts-tbl td { white-space: normal; overflow-wrap: anywhere; }
+.ts-tbl td:first-child { color: var(--text-secondary); width: 42%; }
+.ts-chart { margin: 0; }
+.ts-chart svg .grid { stroke: #2a2d33; stroke-width: 1; }
+.ts-chart svg .axis { fill: var(--text-secondary); font-size: 10px; }
+.ts-chart svg .marker { stroke: var(--text-secondary); stroke-width: 1; stroke-dasharray: 2 3; }
+.ts-chart svg .crosshair { stroke: var(--text-secondary); stroke-width: 1; }
+.ts-chart figcaption { display: flex; flex-wrap: wrap; gap: 4px 12px; color: var(--text-primary); }
+.ts-chart .legend-item { display: inline-flex; align-items: center; gap: 4px; }

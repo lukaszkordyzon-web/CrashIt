@@ -209,7 +209,21 @@ export interface SimpleCase {
   weather?: Weather;
   /** Vehicle ↔ infrastructure contacts found at the scene. */
   contacts?: Contact[];
+  /** Assumptions of the time–space (avoidability) analysis — do not change the reconstruction. */
+  analysis?: TimeSpaceSettings;
 }
+
+export interface TimeSpaceSettings {
+  /** Reaction time [s] and deceleration build-up time [s]. */
+  tReact: number;
+  tBuild: number;
+  /** Permitted speed per vehicle [km/h] (null = not analysed). */
+  limit: [number | null, number | null];
+  /** Seconds before the impact the danger became recognisable to each driver (null = start of the reaction from the marks). */
+  tDanger: [number | null, number | null];
+}
+
+export const DEFAULT_ANALYSIS: TimeSpaceSettings = { tReact: 1, tBuild: 0.2, limit: [50, 50], tDanger: [null, null] };
 
 /** Kerb heights offered in the UI [m]. */
 export const CURB_HEIGHTS: Array<[number, string, string]> = [

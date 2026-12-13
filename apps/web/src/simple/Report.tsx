@@ -4,6 +4,7 @@ import { VEH_COLORS } from '../colors';
 import { SafetyPanel } from '../components/Safety';
 import { useApp } from '../store';
 import { CONTACT_EFFECT, LIGHT, REST_ATTITUDE, SKY, skidBeforeOf, SURFACES, vehicleName } from './case';
+import { TimeSpacePanel } from './TimeSpace';
 import { headingWord } from './Wizard';
 
 const kmh = (v: number) => Math.round(v * 3.6);
@@ -232,6 +233,8 @@ export function Report() {
           </tr>
         </tbody>
       </table>
+
+      <TimeSpacePanel marg={marg} />
 
       <SafetyPanel sc={sc} out={out} names={caseData.vehicles.map((cv, i) => vehicleName(cv, i))} />
 
