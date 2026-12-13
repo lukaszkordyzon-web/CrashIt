@@ -31,6 +31,8 @@ export interface VehicleModel {
   /** Share of the weight on the front axle (default by drive). */
   frontShare?: number;
   drive?: 'FWD' | 'RWD' | 'AWD';
+  /** Turning circle, kerb to kerb [m] (manufacturer's figure, when known). */
+  turnCircle?: number;
 }
 
 const m = (
@@ -94,3 +96,20 @@ export const VEHICLES: VehicleModel[] = [
   m('generic-suv', 'Ogólny', 'SUV kompaktowy', 'klasa C-SUV', '—', 'suv', 4.5, 1.85, 1.66, 2.68, 1550),
   m('generic-van', 'Ogólny', 'dostawczy', 'do 3,5 t', '—', 'van', 4.95, 1.95, 1.98, 3.0, 1950),
 ];
+
+/** Turning circles kerb to kerb [m] (manufacturer catalogues; others: ≈ 3.9 × wheelbase). */
+const TURN: Record<string, number> = {
+  'skoda-fabia-3': 9.8,
+  'skoda-octavia-3': 10.4,
+  'skoda-octavia-3-combi': 10.4,
+  'skoda-octavia-4': 10.9,
+  'skoda-octavia-4-combi': 10.9,
+  'skoda-superb-3': 11.1,
+  'vw-golf-7': 10.9,
+  'vw-golf-8': 10.9,
+  'toyota-yaris-4': 10.2,
+  'fiat-500': 9.3,
+  'fiat-panda-3': 9.3,
+  'tesla-model-3': 11.6,
+};
+for (const v of VEHICLES) if (TURN[v.id]) v.turnCircle = TURN[v.id];

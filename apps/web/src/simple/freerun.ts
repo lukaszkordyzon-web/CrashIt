@@ -1,5 +1,6 @@
 import {
   type DrivePlan,
+  gripAccel,
   minTurnRadius,
   pathCurve,
   type VehicleParams,
@@ -67,6 +68,7 @@ export function runFree(c: SimpleCase): FreeRunView | null {
     unknowns: [],
     evidence: { rest: [null, null], ees: [null, null], pdof: [null, null] },
     sim: { dt: 0.004, tMax: 15, impactModel: 'deformable' },
+    muPeak: surface.peak,
   };
   const curbs = caseCurbs(c);
   if (curbs.length) sc.curbs = curbs;
@@ -81,7 +83,7 @@ export function runFree(c: SimpleCase): FreeRunView | null {
   const plans = c.vehicles.map((v, i): DrivePlan | null => {
     if ((v.path?.length ?? 0) < 2) return null;
     const d = driveOf(v, i);
-    return { path: drivePath(v, c.impact), speed: Math.max(0, d.speed) / 3.6, brakeAt: d.brakeAt, brake: d.brake === 'locked' ? 0.75 : 0.85 };
+    return { path: drivePath(v, c.impact), speed: Math.max(0, d.speed) / 3.6, brakeAt: d.brakeAt, brake: 1, lockBrake: d.brake === 'locked' };
   }) as [DrivePlan | null, DrivePlan | null];
   const result = freeRun(sc, plans, parked, { recordDt: 0.02 });
   return { scenario: sc, outcome: result.outcome, result };
@@ -108,7 +110,8 @@ export interface PathCheck {
 }
 
 /** Where the drawn path cannot be driven at a steady speed v [m/s] (v = 0: only the steering-lock check). */
-export function pathCheck(pts: readonly P2[], v: number, mu: number, veh: VehicleParams | null, g = 9.81): PathCheck | null {
+export function pathCheck(pts: readonly P2[], v: number, mu: number, veh: VehicleParams | null, peak = 1, g = 9.81): PathCheck | null {
+  const aMax = gripAccel(mu, peak, g);
   if (pts.length < 3) return null;
   const c = pathCurve(pts);
   const Rlock = veh ? minTurnRadius(veh) : 4.5;
@@ -120,7 +123,7 @@ export function pathCheck(pts: readonly P2[], v: number, mu: number, veh: Vehicl
     // the ends of a drawn line carry no reliable curvature
     const inner = c.s[i] > 1 && c.s[i] < c.length - 1;
     if (inner) kMax = Math.max(kMax, k);
-    const bad = inner && (v * v * k > mu * g || k * Rlock > 1);
+    const bad = inner && (v * v * k > aMax || k * Rlock > 1);
     if (bad) {
       if (!cur) runs.push((cur = i > 0 ? [c.p[i - 1]] : []));
       cur.push(c.p[i]);
@@ -130,7 +133,7 @@ export function pathCheck(pts: readonly P2[], v: number, mu: number, veh: Vehicl
     }
   }
   const Rmin = kMax > 1e-6 ? 1 / kMax : Infinity;
-  return { runs: runs.filter((r) => r.length > 1), Rmin, vmax: Math.sqrt(mu * g * Rmin), tooTight: Rmin < Rlock };
+  return { runs: runs.filter((r) => r.length > 1), Rmin, vmax: Math.sqrt(aMax * Rmin), tooTight: Rmin < Rlock };
 }
 
 const kmh = (v: number) => `${(v * 3.6).toFixed(0)} km/h`;
@@ -144,7 +147,15 @@ export function freeSummary(c: SimpleCase, r: FreeRunResult): string[] {
     if (!l) return;
     const P = `P${i + 1}`;
     if (l.lost)
-      out.push(`${P} nie utrzymał toru: ${l.lostAt.toFixed(0)} m od startu przy ${kmh(l.lostSpeed)} opony straciły przyczepność lub skończył się skręt kół (zjechał do ${l.maxOff.toFixed(1)} m z toru).`);
+      out.push(
+        `${P} nie utrzymał toru: ${l.lostAt.toFixed(0)} m od startu przy ${kmh(l.lostSpeed)} ${
+          l.lostWhy === 'slide'
+            ? `wpadł w poślizg (kąt znoszenia nadwozia do ${((l.maxBeta * 180) / Math.PI).toFixed(0)}°)`
+            : l.lostWhy === 'lock'
+              ? 'skończył się skręt kół — łuk za ciasny dla tego auta'
+              : 'opony nie dały rady — auto wyniosło na zewnątrz łuku'
+        } (odjechał do ${l.maxOff.toFixed(1)} m od toru).`,
+      );
     else if (l.maxOff > 0.8) out.push(`${P} jechał po torze z trudem — odjechał do ${l.maxOff.toFixed(1)} m od linii (${l.maxOffAt.toFixed(0)} m od startu).`);
     else out.push(`${P} przejechał po narysowanym torze (odchyłka ≤ ${l.maxOff.toFixed(1)} m).`);
   });

@@ -135,6 +135,7 @@ export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): 
     dt: opts.dt ?? sc.sim.dt,
     tMax: sc.sim.tMax,
     mu: pv.muRoad,
+    peak: sc.muPeak,
     recordDt: opts.recordDt,
     contact: { e: pv.e, muC: pv.muC },
     curbs: sc.curbs,

@@ -48,6 +48,11 @@ export function toVehicleParams(model: VehicleModel, extraMass = 75, damagedFace
     height: model.height,
     frontOverhang: overhangs * frontShareOverhang,
     cAlpha: 55_000 + 15 * (mass - 1200),
+    // front axle: steering compliance and roll steer lower the effective stiffness (understeer ≈ 2–2.5°/g)
+    cAlphaFront: 0.8 * (55_000 + 15 * (mass - 1200)),
+    cAlphaRear: 55_000 + 15 * (mass - 1200),
+    turnCircle: model.turnCircle ?? 3.9 * model.wheelbase,
+    drive: model.drive ?? 'FWD',
     rollingResistance: 0.015,
     crushA: A,
     crushB: B,

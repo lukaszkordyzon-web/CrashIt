@@ -21,6 +21,18 @@ export interface VehicleParams {
   height: number;
   /** Tyre cornering stiffness per wheel [N/rad]. */
   cAlpha: number;
+  /**
+   * Effective cornering stiffness per wheel at the static load, front / rear axle [N/rad] (the front one lowered by
+   * the compliance of the steering and roll steer); cAlpha when absent.
+   */
+  cAlphaFront?: number;
+  cAlphaRear?: number;
+  /** Turning circle, kerb to kerb [m] (manufacturer's figure); ≈ 3.9 × wheelbase when absent. */
+  turnCircle?: number;
+  /** Driven axle(s). Default front. */
+  drive?: 'FWD' | 'RWD' | 'AWD';
+  /** Engine power [W] (limits the traction at speed); ≈ 65 W/kg when absent. */
+  power?: number;
   /** Rolling resistance coefficient [-]. */
   rollingResistance: number;
   /** CRASH3 stiffness A [N/m] of the damaged zone. */

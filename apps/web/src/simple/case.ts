@@ -23,12 +23,13 @@ import { geoKerbs, polyLen, type Road, type RoadGeometry, roadGeometry } from '.
  * ------------------------------------------------------------------ */
 
 export type Surface = 'dry' | 'wet' | 'snow' | 'ice' | 'gravel';
-export const SURFACES: Record<Surface, { label: string; mu: number; sigma: number }> = {
-  dry: { label: 'sucha', mu: 0.8, sigma: 0.07 },
-  wet: { label: 'mokra', mu: 0.55, sigma: 0.08 },
-  snow: { label: 'śnieg', mu: 0.25, sigma: 0.06 },
-  ice: { label: 'lód', mu: 0.12, sigma: 0.04 },
-  gravel: { label: 'szuter', mu: 0.55, sigma: 0.1 },
+/** mu: sliding friction (locked-wheel skid); peak: μ_peak / μ_slide of a rolling tyre (cornering, ABS braking). */
+export const SURFACES: Record<Surface, { label: string; mu: number; sigma: number; peak: number }> = {
+  dry: { label: 'sucha', mu: 0.8, sigma: 0.07, peak: 1.2 },
+  wet: { label: 'mokra', mu: 0.55, sigma: 0.08, peak: 1.15 },
+  snow: { label: 'śnieg', mu: 0.25, sigma: 0.06, peak: 1.05 },
+  ice: { label: 'lód', mu: 0.12, sigma: 0.04, peak: 1 },
+  gravel: { label: 'szuter', mu: 0.55, sigma: 0.1, peak: 1.05 },
 };
 
 export type Braking = 'none' | 'abs' | 'locked';
@@ -304,7 +305,7 @@ export function damageEes(c: CaseVehicle): number | null {
 export function wheelsFor(c: CaseVehicle): WheelConfig[] {
   const base: WheelConfig =
     c.braking === 'abs'
-      ? { mode: 'braked', brakeFactor: 0.85, steer: 0, muFactor: 1 }
+      ? { mode: 'braked', brakeFactor: 0.93, steer: 0, muFactor: 1 }
       : c.braking === 'locked'
         ? { mode: 'locked', brakeFactor: 1, steer: 0, muFactor: 1 }
         : { mode: 'rolling', brakeFactor: 0, steer: 0, muFactor: 1 };
@@ -400,6 +401,7 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
     },
     // detailed structure model: crush, force history and wheel damage come from the deformable outlines
     sim: { dt: 0.004, tMax: 15, impactModel: 'deformable' },
+    muPeak: surface.peak,
   };
   const curbs = caseCurbs(c);
   if (curbs.length) sc.curbs = curbs;
@@ -419,7 +421,8 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
     sc.approach = c.vehicles.map((v) => (v.path?.length ? v.path : null));
     sc.approachBrake = c.vehicles.map((v) => {
       const d = skidBeforeOf(v);
-      return d > 0 && v.braking !== 'none' ? { dist: d, share: v.braking === 'locked' ? 0.75 : 0.85 } : null;
+      // locked wheels decelerate at μ_slide·g; ABS at ≈ 0.93 of the peak grip
+      return d > 0 && v.braking !== 'none' ? { dist: d, share: v.braking === 'locked' ? 1 : 0.93 * surface.peak } : null;
     });
   }
   return { scenario: sc, ees };

@@ -64,7 +64,7 @@ describe('roll-over', () => {
   const kerb = [{ a: { x: -100, y: 2 }, b: { x: 100, y: 2 }, height: 0.15 }];
 
   it('a car sliding sideways into a high kerb at speed trips and rolls; slowly it does not', () => {
-    const fast = run([0, 0, 0, 0, kmh(45), 0], { curbs: kerb }, 'locked');
+    const fast = run([0, 0, 0, 0, kmh(55), 0], { curbs: kerb }, 'locked');
     expect(fast.roll[0].quarterTurns).toBeGreaterThanOrEqual(1);
     expect(fast.roll[0].rest).not.toBe('wheels');
     // it rolled on beyond the kerb

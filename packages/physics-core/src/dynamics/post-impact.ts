@@ -64,15 +64,46 @@ export interface PostImpactOptions {
   /** Roll-over (tripping on kerbs, ditches and barriers, rolling on the body). Default true. */
   rollover?: boolean;
   /**
+   * Peak friction of a rolling tyre over the sliding friction `mu` (μ_peak / μ_slide, dry asphalt ≈ 1.2, ice ≈ 1).
+   * A tyre gives μ_peak at small slip (cornering, ABS braking) and falls to μ_slide when it slides (locked wheels,
+   * a spinning car). Default 1 (one friction value).
+   */
+  peak?: number;
+  /**
    * Driver of vehicle i, called once per step: front-wheel steering angle and longitudinal force demand per wheel
    * [N] (+ traction, − braking; the tyre's friction circle limits it and what is left of it the side force).
    * Null: the wheels as configured (no driver, e.g. after the impact). `hold` keeps a driven car from being taken
    * as stopped.
    */
-  control?: (t: number, i: number, st: DriveState) => { steer: number; fx: readonly number[]; hold: boolean } | null;
+  control?: (t: number, i: number, st: DriveState) => DriveCommand | null;
   /** End the run early (e.g. when the two vehicles meet). Called after every step. */
   stopWhen?: (t: number, st: [DriveState, DriveState]) => boolean;
 }
+
+/** What a driver does in one step. */
+export interface DriveCommand {
+  /** Steering angle of the (single-track equivalent) front wheel [rad]; the two wheels follow Ackermann geometry. */
+  steer: number;
+  /** Traction force per wheel [N] (≥ 0; the friction circle limits it). */
+  fx: readonly number[];
+  /** Keeps a driven car from being taken as stopped. */
+  hold: boolean;
+  /**
+   * Braking as a share of the grip (0–1). ABS: each wheel brakes with up to ≈ 93 % of its peak grip at its current
+   * (dynamic) load, keeping the rest of the friction circle for the side force.
+   */
+  brake?: number;
+  /** Locked wheels (no ABS): every wheel slides at μ_slide and the car does not steer. */
+  lock?: boolean;
+}
+
+/** Share of the peak grip an ABS uses for braking (the rest keeps the car steerable). */
+export const ABS_SHARE = 0.93;
+/** Slip-angle scale of the fall from peak to sliding friction past the peak [rad]. */
+const PEAK_FALL = 0.15;
+/** Load sensitivity of the cornering stiffness and of the friction. */
+const CA_DEGRESSION = 0.2;
+const MU_DEGRESSION = 0.1;
 
 /** State handed to a driver: position, heading, body-frame velocities and yaw rate. */
 export interface DriveState {
@@ -178,12 +209,22 @@ interface VehCtx {
   /** Driver's longitudinal force demand per wheel [N] (used while `driven`). */
   drive: Float64Array;
   driven: boolean;
+  /** Driver braking (share of the grip, ABS) and locked wheels. */
+  brake: number;
+  lock: boolean;
+  /** Cornering stiffness per wheel at the static load [N/rad]. */
+  cA0: Float64Array;
+  /** μ_peak / μ_slide. */
+  peak: number;
+  /** Wheelbase and half track (Ackermann steering). */
+  L: number;
+  ht: number;
 }
 
 /** CoG height used when the vehicle does not give one [m]. */
 export const cogHeightOf = (v: VehicleParams): number => v.cogHeight ?? 0.37 * v.height;
 
-function makeCtx(v: VehicleParams, wheels: WheelConfig[], mu: number, g: number, transfer: boolean): VehCtx {
+function makeCtx(v: VehicleParams, wheels: WheelConfig[], mu: number, g: number, transfer: boolean, peak = 1): VehCtx {
   const pos = wheelPositions(v);
   const N = staticNormalLoads(v, g);
   const L = v.lf + v.lr;
@@ -211,6 +252,12 @@ function makeCtx(v: VehicleParams, wheels: WheelConfig[], mu: number, g: number,
     soil: new Float64Array(4),
     drive: new Float64Array(4),
     driven: false,
+    brake: 0,
+    lock: false,
+    cA0: new Float64Array(4),
+    peak,
+    L,
+    ht: v.track / 2,
   };
   for (let j = 0; j < 4; j++) {
     const w = wheels[j];
@@ -227,6 +274,7 @@ function makeCtx(v: VehicleParams, wheels: WheelConfig[], mu: number, g: number,
     ctx.ky[j] = ((left ? -1 : 1) * v.mass * hc * (front ? v.lr : v.lf)) / (L * v.track);
     ctx.mode[j] = w.mode === 'locked' ? MODE_LOCKED : w.mode === 'braked' ? MODE_BRAKED : MODE_ROLLING;
     ctx.kb[j] = w.brakeFactor;
+    ctx.cA0[j] = (front ? v.cAlphaFront : v.cAlphaRear) ?? v.cAlpha;
     ctx.cd[j] = Math.cos(w.steer);
     ctx.sd[j] = Math.sin(w.steer);
   }
@@ -268,27 +316,39 @@ function vehicleRhs(c: VehCtx, s: Float64Array, o: number, out: Float64Array, ep
     const sd = c.sd[j];
     const wx = cd * wbx + sd * wby;
     const wy = -sd * wbx + cd * wby;
-    const muN = c.muN[j];
+    // load sensitivity: a more loaded tyre grips a little less per newton
+    const nj = c.N[j];
+    const q = c.N0[j] > 0 ? nj / c.N0[j] : 1;
+    const ls = c.transfer ? Math.max(0.6, 1 - MU_DEGRESSION * (q - 1)) : 1;
+    const muN = c.muN[j] * ls; // sliding friction
     let fx: number;
     let fy: number;
-    if (c.mode[j] === MODE_LOCKED && !c.driven) {
+    if ((c.mode[j] === MODE_LOCKED && !c.driven) || (c.driven && c.lock)) {
       const den = Math.sqrt(wx * wx + wy * wy + eps2);
       fx = (-muN * wx) / den;
       fy = (-muN * wy) / den;
     } else {
       const sgn = wx / Math.sqrt(wx * wx + eps2);
-      if (c.driven) {
-        // traction pushes forward; braking (ABS) opposes the wheel's motion
-        const d = c.drive[j];
-        fx = (d >= 0 ? d : d * sgn) - (c.fr + c.soil[j]) * c.N[j] * sgn;
-        if (fx > muN) fx = muN;
-        else if (fx < -muN) fx = -muN;
-      } else fx = c.mode[j] === MODE_BRAKED ? -c.kb[j] * muN * sgn : -(c.fr + c.soil[j]) * c.N[j] * sgn;
-      if (c.soil[j] > 0 && fx * fx > muN * muN) fx = -muN * sgn;
       const awx = Math.abs(wx);
       const alpha = Math.atan2(wy, awx > vEps ? awx : vEps);
-      fy = -c.cAlpha * alpha;
-      const rem = muN * muN - fx * fx;
+      // cornering stiffness grows less than in proportion to the load
+      const cA = c.transfer ? Math.max(0, c.cA0[j] * q * (1 - CA_DEGRESSION * (q - 1))) : c.cA0[j];
+      // grip: μ_peak up to the slip angle where the linear force reaches it, then falling towards μ_slide
+      const muP = muN * c.peak;
+      const aP = cA > 0 ? muP / cA : 0;
+      const ex = Math.abs(alpha) - aP;
+      const grip = c.peak > 1 && ex > 0 ? muN + (muP - muN) * Math.exp(-ex / PEAK_FALL) : muP;
+      if (c.driven && c.brake > 0) {
+        // ABS: braking up to a share of the grip at the wheel's own (dynamic) load
+        fx = -Math.min(c.brake, ABS_SHARE) * grip * sgn - (c.fr + c.soil[j]) * nj * sgn;
+      } else if (c.driven) {
+        fx = c.drive[j] - (c.fr + c.soil[j]) * nj * sgn;
+      } else fx = c.mode[j] === MODE_BRAKED ? -Math.min(c.kb[j], 1) * grip * sgn : -(c.fr + c.soil[j]) * nj * sgn;
+      if (fx > grip) fx = grip;
+      else if (fx < -grip) fx = -grip;
+      if (c.soil[j] > 0 && fx * fx > muN * muN) fx = -muN * sgn;
+      fy = -cA * alpha;
+      const rem = grip * grip - fx * fx;
       const lim = rem > 0 ? Math.sqrt(rem) : 0;
       if (fy > lim) fy = lim;
       else if (fy < -lim) fy = -lim;
@@ -355,7 +415,8 @@ export function simulatePostImpact(
   const hold = opts.holdSteps ?? 10;
   const h = opts.dt;
   const lt = opts.loadTransfer ?? true;
-  const ctx = [makeCtx(vehicles[0], wheels[0], opts.mu, g, lt), makeCtx(vehicles[1], wheels[1], opts.mu, g, lt)];
+  const pk = opts.peak ?? 1;
+  const ctx = [makeCtx(vehicles[0], wheels[0], opts.mu, g, lt, pk), makeCtx(vehicles[1], wheels[1], opts.mu, g, lt, pk)];
   const dim = 2 * STATE_DIM;
   const s = new Float64Array(dim);
   for (let i = 0; i < 2; i++) {
@@ -416,10 +477,16 @@ export function simulatePostImpact(
       if (!cmd) continue;
       if (held[i] && frozen[i]) frozen[i] = false;
       for (let j = 0; j < 4; j++) c.drive[j] = cmd.fx[j] ?? 0;
-      const cs = Math.cos(cmd.steer);
-      const sn = Math.sin(cmd.steer);
-      c.cd[0] = c.cd[1] = cs;
-      c.sd[0] = c.sd[1] = sn;
+      c.brake = cmd.brake ?? 0;
+      c.lock = !!cmd.lock;
+      // Ackermann: the inner wheel turns more than the outer one (both aim at the rear axle's turning centre)
+      const t = Math.tan(cmd.steer);
+      const dl = Math.atan((c.L * t) / (c.L - c.ht * t));
+      const dr = Math.atan((c.L * t) / (c.L + c.ht * t));
+      c.cd[0] = Math.cos(dl);
+      c.sd[0] = Math.sin(dl);
+      c.cd[1] = Math.cos(dr);
+      c.sd[1] = Math.sin(dr);
     }
   };
   drive(0);
@@ -475,6 +542,7 @@ export function simulatePostImpact(
       { point: pen.point, angle: Math.atan2(pen.n.x, -pen.n.y), e: cc.e, muC: cc.muC },
     );
     if (res.status !== 'OK') return;
+    const T0s = [kineticOf(ctx[0], s, 0), kineticOf(ctx[1], s, STATE_DIM)];
     for (let i = 0; i < 2; i++) {
       const o = i * STATE_DIM;
       const st = res.post[i];
@@ -486,9 +554,10 @@ export function simulatePostImpact(
       frozen[i] = false;
       quiet[i] = 0;
     }
+    // each vehicle books its own change of kinetic energy (T + W stays per vehicle; the sum is the contact loss)
     const dT = res.kineticBefore - res.kineticAfter;
-    s[IW] += dT / 2;
-    s[STATE_DIM + IW] += dT / 2;
+    s[IW] += T0s[0] - kineticOf(ctx[0], s, 0);
+    s[STATE_DIM + IW] += T0s[1] - kineticOf(ctx[1], s, STATE_DIM);
     secondary.push({ t: time, point: pen.point, S: res.S, energy: dT });
   };
 
@@ -541,8 +610,13 @@ export function simulatePostImpact(
             const vc = Math.sqrt(2 * g * dh) * (1 + (2 * dh) / R);
             let vn2: number;
             let kind: CurbEvent['kind'];
+            // a low kerb (against the wheel radius) catches a sliding tyre only partly: the rest of it rides up
+            const catchShare = sideways ? Math.min(1, dh / (0.4 * R)) : 1;
             if (vn > vc && !sideways) {
               vn2 = Math.sqrt(vn * vn - vc * vc);
+              kind = 'climb';
+            } else if (catchShare < 1 && vn > vc) {
+              vn2 = (1 - catchShare) * Math.sqrt(vn * vn - vc * vc) - catchShare * 0.1 * vn;
               kind = 'climb';
             } else {
               vn2 = -0.1 * Math.max(0, vn);
@@ -565,7 +639,8 @@ export function simulatePostImpact(
             quiet[i] = 0;
             curbEvents.push({ t: time, vehicle: i, wheel: j, point: p1, kind, energy: dT });
             // the kerb pushes at the ground: roll moment about the CoG
-            rollKick(i, J * n.x, J * n.y, cogHeightOf(vehicles[i]));
+            // lever: from where the kerb face pushes on the tyre sidewall / rim (about half its height) up to the CoG
+            rollKick(i, J * n.x, J * n.y, cogHeightOf(vehicles[i]) - 0.5 * Math.min(dh, 0.3));
             if (kind === 'blocked') {
               for (let k = 0; k < 4; k++) {
                 prevW[i][k] = wheelWorld(i, k);

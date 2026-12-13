@@ -133,6 +133,11 @@ export interface Scenario {
    * impactDt: time step of the deformable impact [s] (default 4e-4).
    */
   sim: { dt: number; tMax: number; wheelDamage?: boolean; impactModel?: 'impulse' | 'deformable'; impactDt?: number };
+  /**
+   * Peak over sliding friction of the road surface (μ_peak / μ_slide: dry asphalt ≈ 1.2, wet ≈ 1.15, snow / ice ≈ 1).
+   * values.muRoad is the sliding friction (what a locked-wheel skid mark measures). Default 1.
+   */
+  muPeak?: number;
   /** Kerbs on the scene (raised pavement / verges). */
   curbs?: Curb[];
   /**

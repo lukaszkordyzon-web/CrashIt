@@ -199,7 +199,7 @@ export function computeCost(
     const v = Math.hypot(pre.vx, pre.vy);
     const br = sc.approachBrake?.[i];
     const mu = pv.muRoad;
-    const d = pathDemand(curveOf(path), v, mu, sc.vehicles[i], br?.dist ?? 0, br ? br.share * mu * 9.81 : 0);
+    const d = pathDemand(curveOf(path), v, mu, sc.vehicles[i], br?.dist ?? 0, br ? br.share * mu * 9.81 : 0, 9.81, sc.muPeak ?? 1);
     if (d.ratio <= 1 && !d.tooTight) return;
     // 15 % over the grip is one σ; a curve tighter than the steering lock is a hard miss
     const r = d.tooTight ? Math.max(4, (d.ratio - 1) / 0.15) : (d.ratio - 1) / 0.15;

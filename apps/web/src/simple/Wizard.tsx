@@ -1453,7 +1453,7 @@ function PathHint({ i }: { i: number }) {
   const { caseData, caseValues } = useApp();
   const v = caseData.vehicles[i];
   const mu = caseValues?.muRoad ?? SURFACES[caseData.surface].mu;
-  const chk = pathCheck(drivePath(v, caseData.impact), 0, mu, caseVehicleParams(v));
+  const chk = pathCheck(drivePath(v, caseData.impact), 0, mu, caseVehicleParams(v), SURFACES[caseData.surface].peak);
   if (!chk || !Number.isFinite(chk.Rmin)) return null;
   if (chk.tooTight)
     return (
@@ -1523,7 +1523,7 @@ function FreeRunPanel() {
             </section>
           );
         const L = polyLen(pts);
-        const chk = pathCheck(pts, d.speed / 3.6, mu, caseVehicleParams(v));
+        const chk = pathCheck(pts, d.speed / 3.6, mu, caseVehicleParams(v), SURFACES[caseData.surface].peak);
         return (
           <section key={i} className="card" data-testid={`drive${i}`}>
             <h3>

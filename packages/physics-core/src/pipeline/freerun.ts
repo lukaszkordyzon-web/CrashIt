@@ -50,7 +50,7 @@ const outline = (sc: Scenario, i: number, st: DriveState) => {
  */
 export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null], parked: [Pose, Pose], opts: FreeRunOptions = {}): FreeRunResult {
   const mu = sc.values.muRoad;
-  const drivers = plans.map((p, i) => (p && p.path.length >= 2 ? pathDriver(sc.vehicles[i], p, mu) : null));
+  const drivers = plans.map((p, i) => (p && p.path.length >= 2 ? pathDriver(sc.vehicles[i], p, mu, 9.81, sc.muPeak ?? 1) : null));
   const init = [0, 1].map((i) => {
     const d = drivers[i];
     if (!d) return [parked[i].x, parked[i].y, parked[i].psi, 0, 0, 0];
@@ -89,6 +89,7 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
     dt: sc.sim.dt,
     tMax,
     mu,
+    peak: sc.muPeak,
     recordDt: opts.recordDt ?? 0.04,
     curbs: sc.curbs,
     obstacles: sc.obstacles,
@@ -179,7 +180,18 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
     psi1Off: 0,
     psi2Off: 0,
   };
-  const sc2: Scenario = { ...sc, layout: undefined, poi, contact: { point: pen.point, angle: Math.atan2(pen.n.x, -pen.n.y) }, unknowns: [] };
+  // the wheels keep the driver's steering and braking into the impact (then nobody steers)
+  const wheels2 = sc.wheels.map((ws, i) => {
+    const p = plans[i];
+    const d = drivers[i];
+    const braking = !!p && p.brakeAt !== null && p.brakeAt !== undefined && (d?.log.s ?? 0) >= p.brakeAt;
+    return ws.map((w, j) => ({
+      ...w,
+      ...(braking ? (p!.lockBrake ? { mode: 'locked' as const, brakeFactor: 1 } : { mode: 'braked' as const, brakeFactor: Math.min(0.93, p!.brake ?? 1) }) : {}),
+      steer: j < 2 && d ? d.log.steer : w.steer,
+    }));
+  }) as Scenario['wheels'];
+  const sc2: Scenario = { ...sc, wheels: wheels2, layout: undefined, poi, contact: { point: pen.point, angle: Math.atan2(pen.n.x, -pen.n.y) }, unknowns: [] };
   const outcome: SimOutcome = { ...simulate(sc2, pv, { recordDt: opts.recordDt ?? 0.04 }), pre };
   return { approach, contact: true, tContact: tEnd, outcome, logs, minGap: 0, speeds };
 }
