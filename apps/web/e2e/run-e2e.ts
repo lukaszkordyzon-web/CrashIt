@@ -452,6 +452,26 @@ try {
   await page.click('[data-testid=free-run]');
   await page.waitForSelector('[data-testid=free-summary]', { timeout: 30000 });
   check(/minęły/.test(await page.locator('[data-testid=free-summary]').innerText()), 'free run: P2 slower, the cars miss each other');
+  // the drawn paths are corrected on the map: a point dragged, one added, one removed; no impact point in this mode
+  const paths = () => page.evaluate(() => (window as any).__crashit.getState().caseData.vehicles.map((v: any) => v.path));
+  await page.evaluate(() => (window as any).__crashit.getState().setPlaying(false));
+  await page.click('[data-testid=step-crash]');
+  check((await page.locator('[data-testid=impact]').count()) === 0 && (await page.locator('[data-testid=wreck0]').count()) === 0, 'free run: no impact point and no wrecks to place');
+  const was = await paths();
+  const pt = (await page.locator('[data-testid=path-pt0-1] circle').nth(1).boundingBox())!;
+  await page.mouse.move(pt.x + pt.width / 2, pt.y + pt.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(pt.x + pt.width / 2 + 5, pt.y + pt.height / 2 + 30, { steps: 4 });
+  await page.mouse.up();
+  let now = await paths();
+  check(now[0].length === was[0].length && Math.hypot(now[0][1].x - was[0][1].x, now[0][1].y - was[0][1].y) > 0.5 && JSON.stringify(now[0][0]) === JSON.stringify(was[0][0]), 'path point dragged on the map');
+  await page.locator('[data-testid^=path-add0-]').first().click();
+  now = await paths();
+  check(now[0].length === was[0].length + 1 && (await page.locator('[data-testid=path-del]').count()) === 1, 'plus on the path adds a point');
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/paths.png` });
+  await page.click('[data-testid=path-del]');
+  check((await paths())[0].length === was[0].length, 'picked point removed');
+  await page.click('[data-testid=step-result]');
   // a sharp bend at 90 km/h: flagged before the run, and the driver cannot hold it
   await page.evaluate(() =>
     (window as any).__crashit.getState().updateCase((c: any) => {

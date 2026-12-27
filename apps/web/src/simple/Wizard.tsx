@@ -59,7 +59,8 @@ import {
 } from './case';
 import { DamageDiagram, setMainFace } from './DamageDiagram';
 import { demoCase } from './demo';
-import { drivePath, driveOf, freeMissing, freeSummary, pathCheck, runFree, type VehicleDrive } from './freerun';
+import { drivePath, driveOf, freeMissing, freeSummary, pathCheck, type VehicleDrive } from './freerun';
+import { chooseMode, missingIn, startFreeRun } from './mode';
 import { SolveChoice } from './SolveChoice';
 import { bringFar, contents, coordLabel, defaultRest, dropFar, farThings, moveTo } from './place';
 import { placeAtView, RealPlace } from './RealPlace';
@@ -72,6 +73,65 @@ export const STEPS: Array<{ id: StepId; label: string; title: string; lead: stri
   { id: 'crash', label: 'Zderzenie', title: 'Jak to wyglądało?', lead: 'Ustaw to na mapie. Resztę podaj, jeśli ją znasz.' },
   { id: 'result', label: 'Wynik', title: 'Jak do tego doszło?', lead: '' },
 ];
+
+/** The same stages without a solver: nothing about the impact is asked, it comes out of the run. */
+const FREE_TEXT: Partial<Record<StepId, { title: string; lead: string }>> = {
+  cars: { title: 'Które auta?', lead: 'Wybierz modele. Uszkodzeń nie trzeba zaznaczać, wyjdą z obliczeń.' },
+  crash: { title: 'Którędy jechały?', lead: 'Narysuj tor każdego auta. Nie trzeba wskazywać miejsca zderzenia: program sam sprawdzi, czy i gdzie się spotkają.' },
+  result: { title: 'Co się stanie?', lead: 'Ustaw prędkości i puść auta.' },
+};
+
+/** Reconstruction (solver) or free run: decides what the stages ask for. */
+function ModeSwitch() {
+  const mode = useUi((s) => s.simMode);
+  return (
+    <Chips<'solve' | 'free'>
+      testId="sim-mode"
+      value={mode}
+      onChange={chooseMode}
+      options={[
+        ['solve', 'Rekonstrukcja (solwer)', 'program szuka prędkości i przebiegu pasujących do śladów'],
+        ['free', 'Jazda swobodna', 'bez solwera: pojazdy ruszają z ustawionymi prędkościami po swoich torach'],
+      ]}
+    />
+  );
+}
+
+/** Free run: only the paths; they are corrected directly on the map. */
+function StepPaths() {
+  const { caseData, updateCase } = useStill();
+  const { car: i, pathDraw, setPathDraw } = useUi();
+  const cv = caseData.vehicles[i];
+  const n = cv.path?.length ?? 0;
+  return (
+    <div className="stack">
+      <CarTabs testId="car" names={[vehicleName(caseData.vehicles[0], 0), vehicleName(caseData.vehicles[1], 1)]} done={[0, 1].map((k) => (caseData.vehicles[k].path?.length ?? 0) >= 2) as [boolean, boolean]} />
+      <section key={i} className="stack" data-testid={`paths${i}`}>
+        {n < 2 && pathDraw === null && (
+          <button className="primary big-btn" onClick={() => setPathDraw(i)} data-testid={`path-start${i}`}>
+            Narysuj tor P{i + 1}
+          </button>
+        )}
+        {pathDraw === i && <p className="muted">Klikaj na mapie kolejne punkty, zaczynając od miejsca, z którego auto rusza.</p>}
+        {n >= 2 && pathDraw === null && (
+          <>
+            <div className="hint-box">
+              Tor {polyLen(cv.path!).toFixed(0)} m. <b>Przeciągnij punkt</b>, żeby go przesunąć, albo <b>mały plus</b> na linii, żeby dodać nowy. Kliknij punkt, żeby go usunąć. Za końcem toru auto jedzie dalej prosto.
+            </div>
+            <div className="row wrap">
+              <button onClick={() => setPathDraw(i)} data-testid={`path-more${i}`}>
+                Przedłuż tor
+              </button>
+              <button onClick={() => updateCase((c) => void delete c.vehicles[i].path)} data-testid={`path-clear${i}`}>
+                Usuń tor
+              </button>
+            </div>
+          </>
+        )}
+      </section>
+    </div>
+  );
+}
 
 const VehHead = ({ i, cv }: { i: number; cv: CaseVehicle }) => (
   <div className="veh-head">
@@ -90,9 +150,10 @@ const goTo = (m: Missing) => {
 export function Wizard() {
   const { step, setStep, caseData, setAutoSolve } = useStill();
   const { car, setCar } = useUi();
+  const mode = useUi((s) => s.simMode);
   const idx = STEPS.findIndex((s) => s.id === step);
-  const cur = STEPS[idx];
-  const missing = missingFor(caseData);
+  const cur = { ...STEPS[idx], ...(mode === 'free' ? FREE_TEXT[step] : {}) };
+  const missing = missingIn(caseData, mode);
   const here = missing.filter((m) => m.step === step);
 
   // the one next thing to do
@@ -102,7 +163,8 @@ export function Wizard() {
     next =
       car === 0 && here.some((m) => m.car === 1)
         ? { label: 'Dalej: drugie auto', go: () => setCar(1) }
-        : { label: 'Dalej: zderzenie', go: () => setStep('crash') };
+        : { label: mode === 'free' ? 'Dalej: tory jazdy' : 'Dalej: zderzenie', go: () => setStep('crash') };
+  else if (step === 'crash' && mode === 'free') next = missing.length ? { label: missing[0].text[0].toUpperCase() + missing[0].text.slice(1), go: () => goTo(missing[0]) } : { label: 'Dalej: prędkości i start', go: () => setStep('result') };
   else if (step === 'crash')
     next = missing.length
       ? { label: here.length ? 'Zobacz, czego brakuje' : 'Uzupełnij auta', go: () => (here.length ? setStep('result') : goTo(missing[0])) }
@@ -118,10 +180,11 @@ export function Wizard() {
     <div className="wizard">
       <div className="scroll wizard-body" key={step}>
         <h2>{cur.title}</h2>
+        {step !== 'place' && <ModeSwitch />}
         {cur.lead && <p className="lead">{cur.lead}</p>}
         {step === 'place' && <StepPlace />}
         {step === 'cars' && <StepCars />}
-        {step === 'crash' && <StepCrash />}
+        {step === 'crash' && (mode === 'free' ? <StepPaths /> : <StepCrash />)}
         {step === 'result' && <StepResult />}
       </div>
       {next && (
@@ -268,7 +331,8 @@ function StepCars() {
   const cv = caseData.vehicles[i];
   const m = cv.modelId ? findModel(cv.modelId) : undefined;
   const ees = damageEes(cv);
-  const missing = missingFor(caseData).filter((x) => x.step === 'cars');
+  const free = useUi((s) => s.simMode === 'free');
+  const missing = missingIn(caseData, free ? 'free' : 'solve').filter((x) => x.step === 'cars');
   const pick = (i: number, id: string) => {
     const m = useUi.getState().mapCenter;
     updateCase((c) => {
@@ -284,8 +348,8 @@ function StepCars() {
         <VehiclePicker value={cv.modelId} color={VEH_COLORS[i]} onPick={(id) => pick(i, id)} />
         {m && (
           <div className="stack" data-testid={`damage${i}`}>
-            <DamageDiagram cv={cv} color={VEH_COLORS[i]} onChange={(d) => updateCase((c) => void (c.vehicles[i].damage = d))} />
-            {cv.damage && cv.damage.zones.length > 0 && (
+            {!free && <DamageDiagram cv={cv} color={VEH_COLORS[i]} onChange={(d) => updateCase((c) => void (c.vehicles[i].damage = d))} />}
+            {!free && cv.damage && cv.damage.zones.length > 0 && (
               <>
                 <div className="muted small" data-testid={`damage-text${i}`}>
                   Główne uderzenie — {FACE_LABEL[cv.damage.face]}: {cv.damage.zones.map((z) => ZONE_LABELS[cv.damage!.face][z]).join(', ')}
@@ -320,7 +384,7 @@ function StepCars() {
                 )}
               </>
             )}
-            {!cv.damage?.zones.length && <p className="muted small center-text">Kliknij strefy, które są wgniecione. Pierwsza strona to główne uderzenie.</p>}
+            {!free && !cv.damage?.zones.length && <p className="muted small center-text">Kliknij strefy, które są wgniecione. Pierwsza strona to główne uderzenie.</p>}
             <Fold title="Obciążenie i postój" note={`${m.mass + cv.extraMass} kg${cv.stationary ? ', stał' : ''}`}>
               <div className="grid2">
                 <label className="field">
@@ -336,7 +400,7 @@ function StepCars() {
               <input type="checkbox" checked={cv.stationary} onChange={(e) => updateCase((c) => void (c.vehicles[i].stationary = e.target.checked))} /> pojazd stał (np. czekał na skręt)
             </label>
             </Fold>
-            {!!cv.damage?.zones.length && <MeasuredForm i={i} cv={cv} />}
+            {!free && !!cv.damage?.zones.length && <MeasuredForm i={i} cv={cv} />}
             <Looks i={i} cv={cv} />
           </div>
         )}
@@ -1326,25 +1390,7 @@ function Contacts() {
 
 
 function StepResult() {
-  const { simMode, setSimMode } = useUi();
-  const setFreeRun = useApp((s) => s.setFreeRun);
-  return (
-    <div className="stack">
-      <Chips<'solve' | 'free'>
-        testId="sim-mode"
-        value={simMode}
-        onChange={(m) => {
-          setSimMode(m);
-          if (m === 'solve') setFreeRun(null);
-        }}
-        options={[
-          ['solve', 'Rekonstrukcja (solwer)', 'program szuka prędkości i przebiegu pasujących do śladów'],
-          ['free', 'Jazda swobodna', 'bez solwera: pojazdy ruszają z ustawionymi prędkościami po swoich torach'],
-        ]}
-      />
-      {simMode === 'free' ? <FreeRunPanel /> : <SolvePanel />}
-    </div>
-  );
+  return useUi((s) => s.simMode) === 'free' ? <FreeRunPanel /> : <SolvePanel />;
 }
 
 
@@ -1371,7 +1417,7 @@ function PathHint({ i }: { i: number }) {
 }
 
 function FreeRunPanel() {
-  const { caseData, setStep, updateCase, freeRun, setFreeRun, setPlaying } = useStill();
+  const { caseData, updateCase, freeRun, setFreeRun } = useStill();
   const [busy, setBusy] = useState(false);
   const missing = freeMissing(caseData);
   const mu = SURFACES[caseData.surface].mu;
@@ -1382,7 +1428,7 @@ function FreeRunPanel() {
         <ul className="missing">
           {missing.map((m, k) => (
             <li key={k}>
-              <button className="link" onClick={() => setStep(m.step)}>
+              <button className="link" onClick={() => goTo(m)}>
                 {m.text} →
               </button>
             </li>
@@ -1395,9 +1441,7 @@ function FreeRunPanel() {
     // let the button show the busy state before the (blocking) computation
     setTimeout(() => {
       try {
-        const r = runFree(useApp.getState().caseData);
-        setFreeRun(r);
-        if (r) setPlaying(true);
+        startFreeRun();
       } finally {
         setBusy(false);
       }
@@ -1407,21 +1451,11 @@ function FreeRunPanel() {
   return (
     <div className="stack">
       <p className="muted small">
-        Bez solwera: każdy pojazd rusza z początku swojego toru z ustawioną prędkością, kierowca trzyma się toru (w granicach skrętu kół i przyczepności opon) i ewentualnie hamuje. Zderzenie — jeśli do niego dojdzie — liczy pełny model
-        zderzenia, potem auta toczą się same.
+        Każdy kierowca trzyma się swojego toru, w granicach skrętu kół i przyczepności opon. Zderzenie, jeśli do niego dojdzie, liczy pełny model. Prędkość 0 oznacza, że auto stoi na początku toru. Punkty toru możesz przeciągać na mapie także tutaj.
       </p>
       {caseData.vehicles.map((v, i) => {
-        const pts = drivePath(v, caseData.impact);
+        const pts = v.path!;
         const d = driveOf(v, i);
-        if (pts.length < 2)
-          return (
-            <section key={i} className="card">
-              <h3>
-                <i className="sw" style={{ background: VEH_COLORS[i] }} /> {vehicleName(v, i)}
-              </h3>
-              <p className="muted small">bez toru — stoi w miejscu zderzenia</p>
-            </section>
-          );
         const L = polyLen(pts);
         const chk = pathCheck(pts, d.speed / 3.6, mu, caseVehicleParams(v), SURFACES[caseData.surface].peak);
         return (
@@ -1468,7 +1502,7 @@ function FreeRunPanel() {
       </div>
       {freeRun && (
         <div className={`status ${freeRun.result.contact ? 'status-serious' : 'status-good'}`} data-testid="free-summary">
-          {freeSummary(caseData, freeRun.result).map((l, k) => (
+          {freeSummary(freeRun.result).map((l, k) => (
             <div key={k}>{l}</div>
           ))}
         </div>

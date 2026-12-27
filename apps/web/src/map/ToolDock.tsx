@@ -235,6 +235,8 @@ function CrashTools() {
   const { car, pathDraw, setPathDraw, skidDraw, setSkidDraw, rollDraw, setRollDraw } = useUi();
   const [kind, setKind] = useState<SkidMark['kind']>('skid');
   const cv = caseData.vehicles[car];
+  const free = useUi((s) => s.simMode === 'free');
+  const drawn = cv.path?.length ?? 0;
   // a tool belongs to one vehicle: changing the vehicle puts it away
   useEffect(() => clearTools, [car]);
   const skid = (when: SkidMark['when']) => {
@@ -244,7 +246,18 @@ function CrashTools() {
   };
   return (
     <div className="dock-wrap">
-      {pathDraw !== null && <Options hint={`Klikaj punkty drogi P${car + 1}, od miejsca skąd jechał. Zakończ kliknięciem w miejsce zderzenia.`} />}
+      {pathDraw !== null && (
+        <Options hint={free ? `Klikaj kolejne punkty toru P${car + 1}. Kliknij ostatni jeszcze raz albo „Gotowe”, żeby skończyć.` : `Klikaj punkty drogi P${car + 1}, od miejsca skąd jechał. Zakończ kliknięciem w miejsce zderzenia.`}>
+          {drawn > 0 && (
+            <div className="row wrap">
+              <button onClick={() => updateCase((c) => void c.vehicles[car].path!.pop())} data-testid="path-undo">
+                Cofnij punkt
+              </button>
+              <button onClick={() => updateCase((c) => void (c.vehicles[car].path = []))}>Zacznij od nowa</button>
+            </div>
+          )}
+        </Options>
+      )}
       {rollDraw !== null && <Options hint={`Kliknij miejsce, w którym P${car + 1} zaczął dachować.`} />}
       {skidDraw && (
         <Options hint="Klikaj punkty wzdłuż śladu. Kliknij ostatni jeszcze raz albo Esc, żeby skończyć.">
@@ -269,7 +282,7 @@ function CrashTools() {
           label="Tor jazdy"
           on={pathDraw !== null}
           testId={`path-draw${car}`}
-          disabled={cv.stationary}
+          disabled={cv.stationary && !free}
           onClick={() => {
             const off = pathDraw !== null;
             clearTools();
@@ -278,6 +291,7 @@ function CrashTools() {
             setPathDraw(car);
           }}
         />
+        {!free && <>
         <Tool icon="skid" label="Ślad przed" title="Ślad opon przed zderzeniem" on={skidDraw?.when === 'before'} testId={`skid-draw${car}-before`} onClick={() => skid('before')} />
         <Tool icon="skidAfter" label="Ślad po" title="Ślad opon lub rysy po zderzeniu" on={skidDraw?.when === 'after'} testId={`skid-draw${car}-after`} onClick={() => skid('after')} />
         <Tool
@@ -292,6 +306,7 @@ function CrashTools() {
             if (!off) setRollDraw(car);
           }}
         />
+        </>}
       </div>
     </div>
   );

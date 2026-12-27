@@ -11,9 +11,10 @@ import { replayStart, speedAt } from './playback';
 import { Icon } from './components/icons';
 import { Popover } from './components/ui';
 import { ToolDock } from './map/ToolDock';
-import { emptyCase, missingFor, type SimpleCase, type StepId } from './simple/case';
+import { emptyCase, type SimpleCase, type StepId } from './simple/case';
 import { demoCase } from './simple/demo';
 import { Welcome } from './simple/Welcome';
+import { missingIn, startFreeRun } from './simple/mode';
 import { STEPS, Wizard } from './simple/Wizard';
 import { SolverPanel } from './solver/SolverPanel';
 import { getActive, hasSolution, PRE_IMPACT_T, replayEnd, useActive, useApp, useStill } from './store';
@@ -190,14 +191,15 @@ export function openDemo() {
 }
 
 function StageNav() {
-  const { step, setStep, caseData, caseValues, solver } = useStill();
-  const missing = missingFor(caseData);
-  const done = (id: StepId) => (id === 'result' ? !!caseValues && !solver.stale : id !== 'place' && !missing.some((m) => m.step === id));
+  const { step, setStep, caseData, caseValues, solver, freeRun } = useStill();
+  const mode = useUi((s) => s.simMode);
+  const missing = missingIn(caseData, mode);
+  const done = (id: StepId) => (id === 'result' ? (mode === 'free' ? !!freeRun : !!caseValues && !solver.stale) : id !== 'place' && !missing.some((m) => m.step === id));
   return (
     <nav className="stages" aria-label="etapy">
       {STEPS.map((s) => (
         <button key={s.id} className={step === s.id ? 'on' : ''} aria-current={step === s.id ? 'step' : undefined} onClick={() => setStep(s.id)} data-testid={`step-${s.id}`}>
-          {s.label}
+          {s.id === 'crash' && mode === 'free' ? 'Tory' : s.label}
           {done(s.id) && <Icon name="check" size={15} />}
         </button>
       ))}
@@ -208,7 +210,8 @@ function StageNav() {
 /** Always in reach: computes when the description is complete, otherwise leads to what is missing. */
 function ComputeButton() {
   const { caseData, solver, caseValues, setStep, setAutoSolve } = useStill();
-  const missing = missingFor(caseData);
+  const mode = useUi((s) => s.simMode);
+  const missing = missingIn(caseData, mode);
   if (missing.length)
     return (
       <button
@@ -224,13 +227,24 @@ function ComputeButton() {
         Brakuje <b>{missing.length}</b>
       </button>
     );
+  if (mode === 'free')
+    return (
+      <button
+        className="primary"
+        onClick={() => {
+          setStep('result');
+          startFreeRun();
+        }}
+        data-testid="compute"
+      >
+        Puść auta
+      </button>
+    );
   return (
     <button
       className="primary"
       disabled={solver.running}
       onClick={() => {
-        useUi.getState().setSimMode('solve');
-        useApp.getState().setFreeRun(null);
         setStep('result');
         setAutoSolve(true);
       }}

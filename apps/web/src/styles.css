@@ -372,6 +372,7 @@ ul.parts li b { font-weight: 600; }
 .plan-svg:not(.sketch) .sk-label { stroke: #17181a; fill: #fff; }
 .veh-label { fill: #fff; font-size: 12px; font-weight: 600; text-anchor: middle; paint-order: stroke; stroke: #17181a; stroke-width: 3px; }
 .plan .handle { cursor: grab; }
+.plan .path-del { cursor: pointer; }
 .plan .handle-icon { fill: #222; font-size: 12px; font-weight: 700; pointer-events: none; }
 .plan .handle-label { fill: #fff; font-size: 12px; font-weight: 700; pointer-events: none; }
 .plan .veh-badge { fill: #fff; font-size: 12px; font-weight: 700; paint-order: stroke; stroke: #000a; stroke-width: 3px; pointer-events: none; }

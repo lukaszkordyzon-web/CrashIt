@@ -6,13 +6,12 @@ import {
   type VehicleParams,
   type FreeRunResult,
   freeRun,
-  impactGeometry,
   NEUTRAL_VALUES,
   type Pose,
   type Scenario,
   type SimOutcome,
 } from '@crashit/physics-core';
-import { caseCurbs, caseVehicleParams, layoutPreview, type CaseVehicle, type SimpleCase, type StepId, SURFACES, wheelsFor } from './case';
+import { caseCurbs, caseVehicleParams, type CaseVehicle, type Missing, type SimpleCase, SURFACES, wheelsFor } from './case';
 
 /** How a vehicle is let go in the free run (no solver). */
 export interface VehicleDrive {
@@ -29,16 +28,15 @@ export const defaultDrive = (i: number): VehicleDrive => ({ speed: i === 0 ? 50 
 export const driveOf = (v: CaseVehicle, i: number): VehicleDrive => v.drive ?? defaultDrive(i);
 
 /** What is still missing before the vehicles can be let go. */
-export function freeMissing(c: SimpleCase): Array<{ step: StepId; text: string }> {
-  const out: Array<{ step: StepId; text: string }> = [];
-  const lay = layoutPreview(c);
+export function freeMissing(c: SimpleCase): Missing[] {
+  const cars: Missing[] = [];
+  const paths: Missing[] = [];
   c.vehicles.forEach((v, i) => {
-    const P = `P${i + 1}`;
-    if (!v.modelId) out.push({ step: 'cars', text: `wybierz model pojazdu ${P}` });
-    else if ((v.path?.length ?? 0) < 2 && !lay) out.push({ step: 'crash', text: `narysuj tor jazdy ${P} (albo zaznacz miejsce zderzenia, jeśli ${P} stał)` });
+    const car = i as 0 | 1;
+    if (!v.modelId) cars.push({ step: 'cars', car, text: `wybierz model pojazdu P${i + 1}` });
+    if ((v.path?.length ?? 0) < 2) paths.push({ step: 'crash', car, text: `narysuj tor jazdy P${i + 1}` });
   });
-  if (c.vehicles.every((v) => (v.path?.length ?? 0) < 2)) out.push({ step: 'crash', text: 'narysuj tor jazdy co najmniej jednego pojazdu' });
-  return out;
+  return [...cars, ...paths];
 }
 
 export interface FreeRunView {
@@ -53,7 +51,6 @@ export function runFree(c: SimpleCase): FreeRunView | null {
   if (freeMissing(c).length) return null;
   const vehicles = c.vehicles.map((v) => caseVehicleParams(v)!) as Scenario['vehicles'];
   const surface = SURFACES[c.surface];
-  const lay = layoutPreview(c);
   const sc: Scenario = {
     name: c.title,
     description: 'jazda swobodna',
@@ -63,7 +60,7 @@ export function runFree(c: SimpleCase): FreeRunView | null {
       { x: 0, y: 0, psi: 0 },
       { x: 0, y: 0, psi: 0 },
     ],
-    contact: { point: c.impact ?? { x: 0, y: 0 }, angle: 0 },
+    contact: { point: { x: 0, y: 0 }, angle: 0 },
     values: { ...NEUTRAL_VALUES, v1: 0, v2: 0, muRoad: surface.mu },
     unknowns: [],
     evidence: { rest: [null, null], ees: [null, null], pdof: [null, null] },
@@ -73,17 +70,14 @@ export function runFree(c: SimpleCase): FreeRunView | null {
   const curbs = caseCurbs(c);
   if (curbs.length) sc.curbs = curbs;
   if (c.obstacles?.length) sc.obstacles = c.obstacles;
-  // a vehicle without a path stands where the impact layout puts it
-  const parked: [Pose, Pose] = lay
-    ? impactGeometry({ ...sc, vehicles: lay.vehicles, layout: lay.layout }, sc.values).poi
-    : [
-        { x: 0, y: 0, psi: 0 },
-        { x: 0, y: 0, psi: 0 },
-      ];
+  // every vehicle has a path here (a standing one: speed 0)
+  const parked: [Pose, Pose] = [
+    { x: 0, y: 0, psi: 0 },
+    { x: 0, y: 0, psi: 0 },
+  ];
   const plans = c.vehicles.map((v, i): DrivePlan | null => {
-    if ((v.path?.length ?? 0) < 2) return null;
     const d = driveOf(v, i);
-    return { path: drivePath(v, c.impact), speed: Math.max(0, d.speed) / 3.6, brakeAt: d.brakeAt, brake: 1, lockBrake: d.brake === 'locked' };
+    return { path: v.path!, speed: Math.max(0, d.speed) / 3.6, brakeAt: d.brakeAt, brake: 1, lockBrake: d.brake === 'locked' };
   }) as [DrivePlan | null, DrivePlan | null];
   const result = freeRun(sc, plans, parked, { recordDt: 0.02 });
   return { scenario: sc, outcome: result.outcome, result };
@@ -91,7 +85,7 @@ export function runFree(c: SimpleCase): FreeRunView | null {
 
 type P2 = { x: number; y: number };
 
-/** Path the driver follows: the drawn points, then on to the impact point when one is marked beyond them. */
+/** Path before the impact in a reconstruction: the drawn points, then on to the impact point marked beyond them. */
 export function drivePath(v: CaseVehicle, impact: P2 | null | undefined): P2[] {
   const pts = v.path ?? [];
   if (!impact || pts.length < 1) return pts;
@@ -139,7 +133,7 @@ export function pathCheck(pts: readonly P2[], v: number, mu: number, veh: Vehicl
 const kmh = (v: number) => `${(v * 3.6).toFixed(0)} km/h`;
 
 /** Plain-language lines describing the run. */
-export function freeSummary(c: SimpleCase, r: FreeRunResult): string[] {
+export function freeSummary(r: FreeRunResult): string[] {
   const out: string[] = [];
   if (r.contact) out.push(`Zderzenie po ${r.tContact.toFixed(1)} s: P1 ${kmh(r.speeds[0])}, P2 ${kmh(r.speeds[1])} w chwili kontaktu.`);
   else out.push(`Pojazdy minęły się — najmniejszy odstęp ${r.minGap.toFixed(1)} m.`);
@@ -159,12 +153,5 @@ export function freeSummary(c: SimpleCase, r: FreeRunResult): string[] {
     else if (l.maxOff > 0.8) out.push(`${P} jechał po torze z trudem — odjechał do ${l.maxOff.toFixed(1)} m od linii (${l.maxOffAt.toFixed(0)} m od startu).`);
     else out.push(`${P} przejechał po narysowanym torze (odchyłka ≤ ${l.maxOff.toFixed(1)} m).`);
   });
-  if (r.contact)
-    c.vehicles.forEach((v, i) => {
-      if (!v.rest) return;
-      const p = r.outcome.rest[i];
-      const d = Math.hypot(p.x - v.rest.x, p.y - v.rest.y);
-      out.push(`P${i + 1} zatrzymał się ${d.toFixed(1)} m od zaznaczonego położenia wraku.`);
-    });
   return out;
 }

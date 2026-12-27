@@ -5,6 +5,7 @@ import { useStill } from '../store';
 import { CarTop } from '../ui-2d/CarTop';
 import { emptyCase } from './case';
 import { demoCase } from './demo';
+import { chooseMode } from './mode';
 
 const K = 17;
 const sx = (x: number) => 230 + x * K;
@@ -65,6 +66,7 @@ export function Welcome() {
           <button
             className="big-btn"
             onClick={() => {
+              chooseMode('solve');
               setCase(demoCase());
               setStep('result');
               setAutoSolve(true);

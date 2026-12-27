@@ -29,7 +29,16 @@ export interface LiveRow {
 export type RoadDraw = { kind: RoadKind; pts: P[]; width: number; kerb: number; radius: number };
 export type SkidDraw = { vehicle: number; when: SkidMark['when']; kind: SkidMark['kind']; pts: P[] };
 
-/** Small UI-only state not worth persisting. */
+const MODE_KEY = 'crashit-sim-mode';
+const savedMode = (): 'solve' | 'free' => {
+  try {
+    return localStorage.getItem(MODE_KEY) === 'free' ? 'free' : 'solve';
+  } catch {
+    return 'solve';
+  }
+};
+
+/** Small UI-only state (only the way of working is kept between visits). */
 export const useUi = create<{
   mapCenter: { x: number; y: number };
   /** What the map shows now. */
@@ -70,7 +79,7 @@ export const useUi = create<{
   /** Geoportal overlay on the map. */
   overlay: OverlayKind | null;
   setOverlay: (o: OverlayKind | null) => void;
-  /** Simulation step: reconstruction by the solver or a free run of the vehicles (no solver). */
+  /** Way of working: reconstruction by the solver or a free run of the vehicles (no solver, no impact point). */
   simMode: 'solve' | 'free';
   setSimMode: (m: 'solve' | 'free') => void;
   /** Live view of the search: a sample of the simulations being run (newest last). */
@@ -84,8 +93,15 @@ export const useUi = create<{
   setSketch: (sketch) => set({ sketch }),
   overlay: null,
   setOverlay: (overlay) => set({ overlay }),
-  simMode: 'solve',
-  setSimMode: (simMode) => set({ simMode }),
+  simMode: savedMode(),
+  setSimMode: (simMode) => {
+    try {
+      localStorage.setItem(MODE_KEY, simMode);
+    } catch {
+      // storage blocked: the mode lasts until the page is closed
+    }
+    set({ simMode });
+  },
   live: [],
   pushLive: (rows) => set((st) => ({ live: [...st.live, ...rows].slice(-400) })),
   clearLive: () => set({ live: [] }),

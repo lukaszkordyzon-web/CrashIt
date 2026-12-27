@@ -29,6 +29,8 @@ type Drag =
   | { kind: 'wreck'; i: number; dx: number; dy: number; x0: number; y0: number; moved: boolean }
   | { kind: 'rotate'; i: number }
   | { kind: 'impact' }
+  /** A point of a path of travel; `insert`: a new one between k − 1 and k, made when the drag starts. */
+  | { kind: 'pathPt'; i: number; k: number; insert: boolean; x0: number; y0: number; moved: boolean }
   | { kind: 'radius' }
   | { kind: 'heading'; i: number }
   | { kind: 'evidence'; i: number }
@@ -69,8 +71,14 @@ export function MapPlan() {
   const overlay = useOverlay(useUi((s) => (simple ? s.overlay : null)));
   /** Plan sytuacyjny as a line drawing on paper (the map is only a faint reference). */
   const sketch = simple && !replay && sketchOn && step !== 'place';
-  const placing = step === 'crash' && !caseData.impact;
+  /** No solver: the paths alone say where the cars go, there is no impact point and there are no wrecks to place. */
+  const free = simple && simMode === 'free';
+  const placing = step === 'crash' && !caseData.impact && !free;
   const drawing = !!(trace || curbDraw || pathDraw !== null || objDraw || roadDraw || skidDraw || rollDraw !== null);
+  const pathEdit = simple && !drawing && !app.playing && (step === 'crash' || (free && step === 'result'));
+  /** Path point picked for removal. */
+  const [pick, setPick] = useState<{ i: number; k: number } | null>(null);
+  const [fitNo, setFitNo] = useState(0);
   const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
 
   const ref = useRef<SVGSVGElement>(null);
@@ -91,8 +99,9 @@ export function MapPlan() {
   const fit = useMemo((): ViewBox => {
     const pts: Array<{ x: number; y: number }> = [];
     if (simple) {
-      caseData.vehicles.forEach((v) => v.rest && pts.push(v.rest));
-      const P = caseData.impact;
+      if (free) caseData.vehicles.forEach((v) => pts.push(...(v.path ?? [])));
+      else caseData.vehicles.forEach((v) => v.rest && pts.push(v.rest));
+      const P = free ? null : caseData.impact;
       if (P) {
         pts.push(P);
         // the handles that show where the vehicles came from
@@ -117,7 +126,7 @@ export function MapPlan() {
     const k = Math.min(size.w / (x1 - x0), (size.h - dock) / (y1 - y0), 40);
     return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 - dock / 2 / k, k };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fitKey, size.w, size.h]);
+  }, [fitKey, fitNo, size.w, size.h]);
   const nextView = useUi((s) => s.nextView);
   const fitted = useRef(fitKey);
   useLayoutEffect(() => {
@@ -280,6 +289,33 @@ export function MapPlan() {
   };
 
   // ---------- interactions ----------
+  /** Change the drawn path of vehicle i; in a reconstruction the direction at the impact follows its last stretch. */
+  const editPath = (i: number, f: (pts: Array<{ x: number; y: number }>) => void) =>
+    app.updateCase((c) => {
+      const v = c.vehicles[i];
+      const pts = v.path ?? [];
+      const end = JSON.stringify(pts[pts.length - 1]);
+      f(pts);
+      if (pts.length) v.path = pts;
+      else delete v.path;
+      const l = pts[pts.length - 1];
+      if (!free && l && c.impact && JSON.stringify(l) !== end && Math.hypot(c.impact.x - l.x, c.impact.y - l.y) > 1) v.heading = Math.round(Math.atan2(c.impact.y - l.y, c.impact.x - l.x) / (Math.PI / 180)) * (Math.PI / 180);
+    });
+  const dropPoint = (p: { i: number; k: number }) => {
+    editPath(p.i, (pts) => pts.splice(p.k, 1));
+    setPick(null);
+  };
+  const picked = pathEdit && pick && caseData.vehicles[pick.i].path?.[pick.k] ? pick : null;
+  useEffect(() => {
+    if (!picked) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (/^(INPUT|TEXTAREA|SELECT)$/.test((e.target as Element | null)?.tagName ?? '')) return;
+      if (e.key === 'Delete' || e.key === 'Backspace') dropPoint(picked);
+      else if (e.key === 'Escape') setPick(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  });
   const start = (e: React.PointerEvent, d: Drag) => {
     e.stopPropagation();
     (e.currentTarget as Element).setPointerCapture?.(e.pointerId);
@@ -300,8 +336,19 @@ export function MapPlan() {
       if (Math.abs(e.clientX - d.x0) + Math.abs(e.clientY - d.y0) <= 4) return;
       d.moved = true;
     }
+    if (d.kind === 'pathPt' && !d.moved) {
+      if (Math.abs(e.clientX - d.x0) + Math.abs(e.clientY - d.y0) <= 4) return;
+      d.moved = true;
+      setPick(null);
+    }
     const m = mouse(e);
     const r1 = (v: number) => Math.round(v * 20) / 20;
+    if (d.kind === 'pathPt') {
+      const { insert } = d;
+      d.insert = false;
+      editPath(d.i, (pts) => pts.splice(d.k, insert ? 0 : 1, { x: r1(m.x), y: r1(m.y) }));
+      return;
+    }
     if (d.kind === 'wreck') app.updateCase((c) => void (c.vehicles[d.i].rest = { ...c.vehicles[d.i].rest!, x: r1(m.x - d.dx), y: r1(m.y - d.dy) }));
     else if (d.kind === 'rotate')
       app.updateCase((c) => {
@@ -356,6 +403,13 @@ export function MapPlan() {
   const onUp = (e: React.PointerEvent) => {
     const d = drag.current;
     drag.current = null;
+    if (d?.kind === 'pathPt') {
+      // a click: a point is picked (it can then be removed), a plus adds a point where it is
+      if (!d.moved && d.insert) editPath(d.i, (pts) => pts.splice(d.k, 0, mouse(e)));
+      if (!d.moved) setPick({ i: d.i, k: d.k });
+      return;
+    }
+    if (pick) setPick(null);
     if (d?.kind === 'pan' && !d.moved && simple && trace) {
       void traceAt(mouse(e));
       return;
@@ -477,7 +531,7 @@ export function MapPlan() {
       const i = pathDraw;
       const pts = caseData.vehicles[i].path ?? [];
       const last = pts[pts.length - 1];
-      const P = caseData.impact;
+      const P = free ? null : caseData.impact;
       const near = Math.max(0.5, 10 / view.k);
       // clicking the last point again, or the impact point, ends the path
       if ((last && Math.hypot(q.x - last.x, q.y - last.y) < near) || (P && pts.length && Math.hypot(q.x - P.x, q.y - P.y) < Math.max(near, 1.5))) {
@@ -489,7 +543,7 @@ export function MapPlan() {
         const v = c.vehicles[i];
         v.path = [...(v.path ?? []), q];
         // direction of travel at the impact follows the last stretch of the path
-        if (c.impact && Math.hypot(c.impact.x - q.x, c.impact.y - q.y) > 1) v.heading = Math.round(Math.atan2(c.impact.y - q.y, c.impact.x - q.x) / (Math.PI / 180)) * (Math.PI / 180);
+        if (!free && c.impact && Math.hypot(c.impact.x - q.x, c.impact.y - q.y) > 1) v.heading = Math.round(Math.atan2(c.impact.y - q.y, c.impact.x - q.x) / (Math.PI / 180)) * (Math.PI / 180);
       });
       return;
     }
@@ -537,7 +591,7 @@ export function MapPlan() {
     return [0, 1].map((i) => crushFieldFor(sc.vehicles[i], out.poi[i], out.contactPoint, i === 0 ? { x: -S.x, y: -S.y } : S, out.energy[i]));
   }, [simple, sc, out]);
   const cloud = app.solver.posterior && !app.solver.stale ? app.solver.posterior.restCloud : [];
-  const hint = !simple || drawing || step !== 'crash' ? null : placing ? 'Kliknij miejsce zderzenia' : caseData.vehicles.some((v) => v.heading === null) ? 'Przeciągnij kółka „?” tam, skąd jechały auta' : null;
+  const hint = !simple || drawing || step !== 'crash' || free ? null : placing ? 'Kliknij miejsce zderzenia' : caseData.vehicles.some((v) => v.heading === null) ? 'Przeciągnij kółka „?” tam, skąd jechały auta' : null;
 
   // Scale bar
   const target = 110 / view.k;
@@ -690,13 +744,13 @@ export function MapPlan() {
         {simple &&
           caseData.vehicles.map((v, i) => {
             const pts = v.path ?? [];
-            if (!pts.length && pathDraw !== i) return null;
-            const all = [...pts, ...(pathDraw === i && hover ? [hover] : []), ...(caseData.impact && pathDraw !== i ? [caseData.impact] : [])];
+            if ((!pts.length && pathDraw !== i) || (v.stationary && !free)) return null;
+            const all = [...pts, ...(pathDraw === i && hover ? [hover] : []), ...(caseData.impact && !free && pathDraw !== i ? [caseData.impact] : [])];
             const curve = smoothPath(all, 0.5).p;
-            const editing = pathDraw === i || step === 'crash';
+            const editing = pathDraw === i;
             // stretches the car cannot drive at the speed in play (free run: the set speed; solved: the found one)
             const cv = caseValues;
-            const speed = step === 'result' && simMode === 'free' ? driveOf(v, i).speed / 3.6 : cv ? (i === 0 ? cv.v1 : cv.v2) : 0;
+            const speed = free ? driveOf(v, i).speed / 3.6 : cv ? (i === 0 ? cv.v1 : cv.v2) : 0;
             const chk = pathDraw === i ? null : pathCheck(all, speed, cv?.muRoad ?? SURFACES[caseData.surface].mu, vparams[i], SURFACES[caseData.surface].peak);
             return (
               <g key={`path${i}`} opacity={replay ? 0.45 : 0.9} data-testid={`path${i}`}>
@@ -713,7 +767,7 @@ export function MapPlan() {
           })}
 
         {/* ------------ simple-mode editing layers ------------ */}
-        {simple && !replay && preview && (
+        {simple && !free && !replay && preview && (
           <g opacity={step === 'crash' ? 1 : 0.55}>
             {[0, 1].map((i) => (
               <CarTop key={`poi${i}`} v={preview.vehicles[i]} pose={preview.geom.poi[i]} color={VEH_COLORS[i]} variant="ghost" crush={damageFields[i]} sx={sx} sy={sy} k={view.k} title={`Ustawienie w chwili zderzenia: ${vehicleName(caseData.vehicles[i], i)}`} />
@@ -723,6 +777,7 @@ export function MapPlan() {
 
         {/* wrecks (rest positions) */}
         {simple &&
+          !free &&
           caseData.vehicles.map((v, i) => {
             const p = vparams[i];
             if (!v.rest || !p) return null;
@@ -776,8 +831,60 @@ export function MapPlan() {
             );
           })}
 
+        {/* path points: drag to move, the pluses between them add points, a click picks one for removal */}
+        {pathEdit &&
+          caseData.vehicles.map((v, i) => {
+            const pts = v.path ?? [];
+            if (!pts.length || (v.stationary && !free)) return null;
+            const curve = smoothPath(pts, 0.5).p;
+            const at = (p: { x: number; y: number }) => curve.reduce((b, q) => (Math.hypot(q.x - p.x, q.y - p.y) < Math.hypot(b.x - p.x, b.y - p.y) ? q : b), curve[0]);
+            const grab = (e: React.PointerEvent, k: number, insert: boolean) => start(e, { kind: 'pathPt', i, k, insert, x0: e.clientX, y0: e.clientY, moved: false });
+            const p0 = vparams[i];
+            const nx = curve[Math.min(4, curve.length - 1)];
+            return (
+              <g key={`pp${i}`} data-testid={`path-points${i}`}>
+                {free && !replay && p0 && pts.length > 1 && (
+                  <CarTop v={p0} pose={{ x: pts[0].x, y: pts[0].y, psi: Math.atan2(nx.y - pts[0].y, nx.x - pts[0].x) }} color={VEH_COLORS[i]} variant="ghost" sx={sx} sy={sy} k={view.k} title={`${vehicleName(v, i)}: stąd rusza`} />
+                )}
+                {pts.slice(1).map((p, k) => {
+                  const a = pts[k];
+                  if (Math.hypot(sx(a.x) - sx(p.x), sy(a.y) - sy(p.y)) < 46) return null;
+                  const m = at({ x: (a.x + p.x) / 2, y: (a.y + p.y) / 2 });
+                  return (
+                    <g key={`m${k}`} className="handle" opacity={0.85} onPointerDown={(e) => grab(e, k + 1, true)} data-testid={`path-add${i}-${k}`}>
+                      <title>Dodaj punkt (kliknij albo przeciągnij)</title>
+                      <circle cx={sx(m.x)} cy={sy(m.y)} r={13} fill="transparent" />
+                      <circle cx={sx(m.x)} cy={sy(m.y)} r={6.5} fill="#fff" stroke={VEH_COLORS[i]} strokeWidth={1.5} />
+                      <path d={`M${sx(m.x) - 3},${sy(m.y)}h6M${sx(m.x)},${sy(m.y) - 3}v6`} stroke={VEH_COLORS[i]} strokeWidth={1.6} />
+                    </g>
+                  );
+                })}
+                {pts.map((p, k) => (
+                  <g key={k} className="handle" onPointerDown={(e) => grab(e, k, false)} data-testid={`path-pt${i}-${k}`}>
+                    <title>{`${k ? `Punkt ${k + 1}` : 'Początek'} toru P${i + 1}: przeciągnij, żeby przesunąć; kliknij, żeby usunąć`}</title>
+                    <circle cx={sx(p.x)} cy={sy(p.y)} r={15} fill="transparent" />
+                    <circle cx={sx(p.x)} cy={sy(p.y)} r={picked?.i === i && picked.k === k ? 10 : 8} fill={VEH_COLORS[i]} stroke="#fff" strokeWidth={2.5} />
+                  </g>
+                ))}
+              </g>
+            );
+          })}
+        {picked &&
+          (() => {
+            const p = caseData.vehicles[picked.i].path![picked.k];
+            const [x, y] = [sx(p.x) + 14, sy(p.y) - 40];
+            return (
+              <g className="path-del" data-testid="path-del" onPointerDown={(e) => (e.stopPropagation(), dropPoint(picked))}>
+                <rect x={x} y={y} width={92} height={28} rx={8} fill="#17181a" />
+                <text x={x + 46} y={y + 18.5} textAnchor="middle" fill="#fff" fontSize={13} fontWeight={600}>
+                  Usuń punkt
+                </text>
+              </g>
+            );
+          })()}
+
         {/* impact region + heading arrows */}
-        {simple && caseData.impact && (
+        {simple && !free && caseData.impact && (
           <g>
             <circle cx={sx(caseData.impact.x)} cy={sy(caseData.impact.y)} r={caseData.impactRadius * view.k} className="impact-region" />
             {step === 'crash' &&
@@ -877,7 +984,7 @@ export function MapPlan() {
       {/* overlays */}
       <div className="map-overlay top-right">
         {simple && <Layers />}
-        <button className="icon-btn" title="Dopasuj widok" onClick={() => setVb(null)}>
+        <button className="icon-btn" title="Dopasuj widok" onClick={() => (setFitNo(fitNo + 1), setVb(null))}>
           <Icon name="fit" />
         </button>
         <button className="icon-btn" title="Przybliż" onClick={() => setVb({ ...view, k: view.k * 1.4 })}>

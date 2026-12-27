@@ -12,6 +12,7 @@ import { relief, surroundOffset } from '../simple/surround';
 import { posesAt, replayStart, skidStart, toWorld, wheelPaths } from '../playback';
 import { caseCurbs, caseVehicleParams, damageSpec, type SimpleCase } from '../simple/case';
 import { hasSolution, PRE_IMPACT_T, useActive, useApp, useStill } from '../store';
+import { useUi } from '../store-extra';
 import { Horizon, HORIZON, type Light, SkyDome, SkyLight, SUN, SUNLIGHT } from './Atmosphere';
 import { CameraRig, ViewControls } from './CameraRig';
 import { Car3D, type CarSpec } from './Car3D';
@@ -262,6 +263,7 @@ export function Scene3D() {
   const simple = app.mode === 'simple';
   const replay = !simple || hasSolution(app);
   const c = app.caseData;
+  const free = useUi((s) => s.simMode === 'free') && simple;
 
   const specs = useMemo((): Array<CarSpec | null> => {
     if (replay && active) {
@@ -281,13 +283,18 @@ export function Scene3D() {
     }
     return c.vehicles.map((cv, i) => {
       const v = caseVehicleParams(cv);
+      if (free) {
+        // before a free run the cars wait at the start of their paths
+        const [a, b] = cv.path ?? [];
+        return v && a && b ? { v, field: null, staticPose: { x: a.x, y: a.y, psi: Math.atan2(b.y - a.y, b.x - a.x) }, paint: paintOf(cv.paint, i), model3d: cv.model3d } : null;
+      }
       if (!v || !cv.rest) return null;
       const d = damageSpec(cv);
       // a wreck lying on its side / roof (rotation about the forward axis: + lifts the left side)
       const staticRoll = cv.restAttitude === 'roof' ? Math.PI : cv.restAttitude === 'right' ? Math.PI / 2 : cv.restAttitude === 'left' ? -Math.PI / 2 : 0;
       return { v, field: d ? fieldFromDamage(v, d) : null, staticPose: cv.rest, paint: paintOf(cv.paint, i), model3d: cv.model3d, staticRoll };
     });
-  }, [replay, active, c.vehicles, simple]);
+  }, [replay, active, c.vehicles, simple, free]);
   const curbs = simple ? caseCurbs(c) : (active?.scenario.curbs ?? []);
   const roads = simple ? (c.roads ?? []) : [];
   const wx = simple ? c.weather : undefined;
@@ -306,14 +313,14 @@ export function Scene3D() {
   const schemaKerb = curbs.filter((k) => Math.hypot(k.b.x - k.a.x, k.b.y - k.a.y) > 100);
   const drawnKerbs = curbs.filter((k) => !schemaKerb.includes(k));
 
-  const pts = replay && active ? [...active.outcome.poi, ...active.outcome.rest] : c.vehicles.flatMap((v) => (v.rest ? [v.rest] : []));
-  if (c.impact && simple) pts.push({ ...c.impact, psi: 0 });
+  const pts = replay && active ? [...active.outcome.poi, ...active.outcome.rest] : free ? c.vehicles.flatMap((v) => (v.path ?? []).map((p) => ({ ...p, psi: 0 }))) : c.vehicles.flatMap((v) => (v.rest ? [v.rest] : []));
+  if (c.impact && simple && !free) pts.push({ ...c.impact, psi: 0 });
   if (!pts.length) pts.push({ x: 0, y: 0, psi: 0 });
   const xs = pts.map((p) => p.x);
   const ys = pts.map((p) => p.y);
   const span = Math.max(10, Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
   // look at the impact (where the action is), framed to include the rest positions
-  const focus = replay && active ? active.outcome.contactPoint : c.impact ?? { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+  const focus = replay && active ? active.outcome.contactPoint : (free ? null : c.impact) ?? { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
   const mid = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
   const center = new THREE.Vector3(0.65 * focus.x + 0.35 * mid.x, 0.65 * focus.y + 0.35 * mid.y, 0.55);
   const d = Math.min(30, Math.max(10.5, span * 0.95));

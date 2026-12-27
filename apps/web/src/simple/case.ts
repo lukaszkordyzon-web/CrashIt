@@ -626,7 +626,12 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
   );
   if (marks.length) sc.evidence.marks = marks;
   if (c.vehicles.some((v) => v.path?.length)) {
-    sc.approach = c.vehicles.map((v) => (v.path?.length ? v.path : null));
+    // the path leads to the impact point; points drawn right at it say nothing about the way there
+    sc.approach = c.vehicles.map((v) => {
+      const pts = [...(v.stationary ? [] : (v.path ?? []))];
+      while (pts.length && c.impact && Math.hypot(pts[pts.length - 1].x - c.impact.x, pts[pts.length - 1].y - c.impact.y) < 1.5) pts.pop();
+      return pts.length ? pts : null;
+    });
   }
   if (c.roads?.length && c.impact) {
     const guide = c.vehicles.map((v, i) => (v.path?.length || v.heading === null || v.stationary ? null : laneBack(c.roads!, c.impact!, v.heading, sc.vehicles[i].width)));
