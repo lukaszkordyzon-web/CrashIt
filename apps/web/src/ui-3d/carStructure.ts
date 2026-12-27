@@ -152,7 +152,7 @@ export function structure(d: Design, v: VehicleParams, add: Add, seatZ: number):
   add('steel', slab(cabin - 0.2, 0.22, 0.15), at(Xr + 0.35 + cabin / 2, 0, clear + 0.16)); // tunnel
   for (const X of [d.Xb - 0.05, d.Xb + 0.42]) add('steel', beam([[X, -(hw - 0.17), clear + 0.12], [X, hw - 0.17, clear + 0.12]], 0.1, 0.07));
   add('steel', slab(0.012, 2 * (hw - 0.2), under(xw, 0.4, 0.1) - clear - 0.09), at(xw, 0, (under(xw, 0.4, 0.1) + clear + 0.09) / 2)); // firewall
-  add('steel', slab(Math.max(0.3, Xr + 0.35 - xRear - 0.1), 1.0, 0.012), at((Xr + 0.35 + xRear + 0.1) / 2, 0, clear + 0.17)); // boot floor
+  add('steel', slab(Math.max(0.3, Xr + 0.35 - xRear - 0.1), 1.0, 0.012), at((Xr + 0.35 + xRear + 0.1) / 2, 0, drv === 'FWD' ? clear + 0.17 : Math.max(clear + 0.17, wr + 0.1))); // boot floor
   if (!van) add('steel', new THREE.CylinderGeometry(0.31, 0.27, 0.15, 28, 3), at(xRear + 0.48, 0, clear + 0.12, Math.PI / 2)); // spare wheel well
 
   // ---- front end: bumper beam, end panel (upper and lower rail), cooling pack
@@ -336,6 +336,51 @@ export function structure(d: Design, v: VehicleParams, add: Add, seatZ: number):
   add('chrome', tube([[xm - 0.05, -0.55, clear + 0.12], [xRear + 0.06, -0.58, clear + 0.11], [Math.max(0.02, xRear - 0.06), -0.58, clear + 0.1]], 0.026, 12, 14));
   add('iron', box(0.44, 0.44, 0.2, 0.05), at(Xr + 0.55, 0.2, clear + 0.19)); // fuel tank
   for (const y of [0.13, 0.155]) add('iron', tube([[Xr + 0.7, y, clear + 0.07], [d.Xb, y, clear + 0.065], [xw - 0.1, y, clear + 0.07], [Xf - 0.25, y, clear + 0.18]], 0.005, 30, 6));
+  // ---- rear end panel: lower sheet, sill of the boot with the lock, posts beside the lamps
+  const xt = xRear + 0.12;
+  const zk = Math.min(d.belt(Xr) - 0.25, zl + 0.3);
+  const yt = Math.min(hw - 0.2, inside(xt, zk, 0.06));
+  add('steel', slab(0.012, 2 * yt - 0.06, zk - clear - 0.17), at(xt, 0, (zk + clear + 0.17) / 2));
+  add('steel', beam([[xt, -yt, zk], [xt, yt, zk]], 0.07, 0.05));
+  add('iron', box(0.05, 0.09, 0.06, 0.01), at(xt, 0, zk + 0.04));
+  for (const g of [1, -1]) {
+    const zp = Math.min(d.belt(Xr) - 0.06, zk + 0.35);
+    const xz = Math.max(xt, endX(0.55, zp, -1, 0.06));
+    add('steel', beam([[xt, g * yt, clear + 0.17], [xt, g * yt, zk], [xz, g * inside(xz, zp, 0.06), zp]], 0.06, 0.05));
+    for (const z of [0.3, 0.7]) add('steel', slab(0.02, 0.34, 0.03), at(xt - 0.012, g * yt * 0.5, clear + 0.17 + z * (zk - clear - 0.17))); // pressed ribs
+  }
+
+  // ---- front seats: side bolsters, belts with buckles; door trims with armrest, speaker and window lifter
+  const ys = Math.min(0.38, hw - 0.52);
+  const xs = d.Xb + 0.32;
+  for (const g of [1, -1]) {
+    for (const e of [-0.2, 0.2]) {
+      add('seat', new THREE.CapsuleGeometry(0.035, 0.34, 6, 14), at(xs + 0.01, g * ys + e, seatZ + 0.18, 0, 0, Math.PI / 2 + 0.05));
+      add('seat', new THREE.CapsuleGeometry(0.035, 0.36, 6, 14), at(xs - 0.25, g * ys + e, seatZ + 0.42, Math.PI / 2, 0, 0).multiply(new THREE.Matrix4().makeRotationZ(-0.32)));
+    }
+    const yo = g * (ys + 0.19); // outer side of the seat
+    const yi = g * (ys - 0.25);
+    const zr = Math.min(d.belt(d.Xb) + 0.12, seatZ + 0.85);
+    const yb2 = g * (inside(d.Xb, zr, 0.05) - 0.05);
+    add('interior', beam([[d.Xb, yb2, zr], [xs - 0.3, yo, seatZ + 0.72], [xs - 0.14, g * (ys + 0.02), seatZ + 0.45], [xs - 0.08, yi, seatZ + 0.2]], 0.045, 0.004));
+    add('interior', beam([[d.Xb, yb2, zr], [d.Xb, g * (inside(d.Xb, zs + 0.12, 0.05) - 0.06), zs + 0.12]], 0.045, 0.004));
+    add('iron', box(0.07, 0.03, 0.12, 0.01), at(d.Xb, g * (inside(d.Xb, zs + 0.12, 0.05) - 0.07), zs + 0.12)); // reel
+    add('spring', box(0.03, 0.02, 0.05, 0.006), at(xs - 0.08, yi, seatZ + 0.2)); // buckle
+    const xa = Xf - wr - 0.17;
+    const doors: Array<[number, number]> = van ? [[d.Xb + 0.1, xa - 0.06]] : [[d.Xb + 0.1, xa - 0.06], [Math.max(Xr + wr + 0.14, d.Xc), d.Xb - 0.1]];
+    for (const [a, b] of doors) {
+      if (b - a < 0.3) continue;
+      const xm = (a + b) / 2;
+      const zt = d.belt(xm) - 0.06;
+      const y = Math.min(...[a, xm, b].flatMap((X) => [zs + 0.1, zt].map((z) => inside(X, z, 0.1))));
+      add('interior', slab(b - a, 0.014, zt - zs - 0.08), at(xm, g * y, (zt + zs + 0.08) / 2));
+      add('seat', box(0.55 * (b - a), 0.05, 0.05, 0.02), at(xm, g * (y - 0.03), zt - 0.2));
+      add('iron', cyl(0.075, 0.012, 28), at(b - 0.14, g * (y - 0.008), zs + 0.2));
+      add('iron', beam([[a + 0.1, g * (y + 0.025), zs + 0.18], [b - 0.12, g * (y + 0.025), zt - 0.04]], 0.012, 0.025));
+      add('iron', beam([[b - 0.12, g * (y + 0.025), zs + 0.18], [a + 0.1, g * (y + 0.025), zt - 0.04]], 0.012, 0.025));
+    }
+  }
+
   // brake pedal box and seat rails
   for (const y of [0.3, 0.42]) add('iron', box(0.02, 0.05, 0.16, 0.008), at(xw - 0.1, y, clear + 0.25, 0, 0.4));
   for (const g of [1, -1]) for (const y of [-0.17, 0.17]) add('iron', beam([[d.Xb + 0.1, g * Math.min(0.38, hw - 0.52) + y, seatZ - 0.03], [d.Xb + 0.58, g * Math.min(0.38, hw - 0.52) + y, seatZ - 0.03]], 0.03, 0.03));
