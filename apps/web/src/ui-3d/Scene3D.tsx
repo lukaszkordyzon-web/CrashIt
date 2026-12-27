@@ -1,5 +1,5 @@
 import { Line, OrbitControls } from '@react-three/drei';
-import { Bloom, BrightnessContrast, EffectComposer, HueSaturation, N8AO, ToneMapping, Vignette } from '@react-three/postprocessing';
+import { Bloom, EffectComposer, N8AO, ToneMapping, Vignette } from '@react-three/postprocessing';
 import { Canvas, useFrame, useLoader } from '@react-three/fiber';
 import { bodyCorners, type Curb, groundHeight, type Obstacle, type Pose, type Scenario, type SimOutcome, type VehicleParams } from '@crashit/physics-core';
 import { ToneMappingMode } from 'postprocessing';
@@ -15,6 +15,7 @@ import { CameraRig, ViewControls } from './CameraRig';
 import { Car3D, type CarSpec } from './Car3D';
 import { Debris } from './Debris';
 import { type CrushField, crushFieldFor, fieldFromDamage, fieldFromProfile } from './deformation';
+import { Grade } from './Grade';
 import { groundMaterial, tyreMarkTexture } from './ground';
 import { Rain } from './Rain';
 import { RoadObjects3D } from './RoadObjects3D';
@@ -370,8 +371,7 @@ export function Scene3D() {
           {high ? <N8AO aoRadius={0.75} intensity={2.4} distanceFalloff={0.5} halfRes quality="medium" /> : <></>}
           <Bloom luminanceThreshold={1.6} luminanceSmoothing={0.3} intensity={0.45} mipmapBlur radius={0.6} />
           <ToneMapping mode={ToneMappingMode.AGX} />
-          <BrightnessContrast brightness={0} contrast={0.12} />
-          <HueSaturation saturation={0.06} />
+          <Grade contrast={0.35} saturation={0.06} />
           <Vignette offset={0.28} darkness={0.42} />
         </EffectComposer>
         <CameraRig home={center} distance={d} />
