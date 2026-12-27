@@ -348,7 +348,7 @@ try {
   await page.locator('.view-head button').first().click();
   await page.click('[data-testid=step-place]');
   await page.click('[data-testid=real-load]');
-  await page.waitForFunction(() => document.querySelectorAll('[data-testid=real-log] li').length === 3);
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid=real-log] li').length === 4);
   await page.click('[data-testid=real-slope]');
   await page.click('[data-testid=real-obstacles]');
   st = await state();
@@ -474,6 +474,55 @@ try {
   await page.click('[data-testid=free-run]');
   await page.waitForSelector('[data-testid=free-summary]', { timeout: 30000 });
   check(/nie utrzymał toru/.test(await page.locator('[data-testid=free-summary]').innerText()), 'free run: at 90 km/h P2 cannot hold the bend (tyres / steering at the limit)');
+  }
+  if (part === 'place') {
+    // ---------- the area on the screen is what gets loaded; leftovers of another place; clearing ----------
+    const p3 = await browser.newPage({ viewport: { width: 1300, height: 800 } });
+    const bad: string[] = [];
+    p3.on('pageerror', (e: Error) => bad.push(e.message));
+    const cors = { 'access-control-allow-origin': '*' };
+    const queries: string[] = [];
+    await p3.route(/tile\.openstreetmap|arcgisonline|geoportal\.gov|gugik\.gov/, (r: any) => r.abort());
+    await p3.route(/overpass/, (r: any) => (queries.push(new URLSearchParams(r.request().postData()).get('data')!), r.fulfill({ contentType: 'application/json', body: '{"elements":[]}', headers: cors })));
+    await p3.route(/nominatim/, (r: any) =>
+      r.fulfill({ headers: cors, json: r.request().url().includes('/reverse') ? { display_name: 'Długa, Stare Miasto, Kraków, Polska' } : [{ display_name: 'Rynek Główny, Kraków, Polska', lat: '50.0617', lon: '19.9373' }] }),
+    );
+    await p3.goto(`http://localhost:${PORT}`, { waitUntil: 'domcontentloaded' });
+    await p3.click('[data-testid=welcome-new]');
+    await p3.evaluate(async (m: string) => {
+      const { demoCase } = await import(/* @vite-ignore */ m);
+      (window as any).__crashit.getState().setCase(demoCase(), null);
+    }, '/src/simple/demo.ts');
+    const get = () => p3.evaluate(() => (window as any).__crashit.getState().caseData);
+    await p3.fill('[aria-label="adres lub skrzyżowanie"]', 'Rynek Główny Kraków');
+    await p3.keyboard.press('Enter');
+    await p3.click('.result');
+    check(await p3.locator('[data-testid=far-things]').isVisible(), 'new address: things of the previous place are pointed out, not carried along');
+    // pan the map by 300 px and load
+    const mb = (await p3.locator('[data-testid=plan2d]').boundingBox())!;
+    for (let i = 0; i < 2; i++) {
+      await p3.mouse.move(mb.x + mb.width / 2 + 150, mb.y + mb.height / 2);
+      await p3.mouse.down();
+      await p3.mouse.move(mb.x + mb.width / 2 - 250, mb.y + mb.height / 2, { steps: 4 });
+      await p3.mouse.up();
+    }
+    if (process.env.SHOT) await p3.screenshot({ path: `${process.env.SHOT}/place.png` });
+    await p3.click('[data-testid=real-load]');
+    await p3.waitForFunction(() => document.querySelectorAll('[data-testid=real-log] li').length === 4);
+    await p3.waitForFunction(() => (window as any).__crashit.getState().caseData.site.label.includes('Długa'));
+    const now = await get();
+    const boxes = queries.map((q) => q.match(/\((\d+\.\d+),(\d+\.\d+),(\d+\.\d+),(\d+\.\d+)\)/)!.slice(1).map(Number));
+    check(
+      boxes.length === 2 && boxes.every(([s, w, n, e]) => s < now.site.lat && now.site.lat < n && Math.abs((s + n) / 2 - 50.0617) < 1e-4 && (w + e) / 2 > 19.9385 && Math.abs((w + e) / 2 - now.site.lon) < 2e-5 && e - w < 0.01),
+      'surroundings loaded for exactly the area on the screen, the address follows the map',
+    );
+    await p3.click('[data-testid=clear-all]');
+    await p3.click('[data-testid=clear-all]');
+    const c = await get();
+    check(!c.impact && c.vehicles.every((v: any) => !v.modelId && !v.rest) && !c.surround && Math.abs(c.site.lon - now.site.lon) < 1e-9 && !(await p3.locator('[data-testid=case-contents]').count()), 'everything cleared, the map stays on the chosen place');
+    await p3.click('[data-testid=undo]');
+    check(!!(await get()).impact && bad.length === 0, 'clearing can be undone');
+    await p3.close();
   }
   if (part === 'case') {
     // ---------- 3D when the map tiles do not load / the graphics card gives up ----------

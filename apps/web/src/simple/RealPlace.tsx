@@ -1,28 +1,51 @@
 import type { Obstacle } from '@crashit/physics-core';
 import { useState } from 'react';
-import { localToLonLat } from '../map/geo';
+import { placeName } from '../map/geo';
 import { fetchTerrain, orthoKindAt, OVERLAYS, type OverlayKind } from '../map/geoportal';
 import { useBaseSource, useOverlay } from '../map/useTiles';
 import { useApp } from '../store';
 import { useUi } from '../store-extra';
 import type { SimpleCase } from './case';
 import { fitAll, fittable } from '../map/photo';
-import { fetchOsm, osmToRoads } from './osm';
+import { clipToBox, fetchOsmBox, osmToRoadsBox } from './osm';
+import { anchorAt, AREA_MAX, areaOf, type Box, centreOf, coordLabel, FAR, inBox, moveBox } from './place';
 import { fetchSurround, type Surround, surroundOffset, terrainSlope } from './surround';
 
+const km = (v: number) => (v / 1000).toFixed(1).replace('.', ',');
+const size = (w: number, h: number) => (Math.max(w, h) > 2000 ? `${km(w)} × ${km(h)} km` : `${Math.round(w)} × ${Math.round(h)} m`);
 const WORDS = ['wschód', 'północny wschód', 'północ', 'północny zachód', 'zachód', 'południowy zachód', 'południe', 'południowy wschód'];
 const word = (dir: number) => WORDS[((Math.round(dir / (Math.PI / 4)) % 8) + 8) % 8];
 /** Trees and posts this close to the scene can matter for the run-out [m]. */
 const NEAR = 45;
 
-const sceneCentre = (c: SimpleCase) => {
+/** The scene, if it lies within the area; otherwise the middle of the area. */
+const sceneIn = (c: SimpleCase, b: Box) => {
   const p = c.impact ?? c.vehicles.find((v) => v.rest)?.rest;
-  return p ? { x: p.x, y: p.y } : useUi.getState().mapCenter;
+  return p && inBox(b, p) ? { x: p.x, y: p.y } : centreOf(b);
 };
+/** Farther from the place of the case than this, loading moves the place to the middle of the map [m]. */
+const MOVED = 100;
+
+/** The middle of the visible map becomes the place of the case. The map does not move on the screen. */
+export async function placeAtView() {
+  const { mapView: v, mapCenter: m } = useUi.getState();
+  const st = useApp.getState();
+  // the view keeps its position over the ground in the new coordinates
+  const q = structuredClone(st.caseData);
+  const d = anchorAt(q, m, '');
+  const c0 = { x: m.x + d.x, y: m.y + d.y };
+  if (d.x || d.y) useUi.setState({ nextView: { cx: c0.x, cy: c0.y, k: v.k }, mapView: { ...moveBox(v, d), k: v.k }, mapCenter: c0 });
+  st.updateCase((c) => void anchorAt(c, m, coordLabel(q.site)));
+  const { site } = useApp.getState().caseData;
+  const name = await placeName(site);
+  const now = useApp.getState();
+  if (name && now.caseData.site.lat === site.lat && now.caseData.site.lon === site.lon) now.updateCaseMeta((c) => void (c.site.label = name));
+}
 
 /** Loads the real place: orthophoto and terrain from Geoportal, buildings / trees / lamps from OpenStreetMap. */
 export function RealPlace() {
   const { caseData, updateCase } = useApp();
+  const area = areaOf(useUi((u) => u.mapView));
   const [busy, setBusy] = useState(false);
   const [log, setLog] = useState<Array<{ ok: boolean; text: string }>>([]);
   const base = useBaseSource(caseData.basemap, caseData.site);
@@ -33,42 +56,46 @@ export function RealPlace() {
     setBusy(true);
     setLog([]);
     const note = (ok: boolean, text: string) => setLog((l) => [...l, { ok, text }]);
-    const site = { ...caseData.site };
-    const c = sceneCentre(caseData);
-    const at = localToLonLat(site, c.x, c.y);
-    // roads drawn by hand stay as they are
-    const wantRoads = !(caseData.roads ?? []).some((r) => r.src !== 'osm');
+    // what is on the screen is what gets loaded, wherever the case was before
+    const m = useUi.getState().mapCenter;
+    if (Math.hypot(m.x, m.y) > MOVED) void placeAtView();
+    const { caseData: cd, caseNo } = useApp.getState();
+    const { box, w, h } = areaOf(useUi.getState().mapView);
+    const site = { lat: cd.site.lat, lon: cd.site.lon };
+    const same = () => {
+      const now = useApp.getState();
+      return now.caseNo === caseNo && now.caseData.site.lat === site.lat && now.caseData.site.lon === site.lon;
+    };
+    // roads drawn by hand in this area stay as they are
+    const own = (cd.roads ?? []).filter((r) => r.src !== 'osm' && r.strips.some((s) => clipToBox(s.pts, box).length > 0)).length;
     const jobs = await Promise.allSettled([
       orthoKindAt(site).then((k) => {
-        updateCase((q) => void (q.basemap = 'ortho'));
+        if (same()) updateCase((q) => void (q.basemap = 'ortho'));
         note(true, `Ortofotomapa ${k === 'HighResolution' ? 'wysokiej rozdzielczości' : 'standardowa'}`);
       }),
-      fetchTerrain(site, c).then((t) => {
+      fetchTerrain(site, sceneIn(cd, box), Math.max(w, h) / 2).then((t) => {
         note(true, 'Ukształtowanie terenu');
         return t;
       }),
-      fetchSurround(site, at).then((r) => {
+      fetchSurround(site, box).then((r) => {
         note(true, `Budynki: ${r.buildings.length}, drzewa: ${r.trees.length}, latarnie: ${r.lamps.length}`);
         return r;
       }),
-      wantRoads
-        ? fetchOsm(at.lat, at.lon, 200).then((ways) => {
-            const roads = osmToRoads(ways, site, c, 200, 'auto');
-            const now = useApp.getState().caseData.site;
-            if (roads.length && now.lat === site.lat && now.lon === site.lon) updateCase((q) => void (q.roads = roads));
+      own
+        ? Promise.resolve(note(true, `Drogi: bez zmian (narysowane ręcznie: ${own})`))
+        : fetchOsmBox(site, box).then((ways) => {
+            const roads = osmToRoadsBox(ways, site, box);
+            if (same()) updateCase((q) => void (q.roads = [...(q.roads ?? []).filter((r) => r.src !== 'osm'), ...roads]));
             note(true, `Drogi: ${roads.length}`);
-          })
-        : Promise.resolve(),
+          }),
     ]);
     const [o, t, b, r] = jobs;
     if (o.status === 'rejected') note(false, 'Ortofotomapa: brak odpowiedzi Geoportalu');
     if (t.status === 'rejected') note(false, 'Teren: brak odpowiedzi usługi wysokości');
     if (b.status === 'rejected') note(false, 'Budynki i drzewa: brak odpowiedzi OpenStreetMap');
     if (r.status === 'rejected') note(false, 'Drogi: brak odpowiedzi OpenStreetMap');
-    if (t.status === 'fulfilled' || b.status === 'fulfilled')
+    if ((t.status === 'fulfilled' || b.status === 'fulfilled') && same())
       updateCase((q) => {
-        // the user moved to another place in the meantime
-        if (q.site.lat !== site.lat || q.site.lon !== site.lon) return;
         const old = q.surround && surroundOffset(q.surround, site) && q.surround.site.lat === site.lat && q.surround.site.lon === site.lon ? q.surround : null;
         const next: Surround = b.status === 'fulfilled' ? { ...b.value } : { site: { lat: site.lat, lon: site.lon }, buildings: [], trees: [], lamps: [], ...(old ?? {}) };
         const terrain = t.status === 'fulfilled' ? t.value : old?.terrain;
@@ -83,7 +110,7 @@ export function RealPlace() {
   const sameSlope = slope && caseData.slope && Math.abs(caseData.slope.grade - slope.grade) < 0.05 && Math.abs(caseData.slope.dir - slope.dir) < 0.01;
   const cand: Obstacle[] = [];
   if (s && off) {
-    const c = sceneCentre(caseData);
+    const c = sceneIn(caseData, { x0: -FAR, x1: FAR, y0: -FAR, y1: FAR });
     for (const [list, kind] of [
       [s.trees, 'tree'],
       [s.lamps, 'lamp'],
@@ -96,9 +123,14 @@ export function RealPlace() {
   return (
     <section className="card" data-testid="real-place">
       <b className="card-title">Prawdziwe otoczenie</b>
-      <p className="muted small">Jednym kliknięciem: zdjęcie lotnicze, drogi, spadek terenu, budynki i drzewa (Geoportal, OpenStreetMap; Polska).</p>
-      <button className="primary" onClick={load} disabled={busy} data-testid="real-load">
-        {busy ? 'Pobieram…' : s && off ? 'Pobierz ponownie' : 'Wczytaj otoczenie'}
+      <p className="muted small">Zdjęcie lotnicze, drogi, spadek terenu, budynki i drzewa z obszaru widocznego na mapie (Geoportal, OpenStreetMap; Polska).</p>
+      <p className={`small ${area.tooBig ? 'warn' : ''}`} data-testid="real-area">
+        {area.tooBig
+          ? `Widać ${size(area.w, area.h)}. Przybliż mapę: naraz wczytuję najwyżej ${AREA_MAX} m.`
+          : `Wczytam ${size(area.w, area.h)}${area.widened ? ' wokół środka mapy' : ', czyli to, co widać'}.`}
+      </p>
+      <button className="primary" onClick={load} disabled={busy || area.tooBig} data-testid="real-load">
+        {busy ? 'Pobieram…' : 'Wczytaj widoczny obszar'}
       </button>
       {log.length > 0 && (
         <ul className="small real-log" data-testid="real-log">

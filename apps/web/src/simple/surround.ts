@@ -1,7 +1,8 @@
 import type { Vec2 } from '@crashit/physics-core';
 import { lonLatToLocal, type Site } from '../map/geo';
 import { fitPlane, gridHeight, type HeightGrid } from '../map/geoportal';
-import { overpass } from './osm';
+import { boxFilter, overpass } from './osm';
+import type { Box } from './place';
 
 /** Real surroundings of the scene (picture only; the physics uses the kerbs, obstacles and slope of the case). */
 export interface Surround {
@@ -20,8 +21,9 @@ export interface Building {
   house?: boolean;
 }
 
-export const surroundQuery = (lat: number, lon: number, r: number) => {
-  const a = `(around:${r},${lat.toFixed(6)},${lon.toFixed(6)})`;
+/** `area`: an Overpass area filter (see boxFilter). */
+export const surroundQuery = (area: string) => {
+  const a = `(${area})`;
   return `[out:json][timeout:25];(way["building"]${a};relation["building"]${a};node["natural"="tree"]${a};node["highway"="street_lamp"]${a};);out geom;`;
 };
 
@@ -80,7 +82,7 @@ export function parseSurround(text: string, site: Site): Surround {
   return out;
 }
 
-export const fetchSurround = async (site: Site, at: Site, r = 150): Promise<Surround> => parseSurround(await overpass(surroundQuery(at.lat, at.lon, r)), site);
+export const fetchSurround = async (site: Site, box: Box): Promise<Surround> => parseSurround(await overpass(surroundQuery(boxFilter(site, box))), site);
 
 /** Offset of the stored surroundings in the case's coordinates; null when they belong to another place. */
 export function surroundOffset(s: Surround, site: Site): Vec2 | null {

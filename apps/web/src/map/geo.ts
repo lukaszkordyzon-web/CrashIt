@@ -110,3 +110,14 @@ export async function geocode(q: string): Promise<Array<{ label: string; lat: nu
   const data = (await res.json()) as Array<{ display_name: string; lat: string; lon: string }>;
   return data.map((d) => ({ label: d.display_name, lat: Number(d.lat), lon: Number(d.lon) }));
 }
+
+/** Name of a point (Nominatim); null when the service does not answer. On explicit user action only. */
+export async function placeName(p: Site): Promise<string | null> {
+  try {
+    const res = await fetch(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&accept-language=pl&lat=${p.lat.toFixed(6)}&lon=${p.lon.toFixed(6)}`, { headers: { Accept: 'application/json' }, signal: AbortSignal.timeout(8000) });
+    const d = (await res.json()) as { display_name?: string };
+    return d.display_name ? d.display_name.split(',').slice(0, 3).join(',') : null;
+  } catch {
+    return null;
+  }
+}

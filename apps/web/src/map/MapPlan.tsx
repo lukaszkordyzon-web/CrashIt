@@ -1,10 +1,11 @@
 import { bodyCorners, impactGeometry, layoutGeometry, NEUTRAL_VALUES, type Obstacle, OBSTACLE_PROPS, type Pose } from '@crashit/physics-core';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { EVIDENCE_COLOR, VEH_COLORS } from '../colors';
 import { crushProgress, posesAt, smoothPath, toWorld, wheelPaths } from '../playback';
 import { driveOf, pathCheck } from '../simple/freerun';
 import { caseRoadGeometry, caseVehicleParams, CONTACT_EFFECT, SURFACES, damageSpec, layoutPreview, REST_ATTITUDE, SKID_KINDS, vehicleName } from '../simple/case';
 import { type Corner, makeRoad, onStrip, polyLen, rebuildRoad, ROAD_KINDS } from '../simple/roads';
+import { FAR } from '../simple/place';
 import { RoadLayer } from './RoadLayer';
 import { hasSolution, useActive, useApp } from '../store';
 import { useUi } from '../store-extra';
@@ -46,7 +47,7 @@ export function MapPlan() {
   const simple = mode === 'simple';
   const solved = hasSolution(app);
   const replay = !simple || (step === 'result' && solved);
-  const setMapCenter = useUi((s) => s.setMapCenter);
+  const setMapView = useUi((s) => s.setMapView);
   const curbDraw = useUi((s) => s.curbDraw);
   const setCurbDraw = useUi((s) => s.setCurbDraw);
   const pathDraw = useUi((s) => s.pathDraw);
@@ -100,6 +101,8 @@ export function MapPlan() {
     } else if (active) {
       pts.push(...active.outcome.poi, ...active.outcome.rest);
     }
+    // things left at another place do not pull the map away from this one
+    if (simple) pts.splice(0, pts.length, ...pts.filter((p) => Math.hypot(p.x, p.y) <= FAR));
     const empty = pts.length === 0;
     if (empty) pts.push({ x: -25, y: -18 }, { x: 25, y: 18 });
     const xs = pts.map((p) => p.x);
@@ -115,7 +118,15 @@ export function MapPlan() {
     return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 - dock / 2 / k, k };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitKey, size.w, size.h]);
-  useEffect(() => setVb(null), [fitKey]);
+  const nextView = useUi((s) => s.nextView);
+  const fitted = useRef(fitKey);
+  useLayoutEffect(() => {
+    if (nextView) {
+      setVb(nextView);
+      useUi.setState({ nextView: null });
+    } else if (fitted.current !== fitKey) setVb(null);
+    fitted.current = fitKey;
+  }, [fitKey, nextView]);
   // Esc ends placing objects (a line run first, then the mode)
   useEffect(() => {
     if (!objDraw) return;
@@ -185,7 +196,6 @@ export function MapPlan() {
     setSkidDraw({ ...sd, pts: [] });
   };
   const view = vb ?? fit;
-  useEffect(() => setMapCenter({ x: view.cx, y: view.cy }), [view.cx, view.cy, setMapCenter]);
 
   const sx = (x: number) => size.w / 2 + (x - view.cx) * view.k;
   const sy = (y: number) => size.h / 2 - (y - view.cy) * view.k;
@@ -195,6 +205,7 @@ export function MapPlan() {
     const b = { x: view.cx + size.w / 2 / view.k, y: view.cy - size.h / 2 / view.k };
     return { x0: a.x, x1: b.x, y0: b.y, y1: a.y };
   }, [view, size]);
+  useEffect(() => setMapView({ ...bounds, k: view.k }), [bounds, view.k, setMapView]);
   const tx: ViewTx = { sx, sy, k: view.k, bounds };
   const roadGeo = simple ? caseRoadGeometry(caseData) : null;
   /** Handles of the road network: corner radii (drag along the bisector, double click = automatic), and for the selected road its arms / points. */

@@ -1,5 +1,6 @@
 import type { Vec2 } from '@crashit/physics-core';
-import { lonLatToLocal, type Site } from '../map/geo';
+import { localToLonLat, lonLatToLocal, type Site } from '../map/geo';
+import { type Box, centreOf, inBox } from './place';
 import { type Arm, makeRoad, type Road, type RoadOpts, roundaboutDefaults } from './roads';
 
 /**
@@ -42,7 +43,15 @@ export type KerbMode = 'auto' | 'all' | 'none';
 /** Overpass query: drivable roads within `radius` metres of the point, roundabouts a bit further. */
 export function overpassQuery(lat: number, lon: number, radius: number): string {
   const p = `${lat.toFixed(6)},${lon.toFixed(6)}`;
-  return `[out:json][timeout:25];(way(around:${Math.round(radius)},${p})["highway"~"^(${OSM_CLASSES.join('|')})$"]["area"!="yes"];way(around:${Math.round(radius + 80)},${p})["junction"~"^(roundabout|circular)$"];);out geom;`;
+  return roadQuery(`around:${Math.round(radius)},${p}`, `around:${Math.round(radius + 80)},${p}`);
+}
+/** Overpass filter of a rectangle in local metres: south, west, north, east. */
+export function boxFilter(site: Site, b: Box): string {
+  const [a, c] = [localToLonLat(site, b.x0, b.y0), localToLonLat(site, b.x1, b.y1)];
+  return [a.lat, a.lon, c.lat, c.lon].map((v) => v.toFixed(6)).join(',');
+}
+function roadQuery(area: string, ringArea: string): string {
+  return `[out:json][timeout:25];(way(${area})["highway"~"^(${OSM_CLASSES.join('|')})$"]["area"!="yes"];way(${ringArea})["junction"~"^(roundabout|circular)$"];);out geom;`;
 }
 
 const ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.private.coffee/api/interpreter', 'https://maps.mail.ru/osm/tools/overpass/api/interpreter'];
@@ -51,6 +60,12 @@ export const overpassUrl = (q: string) => `${ENDPOINTS[0]}?data=${encodeURICompo
 
 /** Fetch the roads around a point from the Overpass API (tries a few public servers). */
 export const fetchOsm = async (lat: number, lon: number, radius: number): Promise<OsmWay[]> => parseOsm(await overpass(overpassQuery(lat, lon, radius)));
+
+/** Fetch the roads crossing a rectangle (local metres). */
+export const fetchOsmBox = async (site: Site, b: Box): Promise<OsmWay[]> => {
+  const f = boxFilter(site, b);
+  return parseOsm(await overpass(roadQuery(f, f)));
+};
 
 /** Run an Overpass query and return the answer as text. */
 export async function overpass(q: string): Promise<string> {
@@ -185,8 +200,50 @@ function cutAt(pts: Vec2[], c: Vec2, d: number): { at: Vec2; rest: Vec2[] } | nu
   return null;
 }
 
-/** Roads of the scene from OSM ways. Coordinates relative to the site; only what lies within `radius` of `centre`. */
-export function osmToRoads(ways: OsmWay[], site: Site, centre: Vec2, radius: number, kerbMode: KerbMode = 'auto'): Road[] {
+/** Parts of a line inside a rectangle (also of segments that cross it with both ends outside). */
+export function clipToBox(pts: Vec2[], b: Box): Vec2[][] {
+  const out: Vec2[][] = [];
+  let cur: Vec2[] = [];
+  const end = () => {
+    if (cur.length > 1) out.push(cur);
+    cur = [];
+  };
+  for (let i = 1; i < pts.length; i++) {
+    const [p, q] = [pts[i - 1], pts[i]];
+    const [dx, dy] = [q.x - p.x, q.y - p.y];
+    let [t0, t1] = [0, 1];
+    for (const [d, lo, hi] of [
+      [dx, b.x0 - p.x, b.x1 - p.x],
+      [dy, b.y0 - p.y, b.y1 - p.y],
+    ]) {
+      if (Math.abs(d) < 1e-9) {
+        if (lo > 0 || hi < 0) t1 = -1;
+      } else {
+        t0 = Math.max(t0, Math.min(lo / d, hi / d));
+        t1 = Math.min(t1, Math.max(lo / d, hi / d));
+      }
+    }
+    if (t1 < t0) {
+      end();
+      continue;
+    }
+    const at = (t: number) => ({ x: p.x + t * dx, y: p.y + t * dy });
+    if (!cur.length || t0 > 0) {
+      end();
+      cur = [at(t0)];
+    }
+    cur.push(at(t1));
+    if (t1 < 1) end();
+  }
+  end();
+  return out;
+}
+
+/** Roads of the scene from OSM ways. Coordinates relative to the site; only what lies within `area`: a circle or a rectangle. */
+export const osmToRoads = (ways: OsmWay[], site: Site, centre: Vec2, radius: number, kerbMode: KerbMode = 'auto') => toRoads(ways, site, centre, radius, kerbMode, null);
+export const osmToRoadsBox = (ways: OsmWay[], site: Site, box: Box, kerbMode: KerbMode = 'auto') => toRoads(ways, site, centreOf(box), 0, kerbMode, box);
+
+function toRoads(ways: OsmWay[], site: Site, centre: Vec2, radius: number, kerbMode: KerbMode, box: Box | null): Road[] {
   const toL = (p: { lat: number; lon: number }) => {
     const q = lonLatToLocal(site, p.lon, p.lat);
     return { x: Math.round(q.x * 100) / 100, y: Math.round(q.y * 100) / 100 };
@@ -259,7 +316,7 @@ export function osmToRoads(ways: OsmWay[], site: Site, centre: Vec2, radius: num
     const pts = g.flatMap((l) => l.pts);
     const { c, r: rc } = fitCircle(pts);
     if (!(rc > 5 && rc < 80)) continue;
-    if (dist(c, centre) > radius + 60) continue;
+    if (box ? !inBox(box, c, 20) : dist(c, centre) > radius + 60) continue;
     const ringKeys = new Set(g.flatMap((l) => l.keys));
     const t = g[0].tags;
     const lanes = num(t.lanes);
@@ -321,6 +378,13 @@ export function osmToRoads(ways: OsmWay[], site: Site, centre: Vec2, radius: num
       }
       cur = [];
     };
+    if (box) {
+      for (const part of clipToBox(l.pts, box)) {
+        cur = part;
+        flush();
+      }
+      continue;
+    }
     l.pts.forEach((p, i) => {
       const prev = l.pts[i - 1];
       if (inside(p)) {

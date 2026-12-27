@@ -2,6 +2,7 @@ import { useApp } from './store';
 import type { ObstacleKind } from '@crashit/physics-core';
 import { create } from 'zustand';
 import type { OverlayKind } from './map/geoportal';
+import type { MapView } from './simple/place';
 import type { RoadKind } from './simple/roads';
 import type { SkidMark } from './simple/case';
 
@@ -31,7 +32,11 @@ export type SkidDraw = { vehicle: number; when: SkidMark['when']; kind: SkidMark
 /** Small UI-only state not worth persisting. */
 export const useUi = create<{
   mapCenter: { x: number; y: number };
-  setMapCenter: (c: { x: number; y: number }) => void;
+  /** What the map shows now. */
+  mapView: MapView;
+  setMapView: (v: MapView) => void;
+  /** View to keep when the place or the case changes next (otherwise the map fits the contents). */
+  nextView: { cx: number; cy: number; k: number } | null;
   /** Kerb drawing on the map: null = off, otherwise the first point once clicked. */
   curbDraw: { height: number; a: { x: number; y: number } | null } | null;
   setCurbDraw: (d: { height: number; a: { x: number; y: number } | null } | null) => void;
@@ -99,7 +104,9 @@ export const useUi = create<{
   pathDraw: null,
   setPathDraw: (pathDraw) => set({ pathDraw }),
   mapCenter: { x: 0, y: 0 },
-  setMapCenter: (mapCenter) => set({ mapCenter }),
+  mapView: { x0: -45, x1: 45, y0: -30, y1: 30, k: 10 },
+  setMapView: (v) => set({ mapView: v, mapCenter: { x: (v.x0 + v.x1) / 2, y: (v.y0 + v.y1) / 2 } }),
+  nextView: null,
   curbDraw: null,
   setCurbDraw: (curbDraw) => set({ curbDraw }),
 }));

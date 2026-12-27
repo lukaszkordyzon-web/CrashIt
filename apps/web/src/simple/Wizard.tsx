@@ -61,7 +61,8 @@ import { DamageDiagram, setMainFace } from './DamageDiagram';
 import { demoCase } from './demo';
 import { drivePath, driveOf, freeMissing, freeSummary, pathCheck, runFree, type VehicleDrive } from './freerun';
 import { SolveChoice } from './SolveChoice';
-import { RealPlace } from './RealPlace';
+import { bringFar, contents, coordLabel, defaultRest, dropFar, farThings, moveTo } from './place';
+import { placeAtView, RealPlace } from './RealPlace';
 import { Report } from './Report';
 import { VehiclePicker } from './VehiclePicker';
 
@@ -143,7 +144,7 @@ export function Wizard() {
 /* ------------------------------- stages ------------------------------- */
 
 function StepPlace() {
-  const { caseData, updateCase } = useApp();
+  const { caseData, updateCase, clearCase, caseNo } = useApp();
   const { selRoad } = useUi();
   const [q, setQ] = useState('');
   const [res, setRes] = useState<Array<{ label: string; lat: number; lon: number }> | null>(null);
@@ -162,29 +163,23 @@ function StepPlace() {
       setBusy(false);
     }
   };
-  const goTo = (lat: number, lon: number, label: string) =>
-    updateCase((c) => {
-      c.site = { lat, lon, label };
-    });
-  const centerHere = () => {
-    const m = useUi.getState().mapCenter;
-    const ll = localToLonLat(caseData.site, m.x, m.y);
-    updateCase((c) => {
-      c.site = { ...c.site, lat: ll.lat, lon: ll.lon };
-      // keep everything in place on the ground: shift local coordinates
-      c.vehicles.forEach((v) => v.rest && (v.rest = { ...v.rest, x: v.rest.x - m.x, y: v.rest.y - m.y }));
-      if (c.impact) c.impact = { x: c.impact.x - m.x, y: c.impact.y - m.y };
-      const sh = (p: { x: number; y: number }) => ({ x: p.x - m.x, y: p.y - m.y });
-      c.vehicles.forEach((v) => {
-        if (v.path) v.path = v.path.map(sh);
-        if (v.rollStart) v.rollStart = sh(v.rollStart);
-        if (v.skids) v.skids = v.skids.map((k) => ({ ...k, pts: k.pts.map(sh) }));
-      });
-      if (c.curbs) c.curbs = c.curbs.map((k) => ({ ...k, a: sh(k.a), b: sh(k.b) }));
-      if (c.obstacles) c.obstacles = c.obstacles.map((o) => ({ ...o, a: sh(o.a), ...(o.b ? { b: sh(o.b) } : {}) }));
-      if (c.roads) c.roads = c.roads.map((r) => ({ ...r, ctrl: r.ctrl.map(sh), strips: r.strips.map((st) => ({ ...st, pts: st.pts.map(sh) })) }));
-    });
+  const goTo = (lat: number, lon: number, label: string) => {
+    const { mapView: v } = useUi.getState();
+    // the map opens on the address, about 200 m across
+    const k = (v.k * Math.min(v.x1 - v.x0, v.y1 - v.y0)) / 200;
+    useUi.setState({ nextView: { cx: 0, cy: 0, k } });
+    updateCase((c) => void moveTo(c, { lat, lon }, label));
   };
+  /** Everything goes except the place on the screen. */
+  const clear = () => {
+    const { mapView: v, mapCenter: m } = useUi.getState();
+    const moved = Math.hypot(m.x, m.y) > 100;
+    const at = moved ? localToLonLat(caseData.site, m.x, m.y) : caseData.site;
+    useUi.setState({ nextView: moved ? { cx: 0, cy: 0, k: v.k } : { cx: m.x, cy: m.y, k: v.k } });
+    clearCase({ ...emptyCase(), basemap: caseData.basemap, site: { lat: at.lat, lon: at.lon, label: moved ? coordLabel(at) : caseData.site.label } });
+  };
+  const has = contents(caseData);
+  const far = farThings(caseData);
 
   const n = { roads: caseData.roads?.length ?? 0, curbs: caseData.curbs?.length ?? 0, objs: caseData.obstacles?.length ?? 0 };
   const drawn = [n.roads && `drogi: ${n.roads}`, n.curbs && `krawężniki: ${n.curbs}`, n.objs && `obiekty: ${n.objs}`].filter(Boolean).join(' · ');
@@ -227,11 +222,32 @@ function StepPlace() {
       )}
       <div className="site-line">
         <span>{caseData.site.label}</span>
-        <button className="link" onClick={centerHere} title={`Środek widocznej mapy staje się miejscem zdarzenia (teraz ${caseData.site.lat.toFixed(5)}, ${caseData.site.lon.toFixed(5)})`}>
+        <button className="link" onClick={() => void placeAtView()} title={`Środek widocznej mapy staje się miejscem zdarzenia (teraz ${caseData.site.lat.toFixed(5)}, ${caseData.site.lon.toFixed(5)})`}>
           Użyj środka mapy
         </button>
       </div>
-      <RealPlace />
+      {has && (
+        <div className="site-line" data-testid="case-contents">
+          <span title={has}>W sprawie: {has}</span>
+          <ConfirmButton className="link" label="Wyczyść wszystko" confirmLabel="Na pewno? Kliknij ponownie" onConfirm={clear} testId="clear-all" />
+        </div>
+      )}
+      {far && (
+        <div className="status status-warning stack" data-testid="far-things">
+          <span>
+            W sprawie są elementy z innego miejsca ({far.km.toFixed(1).replace('.', ',')} km stąd): {far.text}.
+          </span>
+          <div className="row wrap">
+            <button onClick={() => updateCase(dropFar)} data-testid="far-drop">
+              Usuń je
+            </button>
+            <button onClick={() => updateCase(bringFar)} data-testid="far-move">
+              Przenieś tutaj
+            </button>
+          </div>
+        </div>
+      )}
+      <RealPlace key={caseNo} />
       <Fold title="Pogoda i nawierzchnia" note={`${SURFACES[caseData.surface].label}${w ? `, ${SKY[w.sky].label}, ${LIGHT[w.light]}` : ''}`} testId="fold-conditions">
         <Conditions />
       </Fold>
@@ -258,7 +274,7 @@ function StepCars() {
     updateCase((c) => {
       const v = c.vehicles[i];
       v.modelId = id;
-      if (!v.rest) v.rest = { x: m.x + (i === 0 ? -4 : 4), y: m.y + (i === 0 ? -2 : 2), psi: i === 0 ? 0 : Math.PI / 2 };
+      if (!v.rest) v.rest = defaultRest(i, m);
     });
   };
   return (

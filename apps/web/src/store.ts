@@ -78,6 +78,8 @@ interface AppState {
   setStep: (s: StepId) => void;
   setCase: (c: SimpleCase, values?: ParamValues | null) => void;
   updateCase: (fn: (draft: SimpleCase) => void) => void;
+  /** Starts the description over; one undo brings the old one back (without its computed result). */
+  clearCase: (c: SimpleCase) => void;
   /** Change the case without touching the reconstruction (analysis assumptions, notes). */
   updateCaseMeta: (fn: (draft: SimpleCase) => void) => void;
   applyCaseSolution: (values: ParamValues) => void;
@@ -163,6 +165,11 @@ export const useApp = create<AppState>((set, get) => ({
     const c = freshRoads(c0);
     lastEdit = 0;
     set({ caseData: c, caseNo: get().caseNo + 1, caseValues: values, built: build(c, values), solver: emptySolver, freeRun: null, time: -PRE_IMPACT_T, playing: false, past: [], future: [] });
+  },
+  clearCase: (c) => {
+    const st = get();
+    st.setCase(c);
+    set({ past: [...st.past, st.caseData].slice(-UNDO_MAX), autoSolve: false });
   },
   updateCase: (fn) => {
     const c = structuredClone(get().caseData);

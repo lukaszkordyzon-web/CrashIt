@@ -226,10 +226,10 @@ const gridPoints = (cx: number, cy: number, step: number, n: number): Vec2[] => 
   return out;
 };
 
-/** Heights around the scene: dense near the centre, sparse to 160 m. */
-export async function fetchTerrain(site: Site, c: Vec2): Promise<HeightGrid[]> {
+/** Heights around the scene: dense near the centre, sparse to `reach` (at least 160 m). */
+export async function fetchTerrain(site: Site, c: Vec2, reach = 160): Promise<HeightGrid[]> {
   const near = { cx: c.x, cy: c.y, step: 5, n: 6 };
-  const far = { cx: c.x, cy: c.y, step: 20, n: 8 };
+  const far = { cx: c.x, cy: c.y, step: Math.max(20, Math.ceil(reach / 8)), n: 8 };
   let h: number[] | null = null;
   try {
     h = await heights(site, [...gridPoints(c.x, c.y, near.step, near.n), ...gridPoints(c.x, c.y, far.step, far.n)]);
