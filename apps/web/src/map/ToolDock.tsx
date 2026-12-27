@@ -4,7 +4,7 @@ import { Icon } from '../components/icons';
 import { CarTabs, Chips } from '../components/ui';
 import { CURB_HEIGHTS, schemaCurbs, SKID_KINDS, type SkidMark } from '../simple/case';
 import { ROAD_KINDS, type RoadKind, ROUNDABOUTS } from '../simple/roads';
-import { useApp } from '../store';
+import { useApp, useStill } from '../store';
 import { useUi } from '../store-extra';
 import { fitAll, fittable } from './photo';
 
@@ -75,7 +75,7 @@ function Options({ hint, children }: { hint: string; children?: React.ReactNode 
 }
 
 function PlaceTools() {
-  const { caseData, updateCase } = useApp();
+  const { caseData, updateCase } = useStill();
   const { trace, setTrace, roadDraw, setRoadDraw, setSelRoad, curbDraw, setCurbDraw, objDraw, setObjDraw } = useUi();
   const [opts, setOpts] = useState({ width: 7, kerb: 0.12, radius: 18 });
   const [curbH, setCurbH] = useState(0.12);
@@ -231,7 +231,7 @@ function PlaceTools() {
 }
 
 function CrashTools() {
-  const { caseData, updateCase } = useApp();
+  const { caseData, updateCase } = useStill();
   const { car, pathDraw, setPathDraw, skidDraw, setSkidDraw, rollDraw, setRollDraw } = useUi();
   const [kind, setKind] = useState<SkidMark['kind']>('skid');
   const cv = caseData.vehicles[car];

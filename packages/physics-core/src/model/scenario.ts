@@ -183,11 +183,13 @@ export interface Scenario {
    * the physics starts at the impact). null / missing: straight approach along the pre-impact velocity.
    */
   approach?: Array<Array<{ x: number; y: number }> | null>;
+  /** Lane along which a vehicle without a drawn path came (replay only, never evidence). */
+  guide?: Array<Array<{ x: number; y: number }> | null>;
   /**
    * Braking just before the impact along the drawn path, per vehicle: distance [m] and the share of μg it took
-   * (ABS ≈ 0.85). Used to check that the path can be driven at the speed before the braking.
+   * (ABS ≈ 0.85). Used to check that the path can be driven at the speed before the braking, and by the replay.
    */
-  approachBrake?: Array<{ dist: number; share: number } | null>;
+  approachBrake?: Array<{ dist: number; share: number; locked?: boolean } | null>;
   /** Roadside objects (posts, trees, shelters, barriers, ditches). */
   obstacles?: Obstacle[];
   /** Ground truth (only for synthetic/twin scenarios). */

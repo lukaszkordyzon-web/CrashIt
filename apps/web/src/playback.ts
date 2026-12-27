@@ -1,97 +1,12 @@
+import { approaches } from './approach';
 import { groundHeight, obstacleGround, type Pose, type RigidState, type Scenario, type SimOutcome, wheelPositions, type VehicleParams } from '@crashit/physics-core';
 
 /** States at the start of the impact (first contact for the detailed model, the POI for the impulse model). */
 const preStates = (o: SimOutcome): [RigidState, RigidState] => o.impact.pre;
 
-type P2 = { x: number; y: number };
-
-/**
- * Smooth curve through the points (centripetal Catmull–Rom), sampled every ~`step` metres, with cumulative arc length.
- */
-export function smoothPath(pts: P2[], step = 0.25): { p: P2[]; s: number[] } {
-  const q = pts.filter((a, k) => k === 0 || Math.hypot(a.x - pts[k - 1].x, a.y - pts[k - 1].y) > 1e-3);
-  const out: P2[] = [];
-  if (q.length < 2) return { p: q, s: q.map(() => 0) };
-  for (let k = 0; k < q.length - 1; k++) {
-    const p0 = q[Math.max(0, k - 1)];
-    const p1 = q[k];
-    const p2 = q[k + 1];
-    const p3 = q[Math.min(q.length - 1, k + 2)];
-    // centripetal parametrisation: no cusps or loops on uneven spacing
-    const d = (a: P2, b: P2) => Math.max(1e-4, Math.sqrt(Math.hypot(b.x - a.x, b.y - a.y)));
-    const t0 = 0;
-    const t1 = t0 + (p0 === p1 ? d(p1, p2) : d(p0, p1));
-    const t2 = t1 + d(p1, p2);
-    const t3 = t2 + (p3 === p2 ? d(p1, p2) : d(p2, p3));
-    const A0 = p0 === p1 ? { x: 2 * p1.x - p2.x, y: 2 * p1.y - p2.y } : p0;
-    const A3 = p3 === p2 ? { x: 2 * p2.x - p1.x, y: 2 * p2.y - p1.y } : p3;
-    const n = Math.max(2, Math.ceil(Math.hypot(p2.x - p1.x, p2.y - p1.y) / step));
-    for (let j = 0; j < n; j++) {
-      const t = t1 + ((t2 - t1) * j) / n;
-      const L = (a: P2, b: P2, ta: number, tb: number) => ({ x: ((tb - t) * a.x + (t - ta) * b.x) / (tb - ta), y: ((tb - t) * a.y + (t - ta) * b.y) / (tb - ta) });
-      const a1 = L(A0, p1, t0, t1);
-      const a2 = L(p1, p2, t1, t2);
-      const a3 = L(p2, A3, t2, t3);
-      const b1 = L(a1, a2, t0, t2);
-      const b2 = L(a2, a3, t1, t3);
-      out.push(L(b1, b2, t1, t2));
-    }
-  }
-  out.push(q[q.length - 1]);
-  const s = [0];
-  for (let k = 1; k < out.length; k++) s.push(s[k - 1] + Math.hypot(out[k].x - out[k - 1].x, out[k].y - out[k - 1].y));
-  return { p: out, s };
-}
+export { smoothPath } from './approach';
 
 const wrap = (a: number) => Math.atan2(Math.sin(a), Math.cos(a));
-
-/** Approach of vehicle i along its drawn path, as a function of the distance d before the impact pose; null = none. */
-type Approach = (d: number) => Pose;
-const approachCache = new WeakMap<SimOutcome, Array<Approach | null>>();
-function approaches(sc: Scenario, o: SimOutcome): Array<Approach | null> {
-  let a = approachCache.get(o);
-  if (a && a.length) return a;
-  a = preStates(o).map((pre, i) => {
-    const path = sc.approach?.[i];
-    const v = Math.hypot(pre.vx, pre.vy);
-    if (!path?.length || v < 0.3) return null;
-    const ux = pre.vx / v;
-    const uy = pre.vy / v;
-    const E = { x: pre.x, y: pre.y };
-    // the drawn path ends near the impact point; the curve joins it to the actual pre-impact pose with a straight
-    // lead-in along the velocity, so position and direction are continuous at the impact
-    const far = path.filter((p) => Math.hypot(p.x - E.x, p.y - E.y) > 3);
-    if (!far.length) return null;
-    const last = far[far.length - 1];
-    const lead = Math.min(4, 0.4 * Math.hypot(last.x - E.x, last.y - E.y));
-    const pts = [...far, { x: E.x - ux * lead, y: E.y - uy * lead }, E];
-    const { p, s } = smoothPath(pts);
-    const total = s[s.length - 1];
-    const slip = wrap(pre.psi - Math.atan2(uy, ux));
-    const first = Math.atan2(p[1].y - p[0].y, p[1].x - p[0].x);
-    return (d: number): Pose => {
-      const fade = slip * Math.exp(-d / 6);
-      if (d >= total) {
-        const e = d - total;
-        return { x: p[0].x - Math.cos(first) * e, y: p[0].y - Math.sin(first) * e, psi: first + fade };
-      }
-      const target = total - d;
-      let lo = 0;
-      let hi = s.length - 1;
-      while (hi - lo > 1) {
-        const mid = (lo + hi) >> 1;
-        if (s[mid] <= target) lo = mid;
-        else hi = mid;
-      }
-      const f = (target - s[lo]) / (s[hi] - s[lo] || 1);
-      const dir = Math.atan2(p[hi].y - p[lo].y, p[hi].x - p[lo].x);
-      // heading unwrapped next to the impact heading so the replay does not spin through ±π
-      return { x: p[lo].x + (p[hi].x - p[lo].x) * f, y: p[lo].y + (p[hi].y - p[lo].y) * f, psi: pre.psi + wrap(dir + fade - pre.psi) };
-    };
-  });
-  approachCache.set(o, a);
-  return a;
-}
 
 /** Sample of a recorded trajectory at time t (clamped to its ends), linear between the samples. */
 function sampleAt(tr: Array<{ t: number; s: number[][] }>, t: number, i: number): number[] {
@@ -110,34 +25,32 @@ function sampleAt(tr: Array<{ t: number; s: number[][] }>, t: number, i: number)
   return a.map((x, k) => x + ((b[k] ?? x) - x) * f);
 }
 
-/** Replay start [s, negative]: 1 s before the impact, or long enough to drive the whole drawn path (max 12 s). */
+/** Shortest approach shown [s]. */
+const APPROACH_T = 2.5;
+/** Replay start [s, negative]: long enough to see the approach, the braking and the whole drawn path (max 12 s). */
 export function replayStart(sc: Scenario, o: SimOutcome): number {
   if (o.pre?.length) return Math.min(-0.5, o.pre[0].t);
-  let T = 1;
-  preStates(o).forEach((pre, i) => {
-    const path = sc.approach?.[i];
-    const v = Math.hypot(pre.vx, pre.vy);
-    if (!path?.length || v < 0.3) return;
-    let L = 0;
-    const pts = [...path, { x: pre.x, y: pre.y }];
-    for (let k = 1; k < pts.length; k++) L += Math.hypot(pts[k].x - pts[k - 1].x, pts[k].y - pts[k - 1].y);
-    T = Math.max(T, Math.min(12, L / v));
-  });
-  return -T;
+  return -Math.min(12, Math.max(APPROACH_T, ...approaches(sc, o).map((a) => Math.max(a.pathTime, a.brakeTime + 1))));
 }
 
-/** Poses of both vehicles at replay time t (t < 0: approach along the drawn path, else straight with the pre-impact velocity). */
+/** Whether the driver of vehicle i has the brakes on at time t: before the impact while the marks were made, after it as described. */
+export function brakingAt(sc: Scenario, o: SimOutcome, t: number, i: number): boolean {
+  if (t >= 0) return sc.wheels[i].some((w) => w.mode !== 'rolling' && (w.mode === 'locked' || w.brakeFactor > 0.05));
+  return !o.pre?.length && -t < approaches(sc, o)[i].brakeTime;
+}
+/** When the wheels of vehicle i locked before the impact [s, negative]; 0 = they did not. */
+export const skidStart = (sc: Scenario, o: SimOutcome, i: number): number => (o.pre?.length || !approaches(sc, o)[i].locked ? 0 : -approaches(sc, o)[i].brakeTime);
+/** Wheels locked by the braking before the impact. */
+export const skidsBefore = (sc: Scenario, o: SimOutcome, t: number, i: number): boolean => t < 0 && approaches(sc, o)[i].locked && brakingAt(sc, o, t, i);
+
+/** Poses of both vehicles at replay time t (t < 0: the approach, see approach.ts). */
 export function posesAt(sc: Scenario, o: SimOutcome, t: number): [Pose, Pose] {
   // free run: the driven motion before the contact (and the end of the run when the cars did not meet)
   if (o.pre?.length && (t < 0 || !o.post?.trajectory?.length)) return [0, 1].map((i) => sampleToPose(sampleAt(o.pre!, Math.min(t, 0), i))) as [Pose, Pose];
   if (t < 0 || !o.post?.trajectory?.length) {
-    const pre = preStates(o);
-    const tt = Math.min(t, 0);
-    const ap = sc.approach ? approaches(sc, o) : [null, null];
-    return pre.map((s, i) => {
-      const f = ap[i];
-      if (f) return f(-tt * Math.hypot(s.vx, s.vy));
-      return { x: s.x + s.vx * tt, y: s.y + s.vy * tt, psi: s.psi + s.omega * tt };
+    return approaches(sc, o).map((a) => {
+      const { x, y, psi } = a.at(Math.min(t, 0));
+      return { x, y, psi };
     }) as [Pose, Pose];
   }
   const tr = o.post.trajectory;
@@ -185,8 +98,7 @@ export function speedAt(sc: Scenario, o: SimOutcome, t: number, i: number): numb
     return Math.hypot(q[3], q[4]);
   }
   if (t < 0 || !o.post?.trajectory?.length) {
-    const s = preStates(o)[i];
-    return Math.hypot(s.vx, s.vy);
+    return approaches(sc, o)[i].at(Math.min(t, 0)).v;
   }
   const tr = o.post.trajectory;
   let k = tr.findIndex((q) => q.t >= t);
@@ -290,8 +202,8 @@ export function suspensionTrack(sc: Scenario, o: SimOutcome, i: number, tStart: 
         const q = sampleAt(o.pre, Math.min(t, 0), i);
         return [q[3], q[4], q[5]];
       }
-      if (sc.approach?.[i] && t < -0.02) {
-        // along a drawn path: velocity and yaw rate from the poses (cornering rolls the body)
+      if (t < -0.02) {
+        // velocity and yaw rate from the poses (braking pitches the body, cornering rolls it)
         const h = 0.01;
         const a = posesAt(sc, o, t - h)[i];
         const b = posesAt(sc, o, t + h)[i];

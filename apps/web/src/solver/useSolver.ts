@@ -1,7 +1,8 @@
 import { computePosterior, OUT, OUT_STRIDE, ParamSpace, runCem } from '@crashit/cem-solver';
 import { createEvalWorker, WorkerPool } from '@crashit/worker';
 import { useRef } from 'react';
-import { useApp } from '../store';
+import { getActive, useApp } from '../store';
+import { replayStart } from '../playback';
 import { type LiveRow, useUi } from '../store-extra';
 
 export interface SolverSettings {
@@ -78,6 +79,11 @@ export function useSolver() {
           useApp.getState().setSolver({ history: [...st.history, p], elapsed: (performance.now() - t0) / 1000 });
         },
       });
+      if (!result.bestX.length) {
+        // stopped before the first round was finished: there is nothing to show
+        useApp.getState().setSolver({ running: false, elapsed: (performance.now() - t0) / 1000 });
+        return;
+      }
       const posterior = computePosterior(result);
       const app = useApp.getState();
       // Apply the winning scenario (only if the user did not edit the scenario/case meanwhile).
@@ -90,7 +96,8 @@ export function useSolver() {
         if (!stale && result.bestX.length) app.setScenario({ ...scenario, values: result.bestValues }, true);
       }
       useApp.getState().setSolver({ running: false, result, posterior, elapsed: (performance.now() - t0) / 1000, stale });
-      useApp.getState().setTime(-1);
+      const shown = getActive();
+      useApp.getState().setTime(shown ? replayStart(shown.scenario, shown.outcome) : -1);
       if (simple && !stale) useApp.getState().setPlaying(true);
     } catch (e) {
       useApp.getState().setSolver({ running: false, error: e instanceof Error ? e.message : String(e) });

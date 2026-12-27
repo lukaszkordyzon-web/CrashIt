@@ -13,7 +13,8 @@ export function Debris({ sc, out }: { sc: Scenario; out: SimOutcome }) {
   const plastic = useRef<THREE.InstancedMesh>(null);
   const set = useMemo(() => {
     const E = out.energy[0] + out.energy[1];
-    const k = Math.min(1, E / 60_000);
+    // fragments grow with the energy, slower beyond ≈ 60 kJ
+    const k = Math.min(1, E / 60_000) * Math.min(3, Math.max(1, Math.sqrt(E / 60_000)));
     const [ng, np] = [Math.round(340 * k), Math.round(46 * k)];
     let s = 71;
     const r = () => ((s = (s * 48271) % 2147483647) / 2147483647);
@@ -34,7 +35,7 @@ export function Debris({ sc, out }: { sc: Scenario; out: SimOutcome }) {
         vz: 0.6 + 2.6 * r(),
         t0: 0.02 + 0.06 * r(),
         spin: [r() * 9, r() * 9, r() * 6.3] as const,
-        size: g ? 0.004 + 0.007 * r() : 0.02 + 0.07 * r() ** 2,
+        size: g ? 0.004 + 0.007 * r() : 0.02 + (E > 300_000 ? 0.16 : 0.07) * r() ** 2,
         flat: 0.3 + 0.7 * r(),
       };
     });

@@ -12,7 +12,7 @@ import { fetchOsm, type KerbMode, osmToRoads, overpassQuery, overpassUrl, parseO
 import { type Arm, CORNER_R, rebuildRoad, type Road, ROAD_KINDS, type RoadKind, type RoadOpts, roadLabel, roundaboutDefaults, ROUNDABOUTS, polyLen } from './roads';
 import { geocode, localToLonLat } from '../map/geo';
 import { defaultWorkers, useSolver } from '../solver/useSolver';
-import { useApp } from '../store';
+import { useApp, useStill } from '../store';
 import { useUi } from '../store-extra';
 import {
   AFTER_IMPACT,
@@ -88,7 +88,7 @@ const goTo = (m: Missing) => {
 
 /** Panel of the current stage: the essentials on top, everything optional folded below. */
 export function Wizard() {
-  const { step, setStep, caseData, setAutoSolve } = useApp();
+  const { step, setStep, caseData, setAutoSolve } = useStill();
   const { car, setCar } = useUi();
   const idx = STEPS.findIndex((s) => s.id === step);
   const cur = STEPS[idx];
@@ -144,7 +144,7 @@ export function Wizard() {
 /* ------------------------------- stages ------------------------------- */
 
 function StepPlace() {
-  const { caseData, updateCase, clearCase, caseNo } = useApp();
+  const { caseData, updateCase, clearCase, caseNo } = useStill();
   const { selRoad } = useUi();
   const [q, setQ] = useState('');
   const [res, setRes] = useState<Array<{ label: string; lat: number; lon: number }> | null>(null);
@@ -263,7 +263,7 @@ function StepPlace() {
 
 /** One vehicle at a time: model, damage, and the optional details. */
 function StepCars() {
-  const { caseData, updateCase } = useApp();
+  const { caseData, updateCase } = useStill();
   const i = useUi((s) => s.car);
   const cv = caseData.vehicles[i];
   const m = cv.modelId ? findModel(cv.modelId) : undefined;
@@ -347,7 +347,7 @@ function StepCars() {
 
 /** Where, from where, and where to: three things set on the map; then what is known about each vehicle. */
 function StepCrash() {
-  const { caseData, updateCase } = useApp();
+  const { caseData, updateCase } = useStill();
   const i = useUi((s) => s.car);
   const cv = caseData.vehicles[i];
   const todo: Array<{ key: string; ok: boolean; title: string; text: string }> = [
@@ -461,7 +461,7 @@ function StepCrash() {
 }
 
 function RoadList() {
-  const { caseData, updateCase } = useApp();
+  const { caseData, updateCase } = useStill();
   const { selRoad, setSelRoad } = useUi();
   const roads = caseData.roads ?? [];
   const sel = selRoad !== null ? roads[selRoad] : undefined;
@@ -515,7 +515,7 @@ function RoadList() {
 }
 
 function CurbList() {
-  const { caseData, updateCase } = useApp();
+  const { caseData, updateCase } = useStill();
   const curbs = caseData.curbs ?? [];
   if (!curbs.length) return null;
   return (
@@ -545,7 +545,7 @@ function CurbList() {
 }
 
 function ObjectList() {
-  const { caseData, updateCase } = useApp();
+  const { caseData, updateCase } = useStill();
   const objs = caseData.obstacles ?? [];
   if (!objs.length) return null;
   return (
@@ -577,7 +577,7 @@ function ObjectList() {
 
 /** Weather, light, road surface; measured friction and gradient. */
 function Conditions() {
-  const { caseData, updateCase } = useApp();
+  const { caseData, updateCase } = useStill();
   const w = caseData.weather ?? { sky: 'clear' as Sky, light: 'day' as Light };
   const setW = (f: (w: NonNullable<typeof caseData.weather>) => void) =>
     updateCase((c) => {
@@ -681,7 +681,7 @@ function Conditions() {
 
 /** Paint colour and an optional own 3D model of the vehicle — visual only, physics uses the database data. */
 function Looks({ i, cv }: { i: number; cv: CaseVehicle }) {
-  const { updateCase } = useApp();
+  const { updateCase } = useStill();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const cur = paintOf(cv.paint, i);
@@ -782,7 +782,7 @@ function Looks({ i, cv }: { i: number; cv: CaseVehicle }) {
 
 /** Typing the wreck positions from a survey: rectangular coordinates from a reference point along a baseline. */
 function SurveyForm() {
-  const { caseData, updateCase } = useApp();
+  const { caseData, updateCase } = useStill();
   const sv = caseData.survey ?? { x0: caseData.impact?.x ?? 0, y0: caseData.impact?.y ?? 0, angle: 0 };
   const setSv = (f: (s: typeof sv) => void) =>
     updateCase((c) => {
@@ -856,7 +856,7 @@ function OptNum({ label, value, unit, onChange, testId, width = 64 }: { label: s
 
 /** Measurements from the vehicle inspection: crush profile C1..C6, PDOF, stiffness with its source. */
 function MeasuredForm({ i, cv }: { i: number; cv: CaseVehicle }) {
-  const { updateCase } = useApp();
+  const { updateCase } = useStill();
   const m = cv.measured ?? {};
   const set = (fn: (m: Measured) => void) =>
     updateCase((c) => {
@@ -945,7 +945,7 @@ const KERB_MODES: Array<[KerbMode, string, string]> = [
 
 /** Roads from OpenStreetMap around the map centre: a draft of the road network to check and correct. */
 function OsmImport() {
-  const { caseData, updateCase } = useApp();
+  const { caseData, updateCase } = useStill();
   const [radius, setRadius] = useState(200);
   const [kerb, setKerb] = useState<KerbMode>('auto');
   const [busy, setBusy] = useState(false);
@@ -1100,7 +1100,7 @@ function Num({ value, onChange, step = 0.5, min = 0, max = 999, testId, unit }: 
 
 /** Editor of one road after it was placed: widths, kerbs, corner radii, rotation, the arms, roundabout geometry. */
 function RoadEditor({ i, road }: { i: number; road: Road }) {
-  const { updateCase } = useApp();
+  const { updateCase } = useStill();
   const o: RoadOpts = road.opts ?? { width: road.strips[0]?.width ?? 7, kerb: road.kerb };
   const set = (p: Partial<RoadOpts>) => updateCase((c) => void (c.roads![i] = rebuildRoad(c.roads![i], p)));
   const arms = o.arms ?? [];
@@ -1264,7 +1264,7 @@ function RoadEditor({ i, road }: { i: number; road: Road }) {
 
 /** Which objects of the infrastructure the vehicles struck and with what effect. */
 function Contacts() {
-  const { caseData, updateCase } = useApp();
+  const { caseData, updateCase } = useStill();
   const objs = caseData.obstacles ?? [];
   const contacts = caseData.contacts ?? [];
   const [draft, setDraft] = useState<{ vehicle: 0 | 1; obstacle: number; effect: ContactEffect }>({ vehicle: 0, obstacle: 0, effect: 'damaged' });
@@ -1350,7 +1350,7 @@ function StepResult() {
 
 /** What the drawn path allows: the tightest curve and the highest speed on it (dry grip of the chosen surface). */
 function PathHint({ i }: { i: number }) {
-  const { caseData, caseValues } = useApp();
+  const { caseData, caseValues } = useStill();
   const v = caseData.vehicles[i];
   const mu = caseValues?.muRoad ?? SURFACES[caseData.surface].mu;
   const chk = pathCheck(drivePath(v, caseData.impact), 0, mu, caseVehicleParams(v), SURFACES[caseData.surface].peak);
@@ -1371,7 +1371,7 @@ function PathHint({ i }: { i: number }) {
 }
 
 function FreeRunPanel() {
-  const { caseData, setStep, updateCase, freeRun, setFreeRun, setPlaying } = useApp();
+  const { caseData, setStep, updateCase, freeRun, setFreeRun, setPlaying } = useStill();
   const [busy, setBusy] = useState(false);
   const missing = freeMissing(caseData);
   const mu = SURFACES[caseData.surface].mu;
@@ -1478,7 +1478,7 @@ function FreeRunPanel() {
 }
 
 function SolvePanel() {
-  const { caseData, setStep, solver, caseValues, autoSolve } = useApp();
+  const { caseData, setStep, solver, caseValues, autoSolve } = useStill();
   const { start, stop } = useSolver();
   const missing = missingFor(caseData);
   const maxIter = 30;

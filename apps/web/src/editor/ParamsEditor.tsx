@@ -1,6 +1,6 @@
 import { PARAM_KEYS, PARAM_META, type ParamKey } from '@crashit/physics-core';
 import { NumberInput } from '../components/fields';
-import { useApp } from '../store';
+import { useStill } from '../store';
 import { DISPLAY } from '../units';
 
 const DEFAULT_BOUNDS: Record<ParamKey, [number, number]> = {
@@ -25,7 +25,7 @@ const DEFAULT_BOUNDS: Record<ParamKey, [number, number]> = {
 
 /** Current parameter values (forward simulation) + which ones are unknowns for CEM (with bounds). */
 export function ParamsEditor() {
-  const { scenario, update } = useApp();
+  const { scenario, update } = useStill();
   return (
     <div>
       <p className="hint-text">

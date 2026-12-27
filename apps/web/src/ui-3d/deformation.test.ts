@@ -1,6 +1,6 @@
-import { defaultVehicle, cogToFront, cogToRear } from '@crashit/physics-core';
+import { cogToFront, cogToRear, damageFromProfile, defaultVehicle, simulateDeformable } from '@crashit/physics-core';
 import { describe, expect, it } from 'vitest';
-import { computeDisplacements, crushDepthAt, crushFieldFor } from './deformation';
+import { computeDisplacements, crushDepthAt, crushFieldFor, fieldFromProfile, tornAt, wheelPush } from './deformation';
 
 /** Synthetic dense box mesh in the body frame. */
 function boxMesh(v: ReturnType<typeof defaultVehicle>, n = 40): Float32Array {
@@ -64,5 +64,31 @@ describe('vertex-displacement crush', () => {
 
   it('no energy → no field', () => {
     expect(crushFieldFor(v, pose, { x: 0, y: 0 }, { x: 1, y: 0 }, 0)).toBeNull();
+  });
+});
+
+describe('heavy frontal damage', () => {
+  const run = (kmh: number) => {
+    const v = defaultVehicle('a');
+    const x = cogToFront(v);
+    const u = kmh / 3.6;
+    const r = simulateDeformable([v, v], [{ x: -x, y: 0, psi: 0, vx: u, vy: 0, omega: 0 }, { x, y: 0, psi: Math.PI, vx: -u, vy: 0, omega: 0 }], { e: 0.1, muC: 0.4 })!;
+    return { v, f: fieldFromProfile(v, damageFromProfile(v, r.profile[0], { x: -1, y: 0 }, 0))! };
+  };
+  it('a full-width head-on at 2×100 km/h takes the corners back too, tears the skin and drives the front wheels back', () => {
+    const { v, f } = run(100);
+    expect(f.peak).toBeGreaterThan(0.75);
+    for (const s of [-1, 1]) expect(crushDepthAt(f, s * (v.width / 2 - 0.02))).toBeGreaterThan(0.5 * f.peak);
+    expect(wheelPush(f, v.lf, v.track / 2, 0.31)).toBeGreaterThan(0.05);
+    expect(wheelPush(f, -v.lr, v.track / 2, 0.31)).toBe(0);
+    let n = 0;
+    for (let y = -0.8; y <= 0.8; y += 0.05) for (let z = 0.2; z < 0.7; z += 0.05) if (tornAt(f, cogToFront(v), y, z, v.height)) n++;
+    expect(n).toBeGreaterThan(20);
+  });
+  it('a light one leaves the skin whole and the wheels in place', () => {
+    const { v, f } = run(25);
+    expect(f.peak).toBeLessThan(0.45);
+    expect(wheelPush(f, v.lf, v.track / 2, 0.31)).toBe(0);
+    expect(tornAt(f, cogToFront(v), 0.2, 0.4, v.height)).toBe(false);
   });
 });

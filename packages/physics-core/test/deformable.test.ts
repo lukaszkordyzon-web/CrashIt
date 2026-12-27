@@ -38,7 +38,7 @@ describe('deformable structure', () => {
     expect(side.find((e) => e.part === 'pillar')!.B).toBeGreaterThan(side.find((e) => e.part === 'door')!.B);
     // engine block: the centre of the front gets much stiffer once the crush reaches it
     const centre = front.find((e) => Math.abs(e.s) < 0.1)!;
-    expect(loadForce(centre, 0.7) - loadForce(centre, 0.6)).toBeGreaterThan(2.5 * (loadForce(centre, 0.3) - loadForce(centre, 0.2)));
+    expect(loadForce(centre, centre.cs - 0.01) - loadForce(centre, centre.cs - 0.06)).toBeGreaterThan(2.5 * (loadForce(centre, 0.25) - loadForce(centre, 0.2)));
   });
 });
 
@@ -74,6 +74,21 @@ describe('deformable impact', () => {
     expect(r.energy[0]).toBeCloseTo(r.energy[1], 0);
     expect(r.duration).toBeGreaterThan(0.05);
     expect(r.duration).toBeLessThan(0.12);
+  });
+
+  it('fast head-on: the energy stays in the wrecks, they do not bounce off, and the crush keeps growing', () => {
+    let last = 0;
+    for (const s of [50, 80, 100, 130]) {
+      const r = simulateDeformable([v, v], headOn(kmh(s), kmh(s)), { e: 0.1, muC: 0.3 })!;
+      const ees = Math.sqrt((2 * r.energy[0]) / v.mass);
+      expect(ees / kmh(s)).toBeGreaterThan(0.97);
+      expect(-r.impact.post[0].vx / kmh(s)).toBeLessThan(0.15);
+      const front = r.profile[0].filter((e) => e.face === 'front' && Math.abs(e.s) < 0.6);
+      const mean = front.reduce((q, e) => q + e.crush, 0) / front.length;
+      expect(mean).toBeGreaterThan(last + 0.1);
+      last = mean;
+    }
+    expect(last).toBeLessThan(1.7);
   });
 
   it('restitution: frictionless central impact separates at ≈ e × closing speed', () => {

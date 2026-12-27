@@ -3,12 +3,12 @@ import { pdofToClock } from '@crashit/physics-core';
 import { PdofDial, StackBar } from '../components/charts';
 import { VEH_COLORS } from '../colors';
 import { SafetyPanel } from '../components/Safety';
-import { useApp } from '../store';
+import { useStill } from '../store';
 import { degStr, kmhStr } from '../units';
 
 
 export function Telemetry() {
-  const { scenario, outcome } = useApp();
+  const { scenario, outcome } = useStill();
   const im = outcome.impact;
   const cost = computeCost(scenario, scenario.values, outcome);
   const statusText: Record<string, [string, string]> = {

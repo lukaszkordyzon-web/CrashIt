@@ -1,11 +1,11 @@
 import { NumberInput } from '../components/fields';
 import { VEH_COLORS } from '../colors';
-import { useApp } from '../store';
+import { useStill } from '../store';
 
 const D = 180 / Math.PI;
 
 export function GeometryEditor() {
-  const { scenario, update } = useApp();
+  const { scenario, update } = useStill();
   return (
     <div>
       <p className="hint-text">Konfiguracja w chwili zderzenia (POI): położenia środków mas, kąty odchylenia, punkt P i kierunek płaszczyzny styku (styczna).</p>

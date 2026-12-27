@@ -550,6 +550,21 @@ try {
     await p2.waitForSelector('[data-testid=scene-error]', { timeout: 5000 });
     await p2.waitForTimeout(1000);
     check(await p2.locator('[data-testid=scene-error]').isVisible(), 'lost graphics context: one automatic retry, then a message; the rest of the app keeps working');
+    // an early stop of a recalculation leaves the page alive
+    await p2.evaluate(async (m: string) => {
+      const { demoCase } = await import(/* @vite-ignore */ m);
+      const g = (window as any).__crashit.getState();
+      g.setCase(demoCase(), null);
+      g.applyCaseSolution((window as any).__crashit.getState().built.scenario.values);
+      g.setView('2d');
+      g.setStep('result');
+      g.setAutoSolve(true);
+    }, '/src/simple/demo.ts');
+    await p2.click('text="Przerwij"');
+    await p2.waitForFunction(() => !(window as any).__crashit.getState().solver.running);
+    await p2.waitForSelector('[data-testid=report]', { timeout: 5000 });
+    await p2.click('[data-testid=rate]');
+    check(crashes.length === 0 && (await p2.locator('[data-testid=rate]').innerText()) === '½×', 'stopping a calculation early keeps the earlier result on the page; replay at half speed');
     await p2.close();
   }
   check(errors.length === 0, `no console errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);

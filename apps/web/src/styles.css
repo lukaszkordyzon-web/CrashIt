@@ -285,6 +285,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 4px 0; width: 10
 .plan-check li.bad { color: var(--warning); }
 .timeline { display: flex; align-items: center; gap: 14px; padding: 10px 16px 10px 12px; background: var(--surface-1); }
 .timeline .play { width: 44px; height: 44px; border-radius: 50%; padding: 0; display: grid; place-items: center; background: var(--accent); border-color: var(--accent); color: #fff; flex: none; }
+.timeline .rate { min-width: 44px; padding: 6px 8px; font-variant-numeric: tabular-nums; flex: none; }
 .timeline input[type='range'] { flex: 1; min-width: 60px; accent-color: var(--accent); }
 .timeline .time { min-width: 84px; font-variant-numeric: tabular-nums; }
 .timeline .speed { font-variant-numeric: tabular-nums; min-width: 76px; font-weight: 550; }

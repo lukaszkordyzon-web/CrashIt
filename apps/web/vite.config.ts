@@ -17,6 +17,8 @@ const gitRev = (() => {
 })();
 
 export default defineConfig({
+  // found up front: finding it later reloads the page of a running dev server
+  optimizeDeps: { include: ['zustand/react/shallow'] },
   // relative asset paths: the build also works from a sub-path / file host
   base: './',
   plugins: [react()],

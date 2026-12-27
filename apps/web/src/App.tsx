@@ -16,7 +16,7 @@ import { demoCase } from './simple/demo';
 import { Welcome } from './simple/Welcome';
 import { STEPS, Wizard } from './simple/Wizard';
 import { SolverPanel } from './solver/SolverPanel';
-import { getActive, hasSolution, PRE_IMPACT_T, replayEnd, useActive, useApp } from './store';
+import { getActive, hasSolution, PRE_IMPACT_T, replayEnd, useActive, useApp, useStill } from './store';
 import { useUi } from './store-extra';
 import { Telemetry } from './telemetry/Telemetry';
 import { SceneGuard } from './ui-3d/SceneGuard';
@@ -35,7 +35,7 @@ function download(name: string, data: unknown) {
 }
 
 export function App() {
-  const app = useApp();
+  const app = useStill();
   const { mode, setMode, scenario, setScenario, caseData, setCase, welcome } = app;
   const fileRef = useRef<HTMLInputElement>(null);
   const simple = mode === 'simple';
@@ -190,7 +190,7 @@ export function openDemo() {
 }
 
 function StageNav() {
-  const { step, setStep, caseData, caseValues, solver } = useApp();
+  const { step, setStep, caseData, caseValues, solver } = useStill();
   const missing = missingFor(caseData);
   const done = (id: StepId) => (id === 'result' ? !!caseValues && !solver.stale : id !== 'place' && !missing.some((m) => m.step === id));
   return (
@@ -207,7 +207,7 @@ function StageNav() {
 
 /** Always in reach: computes when the description is complete, otherwise leads to what is missing. */
 function ComputeButton() {
-  const { caseData, solver, caseValues, setStep, setAutoSolve } = useApp();
+  const { caseData, solver, caseValues, setStep, setAutoSolve } = useStill();
   const missing = missingFor(caseData);
   if (missing.length)
     return (
@@ -242,7 +242,7 @@ function ComputeButton() {
 }
 
 function ExpertLeft() {
-  const { scenario } = useApp();
+  const { scenario } = useStill();
   const [tab, setTab] = useState<EditorTab>('params');
   return (
     <aside className="left">
@@ -268,7 +268,7 @@ function ExpertLeft() {
 }
 
 function Views() {
-  const app = useApp();
+  const app = useStill();
   const { view, setView, mode } = app;
   const solved = hasSolution(app);
   const showTimeline = mode === 'expert' || (solved && app.step === 'result');
@@ -301,10 +301,13 @@ function Views() {
   );
 }
 
+const RATES: Record<number, string> = { 1: '1×', 0.5: '½×', 0.25: '¼×' };
+
 function Timeline() {
   const { time, setTime, playing, setPlaying } = useApp();
   const active = useActive();
   const raf = useRef(0);
+  const [rate, setRate] = useState(1);
   // a new result (or a newly drawn path): start the replay where the approach begins
   const startAt = active ? replayStart(active.scenario, active.outcome) : -PRE_IMPACT_T;
   useEffect(() => {
@@ -320,7 +323,7 @@ function Timeline() {
       const act = getActive();
       if (!act) return;
       const end = replayEnd(act.outcome);
-      const t = st.time + (now - last) / 1000;
+      const t = st.time + (rate * Math.min(100, now - last)) / 1000;
       last = now;
       if (t >= end) {
         st.setTime(end);
@@ -332,7 +335,7 @@ function Timeline() {
     };
     raf.current = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf.current);
-  }, [playing]);
+  }, [playing, rate]);
 
   if (!active) return null;
   const { scenario, outcome } = active;
@@ -351,6 +354,15 @@ function Timeline() {
         data-testid="play"
       >
         <Icon name={playing ? 'pause' : 'play'} />
+      </button>
+      <button
+        className="rate"
+        title="Tempo odtwarzania: normalne, połowa, ćwierć"
+        aria-label={`Tempo odtwarzania ${RATES[rate]}`}
+        onClick={() => setRate(rate === 1 ? 0.5 : rate === 0.5 ? 0.25 : 1)}
+        data-testid="rate"
+      >
+        {RATES[rate]}
       </button>
       <input type="range" min={start} max={end} step={0.01} value={time} onChange={(e) => setTime(Number(e.target.value))} aria-label="czas" />
       <span className="time">t = {time.toFixed(2)} s</span>

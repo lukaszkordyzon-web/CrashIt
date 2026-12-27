@@ -33,6 +33,7 @@ dwóch brył sztywnych zderzenie jest liczone **w czasie** (krok 0,4 ms) od pier
 - **progi sztywności w głąb**: blok silnika (od ~½ zwisu przedniego), koło i zawieszenie (gdy zgniot dojdzie do opony),
   ściana grodziowa / poprzeczki podłogi i foteli (koniec strefy kontrolowanego zgniotu) — współczynniki znormalizowane
   tak, by równomierny zgniot całej ściany dawał energię CRASH3;
+  powyżej granicy nośności (ok. 1 MN na cały przód) struktura zapada się, zamiast dalej sztywnieć;
 - **kontakt**: każdy element jednego auta, który wszedł w obrys drugiego, tworzy kolumnę zgniotu wzdłuż normalnej ściany,
   przez którą wszedł; jej długość dzielą dwie konstrukcje połączone szeregowo (równe siły) — o tym, które auto zgniecie się
   bardziej, decyduje lokalna sztywność (np. przód w drzwi, podłużnica w słupek B);
@@ -74,7 +75,8 @@ uniesienie na krawężniku), koła podążają za nawierzchnią.
 
 Nadwozia w 3D są generowane z wymiarów pojazdu i typu nadwozia. Golf VII/VIII, Octavia III/IV, Yaris IV, Tucson IV, Passat B8, Audi A4 B9, A6 C8, Q3, Q5, BMW X3 G01 i X5 G05 mają własny opis stylistyki (`ui-3d/carLook.ts`: lampy, światła dzienne, grill, linia okien, przetłoczenia) — to przybliżenie bez znaków firmowych, bez wpływu na obliczenia; pozostałe modele mają wygląd ogólny dla typu: szyby, wnętrze,
 lampy, felgi, szczeliny drzwi. Zgniot z obliczeń wgniata blachę, tłucze szyby i lampy; pofałdowanie blachy, pęknięcia
-szyby i rozrzut odłamków są ilustracją, nie wynikiem obliczeń ani dowodem. Kamera: swobodna, z góry, za pojazdem i z miejsca kierowcy
+szyby i rozrzut odłamków są ilustracją, nie wynikiem obliczeń ani dowodem. Dojazd do zderzenia
+(tor, hamowanie, przechyły) też jest ilustracją: do wyniku liczy się dopiero chwila kontaktu. Kamera: swobodna, z góry, za pojazdem i z miejsca kierowcy
 (orientacyjna). Przełącznik „Jakość” odciąża słabsze karty graficzne; na telefonach domyślnie działa tryb szybki.
 Panoramy nieba: [Poly Haven](https://polyhaven.com) (CC0), z paczki `@pmndrs/assets`.
 

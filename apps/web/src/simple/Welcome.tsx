@@ -1,7 +1,7 @@
 import { findModel, toVehicleParams } from '@crashit/vehicle-db';
 import { VEH_COLORS } from '../colors';
 import { Icon } from '../components/icons';
-import { useApp } from '../store';
+import { useStill } from '../store';
 import { CarTop } from '../ui-2d/CarTop';
 import { emptyCase } from './case';
 import { demoCase } from './demo';
@@ -39,7 +39,7 @@ function Picture() {
 }
 
 export function Welcome() {
-  const { setWelcome, setCase, setStep, setAutoSolve } = useApp();
+  const { setWelcome, setCase, setStep, setAutoSolve } = useStill();
   return (
     <div className="modal-bg">
       <div className="modal welcome" data-testid="welcome">

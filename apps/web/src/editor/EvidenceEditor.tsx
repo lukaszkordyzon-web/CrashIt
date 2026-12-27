@@ -1,11 +1,11 @@
 import { NumberInput } from '../components/fields';
 import { VEH_COLORS } from '../colors';
-import { useApp } from '../store';
+import { useStill } from '../store';
 
 const D = 180 / Math.PI;
 
 export function EvidenceEditor() {
-  const { scenario, outcome, update } = useApp();
+  const { scenario, outcome, update } = useStill();
   return (
     <div>
       <p className="hint-text">

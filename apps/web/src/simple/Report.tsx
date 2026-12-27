@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { VEH_COLORS } from '../colors';
 import { Tabs } from '../components/fields';
 import { SafetyPanel } from '../components/Safety';
-import { useApp } from '../store';
+import { useStill } from '../store';
 import { caseMu, CONTACT_EFFECT, gradeAlong, LIGHT, REST_ATTITUDE, SKY, skidBeforeOf, solveItem, SURFACES, vehicleName } from './case';
 import { solveAlerts } from './solve-check';
 import { CourtReport } from './CourtReport';
@@ -16,7 +16,7 @@ const kmh = (v: number) => Math.round(v * 3.6);
 
 /** Plain-language result: speeds with uncertainty, what happened, how well the model fits the traces. */
 export function Report() {
-  const { built, caseData, solver, setMode, setView, setTime, setPlaying } = useApp();
+  const { built, caseData, solver, setMode, setView, setTime, setPlaying } = useStill();
   const [print, setPrint] = useState(false);
   const [tab, setTab] = useState<'run' | 'time' | 'forces'>('run');
   if (!built) return null;
@@ -307,7 +307,7 @@ const ROLL_REST: Record<string, string> = { wheels: 'na kołach', side: 'na boku
 
 /** How the simulation agrees with what the plan says: wreck attitude, start of the roll-over, objects struck. */
 function PlanCheck() {
-  const { built, caseData } = useApp();
+  const { built, caseData } = useStill();
   if (!built?.outcome.post) return null;
   const post = built.outcome.post;
   const items: Array<{ ok: boolean | null; text: string; key: string }> = [];

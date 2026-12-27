@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { placeName } from '../map/geo';
 import { fetchTerrain, orthoKindAt, OVERLAYS, type OverlayKind } from '../map/geoportal';
 import { useBaseSource, useOverlay } from '../map/useTiles';
-import { useApp } from '../store';
+import { useApp, useStill } from '../store';
 import { useUi } from '../store-extra';
 import type { SimpleCase } from './case';
 import { fitAll, fittable } from '../map/photo';
@@ -44,7 +44,7 @@ export async function placeAtView() {
 
 /** Loads the real place: orthophoto and terrain from Geoportal, buildings / trees / lamps from OpenStreetMap. */
 export function RealPlace() {
-  const { caseData, updateCase } = useApp();
+  const { caseData, updateCase } = useStill();
   const area = areaOf(useUi((u) => u.mapView));
   const [busy, setBusy] = useState(false);
   const [log, setLog] = useState<Array<{ ok: boolean; text: string }>>([]);

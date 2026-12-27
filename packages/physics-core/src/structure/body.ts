@@ -9,7 +9,7 @@ import { cogToFront, cogToRear, type VehicleParams } from '../model/vehicle';
  * where A, B are the CRASH3 coefficients of the face, scaled locally by what is behind the skin (longitudinal rails,
  * bumper only, fender, pillars, doors, wheels), and the knees dⱼ add the stiffness of parts met deeper in (engine
  * block, wheel and suspension, firewall / seat cross-members). Local factors are normalised so that a full-width
- * uniform crush still has the CRASH3 energy of the face.
+ * uniform crush still has the CRASH3 energy of the face. The force does not grow without end: see COLLAPSE.
  */
 
 export type StructurePart = 'bumper' | 'rail' | 'fender' | 'corner' | 'door' | 'pillar' | 'wheel' | 'quarter';
@@ -32,6 +32,10 @@ export interface CrushElement {
   B: number;
   /** Knees: extra slope k [N/m²] from crush depth d [m]. */
   knees: Array<[number, number]>;
+  /** Collapse: from crush depth cs [m] on the structure yields at fs [N/m] and hardens only by ks [N/m²]. */
+  cs: number;
+  fs: number;
+  ks: number;
 }
 
 export interface HullEdge {
@@ -55,6 +59,15 @@ export interface Structure {
 
 /** Elastic range of the outer skin / bumper system before permanent crush [m]. */
 export const ELASTIC_RANGE = 0.02;
+
+/**
+ * Load the structure can carry: that of the plain CRASH3 line at this depth [m]. The parts met deeper in (engine,
+ * compartment) reach it earlier and then collapse instead of getting ever stiffer: ≈ 1 MN, i.e. ≈ 80 g, for the
+ * full front of a mid-size car.
+ */
+const COLLAPSE: Record<Face, number> = { front: 1.4, rear: 1.4, left: 2, right: 2 };
+/** Slope left after the collapse, as a share of B. */
+const COLLAPSE_SLOPE = 1;
 
 export function faceStiffness(v: VehicleParams, face: Face): { A: number; B: number } {
   const key = face === 'left' || face === 'right' ? 'side' : face;
@@ -164,7 +177,7 @@ export function buildStructure(v: VehicleParams, spacing = 0.12): Structure {
     const s = face === 'front' || face === 'rear' ? p.y : p.x;
     const law = localLaw(v, face, s, p.corner);
     const { A, B } = faceStiffness(v, face);
-    return { x: p.x, y: p.y, nx: p.nx, ny: p.ny, w: p.w, face, s, part: law.part, A: A * law.k, B: B * law.k, knees: law.knees.map(([d, k]) => [d, k * law.k] as [number, number]) };
+    return { x: p.x, y: p.y, nx: p.nx, ny: p.ny, w: p.w, face, s, part: law.part, A: A * law.k, B: B * law.k, knees: law.knees.map(([d, k]) => [d, k * law.k] as [number, number]), cs: Infinity, fs: 0, ks: 0 };
   });
   // normalise the local factors per face so that a uniform full-face crush keeps the CRASH3 energy of the face
   for (const face of ['front', 'rear', 'left', 'right'] as Face[]) {
@@ -177,6 +190,15 @@ export function buildStructure(v: VehicleParams, spacing = 0.12): Structure {
       e.A /= kA;
       e.B /= kB;
       e.knees = e.knees.map(([d, k]) => [d, k / kB]);
+      const fs = e.A + e.B * COLLAPSE[face];
+      let lo = 0;
+      let hi = 5;
+      for (let k = 0; k < 40; k++) {
+        const c = 0.5 * (lo + hi);
+        if (loadForce(e, c) < fs) lo = c;
+        else hi = c;
+      }
+      Object.assign(e, { cs: hi, fs, ks: COLLAPSE_SLOPE * e.B });
     }
   }
   const hull: HullEdge[] = hullPts.map((a, i) => {
@@ -215,6 +237,7 @@ export function buildStructure(v: VehicleParams, spacing = 0.12): Structure {
 export function loadForce(e: CrushElement, c: number): number {
   if (c <= 0) return 0;
   if (c < ELASTIC_RANGE) return (e.A * c) / ELASTIC_RANGE;
+  if (c > e.cs) return e.fs + e.ks * (c - e.cs);
   let f = e.A + e.B * (c - ELASTIC_RANGE);
   const kn = e.knees;
   for (let j = 0; j < kn.length; j++) if (c > kn[j][0]) f += kn[j][1] * (c - kn[j][0]);
@@ -225,6 +248,7 @@ export function loadForce(e: CrushElement, c: number): number {
 export function loadWork(e: CrushElement, c: number): number {
   if (c <= 0) return 0;
   if (c < ELASTIC_RANGE) return (e.A * c * c) / (2 * ELASTIC_RANGE);
+  if (c > e.cs) return loadWork(e, e.cs) + e.fs * (c - e.cs) + 0.5 * e.ks * (c - e.cs) ** 2;
   const p = c - ELASTIC_RANGE;
   let W = 0.5 * e.A * ELASTIC_RANGE + e.A * p + 0.5 * e.B * p * p;
   for (const [d, k] of e.knees) if (c > d) W += 0.5 * k * (c - d) ** 2;
@@ -234,6 +258,7 @@ export function loadWork(e: CrushElement, c: number): number {
 /** Tangent stiffness of the loading curve [N/m²]. */
 function loadSlope(e: CrushElement, c: number): number {
   if (c < ELASTIC_RANGE) return e.A / ELASTIC_RANGE;
+  if (c > e.cs) return e.ks;
   let k = e.B;
   for (const [d, kk] of e.knees) if (c > d) k += kk;
   return k;

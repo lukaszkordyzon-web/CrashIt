@@ -1,7 +1,7 @@
 import { type VehicleParams, WHEEL_NAMES, type WheelMode } from '@crashit/physics-core';
 import { NumberInput } from '../components/fields';
 import { VEH_COLORS } from '../colors';
-import { useApp } from '../store';
+import { useStill } from '../store';
 
 const FIELDS: Array<[keyof VehicleParams, string, string, number]> = [
   ['mass', 'masa', 'kg', 10],
@@ -27,7 +27,7 @@ const MODES: Array<[WheelMode, string]> = [
 ];
 
 export function VehiclesEditor() {
-  const { scenario, update } = useApp();
+  const { scenario, update } = useStill();
   return (
     <div className="veh-cols">
       {scenario.vehicles.map((v, i) => (

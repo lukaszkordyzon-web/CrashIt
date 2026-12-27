@@ -4,12 +4,12 @@ import { useState } from 'react';
 import { Histogram, LineChart } from '../components/charts';
 import { NumberInput } from '../components/fields';
 import { VEH_COLORS } from '../colors';
-import { useApp } from '../store';
+import { useStill } from '../store';
 import { DISPLAY, fmt } from '../units';
 import { defaultWorkers, useSolver } from './useSolver';
 
 export function SolverPanel() {
-  const { solver, scenario } = useApp();
+  const { solver, scenario } = useStill();
   const { start, stop } = useSolver();
   const [settings, setSettings] = useState({ samples: 500, maxIter: 40, seed: 1, workers: defaultWorkers() });
   const set = (k: keyof typeof settings) => (v: number) => setSettings({ ...settings, [k]: Math.round(v) });
@@ -65,7 +65,7 @@ export function SolverPanel() {
 }
 
 function Results() {
-  const { solver, scenario, outcome } = useApp();
+  const { solver, scenario, outcome } = useStill();
   const { result, posterior } = solver;
   if (!result || !posterior) return null;
   const nRes = computeCost(scenario, scenario.values, outcome).nResiduals;

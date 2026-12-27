@@ -1,4 +1,5 @@
 import type { Surround } from './surround';
+import { laneBack } from './lane';
 import {
   type Curb,
   type Obstacle,
@@ -626,12 +627,18 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
   if (marks.length) sc.evidence.marks = marks;
   if (c.vehicles.some((v) => v.path?.length)) {
     sc.approach = c.vehicles.map((v) => (v.path?.length ? v.path : null));
+  }
+  if (c.roads?.length && c.impact) {
+    const guide = c.vehicles.map((v, i) => (v.path?.length || v.heading === null || v.stationary ? null : laneBack(c.roads!, c.impact!, v.heading, sc.vehicles[i].width)));
+    if (guide.some(Boolean)) sc.guide = guide;
+  }
+  if (c.vehicles.some((v) => skidBeforeOf(v) > 0)) {
     sc.approachBrake = c.vehicles.map((v) => {
       const d = skidBeforeOf(v);
       // locked wheels decelerate at μ_slide·g; ABS at ≈ 0.93 of the peak grip
       // uphill helps the brakes, downhill works against them
       const share = (v.braking === 'locked' ? 1 : 0.93 * surface.peak) + gradeAlong(c, v.heading ?? 0) / fr.mu;
-      return d > 0 && v.braking !== 'none' ? { dist: d, share: Math.max(0.05, share) } : null;
+      return d > 0 && v.braking !== 'none' ? { dist: d, share: Math.max(0.05, share), locked: v.braking === 'locked' } : null;
     });
   }
   return { scenario: sc, ees };

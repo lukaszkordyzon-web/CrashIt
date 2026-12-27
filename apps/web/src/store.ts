@@ -1,6 +1,7 @@
 import { type CemProgress, type CemResult, type Posterior } from '@crashit/cem-solver';
 import { type ParamValues, presetSideImpact, type Scenario, simulate, type SimOutcome } from '@crashit/physics-core';
 import { create } from 'zustand';
+import { useShallow } from 'zustand/react/shallow';
 import { buildScenario, emptyCase, type SimpleCase, type StepId } from './simple/case';
 import type { FreeRunView } from './simple/freerun';
 import { makeRoad } from './simple/roads';
@@ -258,10 +259,21 @@ export function getActive(): { scenario: Scenario; outcome: SimOutcome } | null 
 }
 
 /** Whether the (simple-mode) case has a computed solution to replay. */
-export const hasSolution = (s: AppState) => (s.mode === 'expert' ? true : !!s.freeRun || (!!s.caseValues && !!s.built));
+export const hasSolution = (s: Omit<AppState, 'time'>) => (s.mode === 'expert' ? true : !!s.freeRun || (!!s.caseValues && !!s.built));
 
-/** Total replay duration [s] (after impact). */
+/** The picture goes on for a moment after the cars have stopped: the bodies settle on their springs. */
+export const SETTLE_T = 1.2;
+/** End of the replay [s after the impact]. */
 export const replayEnd = (o: SimOutcome) => {
   const tr = o.post?.trajectory;
-  return tr && tr.length ? tr[tr.length - 1].t : 0;
+  return tr && tr.length ? tr[tr.length - 1].t + SETTLE_T : 0;
 };
+
+/** The whole state except the replay time: a component using it is not redrawn in every frame of the replay. */
+export const useStill = (): Omit<AppState, 'time'> =>
+  useApp(
+    useShallow((s) => {
+      const { time: _, ...rest } = s;
+      return rest;
+    }),
+  );

@@ -3,14 +3,14 @@ import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { type Paint, VEH_COLORS } from '../colors';
-import { crushProgress, posesAt, rollAt, staticAttitude, suspensionTrack } from '../playback';
+import { brakingAt, crushProgress, posesAt, skidsBefore, rollAt, staticAttitude, suspensionTrack } from '../playback';
 import { caseCurbs } from '../simple/case';
 import { getActive, replayEnd, useActive, useApp } from '../store';
 import { carBody, type MatName } from './carBody';
 import { carMaterials, crackMaterial, paintMaterial, plateMaterial, reflect } from './carMaterials';
 import { wheelGeometry } from './carWheel';
 import { useCustomModel } from './customModel';
-import { type CrushField, crushSurface, shatter } from './deformation';
+import { type CrushField, crushSurface, shatter, tornAt, wheelPush, wreckCore } from './deformation';
 
 export interface CarSpec {
   v: VehicleParams;
@@ -57,6 +57,18 @@ function deformable(src: THREE.BufferGeometry, field: CrushField | null, height:
   const part: Part = { mat, geom, material, morph: { base, baseN, ...m } };
   const out = [part];
   const limit = BRITTLE[mat as MatName];
+  if (limit === undefined && mat !== 'custom' && mat !== 'plate' && src.index) {
+    const I = src.index.array;
+    const kept: number[] = [];
+    for (let k = 0; k < I.length; k += 3) {
+      const c = [0, 1, 2].map((a) => (base[3 * I[k] + a] + base[3 * I[k + 1] + a] + base[3 * I[k + 2] + a]) / 3);
+      if (!tornAt(field!, c[0], c[1], c[2], height)) kept.push(I[k], I[k + 1], I[k + 2]);
+    }
+    if (kept.length < I.length) {
+      part.whole = src.index;
+      part.brokenIndex = new THREE.BufferAttribute(Uint32Array.from(kept), 1);
+    }
+  }
   if (limit !== undefined && src.index) {
     // the windscreen is laminated: it cracks but stays in the frame
     const s = shatter(base, src.index.array, m.delta, limit, mat === 'glass' ? (cx, cy, cz) => Math.abs(cy) < 0.2 && cx > 0.15 && cz > 0.55 * height : undefined);
@@ -118,7 +130,7 @@ function wheelMotion(sc: Scenario, o: SimOutcome, i: number, tStart: number) {
     steer[k] = st;
     for (let j = 0; j < 4; j++) {
       const cfg = sc.wheels[i][j];
-      const locked = t > 0 && (cfg.mode === 'locked' || o.damage?.[i].wheels[j].state === 'jammed');
+      const locked = skidsBefore(sc, o, t, i) || (t > 0 && (cfg.mode === 'locked' || o.damage?.[i].wheels[j].state === 'jammed'));
       const along = u - dpsi * at[j][1];
       spin[4 * k + j] = spin[4 * (k - 1) + j] + (locked ? 0 : along / r);
     }
@@ -134,11 +146,27 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
   const paint = useMemo(() => paintMaterial(spec.paint), [spec.paint]);
   const plate = useMemo(() => plateMaterial(index), [index]);
   const M = carMaterials();
+  // own lamps: the brake lights of one car do not light the other's
+  const tail = useMemo(() => M.m.tailLed.clone() as THREE.MeshBasicMaterial, [M]);
+  useEffect(() => () => tail.dispose(), [tail]);
   const custom = useCustomModel(spec.model3d, spec.v);
   const parts = useMemo(
     () => (custom ? custom.meshes.flatMap((m) => deformable(m.geometry, spec.field, spec.v.height, 'custom', m.paintable ? paint : m.material)) : body3d.parts.flatMap((p) => deformable(p.geom, spec.field, spec.v.height, p.mat))),
     [body3d, custom, spec.field, spec.v.height, paint],
   );
+  const core = useMemo(() => {
+    const c = custom || !spec.field ? null : wreckCore(spec.field, spec.v.height, spec.v.width);
+    if (!c) return null;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(c.pos, 3));
+    g.setIndex(c.index);
+    g.computeVertexNormals();
+    return g;
+  }, [custom, spec.field, spec.v]);
+  useEffect(() => () => core?.dispose(), [core]);
+  const coreMat = useMemo(() => new THREE.MeshStandardMaterial({ color: '#34373b', metalness: 0.7, roughness: 0.55, side: THREE.DoubleSide }), []);
+  useEffect(() => () => coreMat.dispose(), [coreMat]);
+  const coreRef = useRef<THREE.Mesh>(null);
   useEffect(() => () => parts.forEach((p) => p.morph && p.geom.dispose()), [parts]);
   const simpleCase = useApp((s) => (s.mode === 'simple' ? s.caseData : null));
   const curbs = useMemo(() => (simpleCase ? caseCurbs(simpleCase) : undefined), [simpleCase]);
@@ -187,9 +215,16 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
     }
     const progress = spec.staticPose ? 1 : crushProgress(st.time, spec.outcome);
     const mo = motion?.(st.time);
+    const brakes = !spec.staticPose && !!act && brakingAt(act.scenario, act.outcome, st.time, index);
+    tail.color.copy((M.m.tailLed as THREE.MeshBasicMaterial).color).multiplyScalar(brakes ? 3 : 1);
     wheels.current.forEach((w, j) => {
       if (!w) return;
       const d = spec.wheelDmg?.[j];
+      // a wheel reached by the crush is driven back with it
+      const w0 = body3d.wheels[j];
+      const push = d && spec.field ? wheelPush(spec.field, w0.x, w0.y, w0.r) * progress : 0;
+      w.position.x = w0.x - (spec.field?.outward.x ?? 0) * push;
+      w.position.y = w0.y - (spec.field?.outward.y ?? 0) * push;
       w.rotation.set(d ? d.camber * progress : 0, 0, (d ? d.toe * progress : 0) + (j < 2 && mo ? mo.steer : 0));
       const s = spinners.current[j];
       if (s && mo) s.rotation.y = (j % 2 ? -1 : 1) * mo.spin[j];
@@ -210,6 +245,7 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
         pos.needsUpdate = nor.needsUpdate = true;
         if (p.brokenIndex) p.geom.setIndex(progress > BURST ? p.brokenIndex : p.whole!);
       }
+      if (coreRef.current) coreRef.current.visible = progress > BURST;
       if (cracks.current) cracks.current.visible = progress > BURST;
       if (beams.current) beams.current.visible = !(lampsHit && progress > BURST);
     }
@@ -228,13 +264,14 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
                   <mesh
                     key={`${p.mat}${k}`}
                     geometry={p.geom}
-                    material={p.mat === 'custom' ? p.material : p.mat === 'paint' ? paint : p.mat === 'plate' ? plate : M.m[p.mat as keyof typeof M.m]}
+                    material={p.mat === 'custom' ? p.material : p.mat === 'paint' ? paint : p.mat === 'plate' ? plate : p.mat === 'tailLed' ? tail : M.m[p.mat as keyof typeof M.m]}
                     castShadow={!CLEAR.has(p.mat)}
                     receiveShadow={!CLEAR.has(p.mat)}
                     renderOrder={CLEAR.has(p.mat) ? 3 : 0}
                   />
                 ))}
               {parts.filter((p) => p.mat === 'paint').map((p, k) => <mesh key={`in${k}`} geometry={p.geom} material={M.liner} />)}
+              {core && <mesh ref={coreRef} geometry={core} material={coreMat} castShadow receiveShadow />}
               <group ref={cracks}>{parts.filter((p) => p.mat === 'crack').map((p, k) => <mesh key={k} geometry={p.geom} material={crackMaterial()} renderOrder={4} />)}</group>
             </group>
           </group>

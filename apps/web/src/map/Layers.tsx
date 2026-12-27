@@ -2,12 +2,12 @@ import { Icon } from '../components/icons';
 import { Chips, Popover } from '../components/ui';
 import type { Basemap } from '../simple/case';
 import { OverlayPicker } from '../simple/RealPlace';
-import { useApp } from '../store';
+import { useStill } from '../store';
 import { useUi } from '../store-extra';
 
 /** What lies under the plan: map or photo, survey overlay, white-paper drawing. */
 export function Layers() {
-  const { caseData, updateCase } = useApp();
+  const { caseData, updateCase } = useStill();
   const { sketch, setSketch } = useUi();
   return (
     <Popover button={<Icon name="layers" />} label="Podkład i warstwy" className="layers" testId="layers">

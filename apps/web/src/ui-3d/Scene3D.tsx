@@ -1,17 +1,17 @@
 import { Line, OrbitControls } from '@react-three/drei';
 import { Bloom, EffectComposer, N8AO, ToneMapping, Vignette } from '@react-three/postprocessing';
 import { Canvas, useFrame } from '@react-three/fiber';
-import { bodyCorners, type Curb, groundHeight, type Obstacle, type Pose, type Scenario, type SimOutcome, type VehicleParams } from '@crashit/physics-core';
+import { bodyCorners, type Curb, groundHeight, type Obstacle, type Pose, type Scenario, type SimOutcome, type VehicleParams, wheelPositions } from '@crashit/physics-core';
 import { ToneMappingMode } from 'postprocessing';
-import { type default as React, useMemo, useRef } from 'react';
+import { type default as React, useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { EVIDENCE_COLOR, paintOf } from '../colors';
 import { TILE_SOURCES, tilesFor } from '../map/geo';
 import { useBaseSource } from '../map/useTiles';
 import { relief, surroundOffset } from '../simple/surround';
-import { replayStart, wheelPaths } from '../playback';
+import { posesAt, replayStart, skidStart, toWorld, wheelPaths } from '../playback';
 import { caseCurbs, caseVehicleParams, damageSpec, type SimpleCase } from '../simple/case';
-import { hasSolution, PRE_IMPACT_T, useActive, useApp } from '../store';
+import { hasSolution, PRE_IMPACT_T, useActive, useApp, useStill } from '../store';
 import { Horizon, HORIZON, type Light, SkyDome, SkyLight, SUN, SUNLIGHT } from './Atmosphere';
 import { CameraRig, ViewControls } from './CameraRig';
 import { Car3D, type CarSpec } from './Car3D';
@@ -35,12 +35,20 @@ function Ghost({ pose, v }: { pose: Pose; v: VehicleParams }) {
   return <Line points={pts} color={EVIDENCE_COLOR} lineWidth={1.5} dashed dashSize={0.25} gapSize={0.2} transparent opacity={0.7} />;
 }
 
-/** Tyre marks as flat ribbons on the ground (darker for locked / braked wheels). */
+/** Tyre marks as flat ribbons on the ground (darker for locked / braked wheels), left behind as the cars move. */
 function Marks({ sc, out }: { sc: Scenario; out: SimOutcome }) {
   const geoms = useMemo(() => {
-    const res: Array<{ g: THREE.BufferGeometry; locked: boolean; key: string }> = [];
+    const res: Array<{ g: THREE.BufferGeometry; times: number[]; locked: boolean; key: string }> = [];
     [0, 1].forEach((i) => {
-      wheelPaths(sc.vehicles[i], out, i).forEach((path, j) => {
+      const after = wheelPaths(sc.vehicles[i], out, i).map((path, j) => ({ path, times: (out.post?.trajectory ?? []).map((q) => q.t), locked: sc.wheels[i][j].mode !== 'rolling' || out.damage?.[i].wheels[j].state === 'jammed' }));
+      // wheels locked by the braking before the impact
+      const t0 = skidStart(sc, out, i);
+      const before = t0 < 0 ? wheelPositions(sc.vehicles[i]).map((w) => {
+        const n = Math.ceil(-t0 / 0.02);
+        const times = Array.from({ length: n + 1 }, (_, k) => t0 * (1 - k / n));
+        return { path: times.map((t) => toWorld(posesAt(sc, out, t)[i], w.a, w.b)), times, locked: true };
+      }) : [];
+      [...after, ...before].forEach(({ path, times, locked }, j) => {
         if (path.length < 2) return;
         const pos: number[] = [];
         const uv: number[] = [];
@@ -65,11 +73,20 @@ function Marks({ sc, out }: { sc: Scenario; out: SimOutcome }) {
         g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
         g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
         g.setIndex(idx);
-        res.push({ key: `${i}-${j}`, locked: sc.wheels[i][j].mode !== 'rolling' || out.damage?.[i].wheels[j].state === 'jammed', g });
+        res.push({ key: `${i}-${j}`, times, locked, g });
       });
     });
     return res;
   }, [sc, out]);
+  useEffect(() => () => geoms.forEach((l) => l.g.dispose()), [geoms]);
+  useFrame(() => {
+    const t = useApp.getState().time;
+    for (const l of geoms) {
+      let k = 0;
+      while (k < l.times.length && l.times[k] <= t) k++;
+      l.g.setDrawRange(0, 6 * Math.max(0, k - 1));
+    }
+  });
   return (
     <>
       {geoms.map((l) => (
@@ -240,7 +257,7 @@ const FLAT = () => 0;
 /* ----------------------------- scene ----------------------------- */
 
 export function Scene3D() {
-  const app = useApp();
+  const app = useStill();
   const active = useActive();
   const simple = app.mode === 'simple';
   const replay = !simple || hasSolution(app);

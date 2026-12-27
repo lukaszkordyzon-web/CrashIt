@@ -2,7 +2,7 @@ import { computeCost, type Marginal, markFit } from '@crashit/cem-solver';
 import { BRAKE_BUILD_UP, OBSTACLE_PROPS, PARAM_META, pdofToClock, type Pose, type Scenario, type SimOutcome, speedBeforeBraking, timeSpace, type Vec2 } from '@crashit/physics-core';
 import { findModel, modelLabel } from '@crashit/vehicle-db';
 import { useEffect, useMemo, useState } from 'react';
-import { useApp } from '../store';
+import { useStill } from '../store';
 import {
   ACCURACY,
   AFTER_IMPACT,
@@ -57,7 +57,7 @@ async function sha256(text: string): Promise<string> {
 
 /** Printable report for the case file: inputs, assumptions, model, results with intervals, a scale sketch, reproducibility data. */
 export function CourtReport({ onClose }: { onClose: () => void }) {
-  const { built, caseData, caseValues, solver } = useApp();
+  const { built, caseData, caseValues, solver } = useStill();
   const [hash, setHash] = useState('…');
   const input = useMemo(() => canonical({ caseData, caseValues }), [caseData, caseValues]);
   useEffect(() => {

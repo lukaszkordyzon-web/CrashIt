@@ -3,14 +3,14 @@ import { approachCurve, type BrakeProgram, clearDistance, timeSpace, type TimeSp
 import { useState } from 'react';
 import { VEH_COLORS } from '../colors';
 import { NumberInput } from '../components/fields';
-import { useApp } from '../store';
+import { useStill } from '../store';
 import { DEFAULT_ANALYSIS, gradeAlong, skidBeforeOf, SURFACES, vehicleName } from './case';
 
 const kmh = (v: number) => Math.round(v * 3.6);
 
 /** Time–space analysis: where the danger arose, stopping distances, and whether the collision was avoidable. */
 export function TimeSpacePanel({ marg }: { marg: (key: string) => Marginal | undefined }) {
-  const { built, caseData, updateCaseMeta } = useApp();
+  const { built, caseData, updateCaseMeta } = useStill();
   if (!built) return null;
   const { scenario: sc, outcome: out } = built;
   const an = caseData.analysis ?? DEFAULT_ANALYSIS;

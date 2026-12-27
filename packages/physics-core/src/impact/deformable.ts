@@ -354,7 +354,8 @@ export function simulateDeformable(vehicles: [VehicleParams, VehicleParams], pre
       // column along the normal of the face of Y that X has pushed through: δ = depth past that face
       const dx = m.nx;
       const dy = m.ny;
-      const delta = Math.min(m.h - m.nx * qx - m.ny * qy, 1.5);
+      // not capped: a column held at a limit would give its force back in full on unloading, as if it were elastic
+      const delta = m.h - m.nx * qx - m.ny * qy;
       if (!(delta > 0)) continue;
       // partner element of Y where the column leaves Y
       const ex = qx + dx * delta;
@@ -555,7 +556,9 @@ export function simulateDeformable(vehicles: [VehicleParams, VehicleParams], pre
   const profile = [0, 1].map((i) => {
     const els = bodies[i].st.elements;
     const c = smoothCrush(els, crush[i]);
-    return els.map((el: CrushElement, k: number): ElementCrush => ({ x: el.x, y: el.y, nx: el.nx, ny: el.ny, face: el.face, s: el.s, w: el.w, part: el.part, crush: c[k], dynamic: dyn[i][k] }));
+    // a strip torn open along a flank (small overlap) is not a crush deeper than the car can be shortened
+    const limit = (f: Face) => (f === 'front' || f === 'rear' ? 0.45 * vehicles[i].length : 0.7 * vehicles[i].width);
+    return els.map((el: CrushElement, k: number): ElementCrush => ({ x: el.x, y: el.y, nx: el.nx, ny: el.ny, face: el.face, s: el.s, w: el.w, part: el.part, crush: Math.min(c[k], limit(el.face)), dynamic: Math.min(dyn[i][k], limit(el.face)) }));
   }) as [ElementCrush[], ElementCrush[]];
 
   const post: [RigidState, RigidState] = bodies.map((b) => ({ x: b.x, y: b.y, psi: b.psi, vx: b.vx, vy: b.vy, omega: b.w })) as [RigidState, RigidState];

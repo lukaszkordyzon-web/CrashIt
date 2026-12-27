@@ -1,5 +1,5 @@
 import { Chips, Fold } from '../components/ui';
-import { useApp } from '../store';
+import { useStill } from '../store';
 import { ACCURACY, type Accuracy, caseMu, HEADING_CERTAINTY, type HeadingCertainty, solveItem, type SolveItem, type SolveKey, solveSummary, SPEED_RANGE, vehicleName } from './case';
 
 const MODES: Array<[SolveItem['mode'], string]> = [
@@ -14,7 +14,7 @@ const SPEED_MODES: Array<[SolveItem['mode'], string]> = [
 
 /** Which quantities the solver may change, and which the user knows. */
 export function SolveChoice() {
-  const { caseData, updateCase } = useApp();
+  const { caseData, updateCase } = useStill();
   const set = (k: SolveKey, o: Partial<SolveItem>) => updateCase((c) => void (c.solve = { ...c.solve, [k]: { ...solveItem(c, k), ...o } }));
   const row = (k: SolveKey, title: string, body: React.ReactNode, known: React.ReactNode) => {
     const it = solveItem(caseData, k);

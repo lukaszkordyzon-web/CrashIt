@@ -176,6 +176,19 @@ export function fieldFromProfile(v: VehicleParams, dmg: VehicleDamage): CrushFie
     .sort((a, b) => a.s - b.s);
   const peak = Math.max(0, ...els.map((e) => e.c));
   if (peak < 0.005) return null;
+  if (face === 'front' || face === 'rear') {
+    // the rounded corners meet the other car obliquely and get a shallower column than the panel next to them, but the
+    // skin is one piece: a corner that was hit goes back with its neighbour, and the damage reaches the flank
+    for (let side = 0; side < 2; side++) {
+      const edge = v.width / 2 - 0.3;
+      for (let q = 1; q < els.length; q++) if (els[q].s > edge && els[q].c > 0.03) els[q].c = Math.max(els[q].c, 0.88 * els[q - 1].c);
+      const last = els[els.length - 1];
+      els.push({ s: v.width / 2 + 0.02, c: 0.9 * last.c });
+      // the same for the other side
+      els.reverse();
+      for (const e of els) e.s = -e.s;
+    }
+  }
   const hit = els.filter((e) => e.c > 0.005);
   const lo = hit[0].s;
   const hi = hit[hit.length - 1].s;
@@ -216,11 +229,11 @@ function vnoise(x: number, y: number, z: number): number {
 const ridge = (x: number, y: number, z: number) => 1 - 2 * Math.abs(vnoise(x, y, z));
 
 /** Amplitude limit of the decorative folds [m]; the crush depth itself comes only from the crush field. */
-export const FOLD_MAX = 0.045;
+export const FOLD_MAX = 0.1;
 
 /**
  * Displacement of one body point: the measured / computed crush (as in computeDisplacements) plus folds of the sheet
- * metal and the buckled bonnet or boot lid. The folds are illustrative: they are bounded by FOLD_MAX and do not change
+ * metal, the bonnet or boot lid folded up and the wings bulging out, all growing with the crush depth. The folds are illustrative: they are bounded by FOLD_MAX and do not change
  * the depth of the damage.
  */
 export function crushAtPoint(field: CrushField, x: number, y: number, z: number, height: number, out: [number, number, number]): boolean {
@@ -239,25 +252,79 @@ export function crushAtPoint(field: CrushField, x: number, y: number, z: number,
   const reach = C + D + 0.3;
   if (d > reach) return false;
   const vf = verticalFactor(z, height);
-  const amount = C * vf * (1 - smoothstep(0, C + D, d));
+  // 0 = a dent, 1 = the whole front (rear) structure is used up
+  const q = smoothstep(0.35, 0.85, C);
+  // heavy damage is uneven: some of the skin stays ahead of the crushed structure (never deeper than it)
+  const lag = 1 - 0.3 * q * Math.max(0, vnoise(s * 1.9 + 5, z * 2.6, 3));
+  const amount = C * vf * lag * (1 - smoothstep(0, C + D, d));
   const dirIn = -(field.dir.x * o.x + field.dir.y * o.y);
   const k = amount / dirIn;
   const env = Math.min(1, C / 0.12) * (1 - smoothstep(0.45 * reach, reach, d));
-  const A = Math.min(FOLD_MAX, 0.2 * C) * env;
+  const A = Math.min(0.045 + 0.055 * q, 0.2 * C) * env;
   // long folds across the push direction, broken up by finer creases
   const f1 = ridge((d * 5.5) + 0.35 * vnoise(x * 3, y * 3, z * 3), s * 1.7, z * 2.6);
   const f2 = ridge(x * 13 + 7, y * 13, z * 12);
   const f3 = vnoise(x * 5 + 31, y * 5, z * 5);
-  const n = A * (0.55 * f1 + 0.25 * f2 - 0.2);
+  const n = A * (0.55 * f1 + 0.25 * f2 - 0.2 + 0.6 * q * vnoise(x * 2.1 + 11, y * 2.7, z * 3.1));
   out[0] = field.dir.x * k - o.x * Math.max(0, -n) + o.x * Math.max(0, n) * 0.5;
   out[1] = field.dir.y * k - o.y * Math.max(0, -n) + o.y * Math.max(0, n) * 0.5;
   out[2] = -0.04 * amount * (z / height) + A * (0.7 * f3 + 0.35 * f2);
   // bonnet / boot lid folds upwards behind the crushed zone
   if ((field.face === 'front' || field.face === 'rear') && z > 0.5 * height && z < 0.8 * height) {
-    const t = (d - C - 0.22) / 0.2;
-    out[2] += Math.min(0.14, 0.4 * C) * Math.exp(-t * t) * smoothstep(0.5 * height, 0.56 * height, z) * (1 - smoothstep(0.72 * height, 0.8 * height, z)) * (0.75 + 0.35 * vnoise(s * 2.2, 3, 5));
+    // light damage: a wave behind the crushed zone; heavy: the whole lid is folded into a tent
+    const t = (d - (C + 0.22) * (1 - q) - 0.62 * q) / (0.2 + 0.12 * q);
+    const lift = Math.min(0.14 + 0.24 * q, 0.4 * C) * Math.exp(-(Math.abs(t) ** (2 - 0.7 * q))) * smoothstep(0.5 * height, 0.56 * height, z) * (1 - smoothstep(0.72 * height, 0.8 * height, z)) * (0.75 + 0.35 * vnoise(s * 2.2, 3, 5));
+    out[2] += lift;
+    // the folded lid leans back towards the windscreen
+    out[0] -= o.x * 0.7 * q * lift;
+  }
+  // the bumper skin comes off its brackets and hangs down
+  if (z > 0.1) out[2] -= Math.min(z - 0.05, 0.14 * q * (1 - smoothstep(0.05, 0.4, d)) * (1 - smoothstep(0.3 * height, 0.48 * height, z)) * Math.max(0, 0.45 + vnoise(s * 1.3, 9, 2)));
+  // the wings are squeezed out sideways, the more the shorter the front gets
+  if (field.face === 'front' || field.face === 'rear') {
+    const t = (d - 0.75 * C - 0.1) / 0.3;
+    out[1] += Math.sign(y) * 0.1 * q * Math.exp(-t * t) * smoothstep(0.5, 0.8, Math.abs(s) / Math.max(0.5, field.halfWidth)) * (1 - smoothstep(0.55 * height, 0.75 * height, z)) * (0.7 + 0.5 * f3);
   }
   return true;
+}
+
+/** How far the crush drives back a wheel of radius r at (x, y) [m]. */
+export function wheelPush(field: CrushField, x: number, y: number, r: number): number {
+  const o = field.outward;
+  const reach = field.offset - (x * o.x + y * o.y) - (o.x ? r : 0.1);
+  return Math.max(0, Math.min(o.x ? 0.45 : 0.22, crushDepthAt(field, -x * o.y + y * o.x) - reach));
+}
+
+/** Is the skin torn away here (heavy frontal / rear damage: bumper, grille, lamps)? */
+export function tornAt(field: CrushField, x: number, y: number, z: number, height: number): boolean {
+  if (field.face !== 'front' && field.face !== 'rear') return false;
+  const q = smoothstep(0.45, 0.95, crushDepthAt(field, -x * field.outward.y + y * field.outward.x));
+  if (q <= 0) return false;
+  const d = field.offset - (x * field.outward.x + y * field.outward.y);
+  const edge = Math.max(smoothstep(0.3, 0.5, d), smoothstep(0.46 * height, 0.56 * height, z));
+  return vnoise(x * 2.4 + 17, y * 2.6, z * 3.4) + 0.35 * vnoise(x * 11, y * 11, z * 11) > 0.75 - 0.85 * q + 2 * edge;
+}
+
+/** Crumpled structure and engine seen through the torn skin: a rough surface just behind the crushed front / rear. */
+export function wreckCore(field: CrushField, height: number, width: number): { pos: number[]; index: number[] } | null {
+  if ((field.face !== 'front' && field.face !== 'rear') || field.peak < 0.45) return null;
+  const o = field.outward;
+  const [n, m] = [48, 18];
+  const pos: number[] = [];
+  const index: number[] = [];
+  for (let j = 0; j <= m; j++)
+    for (let i = 0; i <= n; i++) {
+      const s = (i / n - 0.5) * 0.86 * width;
+      const z = 0.2 + (j / m) * (0.5 * height - 0.2);
+      const d = crushDepthAt(field, s) + 0.1 + 0.07 * ridge(s * 4, z * 5, 1) + 0.05 * vnoise(s * 14, z * 14, 4) + (j === m || !j ? 0.12 : 0);
+      const r = field.offset - d;
+      pos.push(o.x * r - o.y * s, o.y * r + o.x * s, z);
+      if (i < n && j < m) {
+        const a = j * (n + 1) + i;
+        index.push(a, a + 1, a + n + 2, a, a + n + 2, a + n + 1);
+      }
+    }
+  return { pos, index };
 }
 
 /** Final displacement and normals of a surface under the crush field; null when the surface is untouched. */
