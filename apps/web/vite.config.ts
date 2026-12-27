@@ -25,6 +25,8 @@ export default defineConfig({
     __GIT_REV__: JSON.stringify(gitRev),
     __BUILD_DATE__: JSON.stringify(new Date().toISOString().slice(0, 10)),
   },
+  // sky panoramas are inlined as data URLs (the published page may not fetch files)
+  assetsInclude: ['**/*.exr'],
   worker: { format: 'es' },
   server: { host: true, port: 5173 },
   build: { chunkSizeWarningLimit: 1200 },

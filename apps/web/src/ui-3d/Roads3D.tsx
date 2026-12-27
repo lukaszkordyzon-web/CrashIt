@@ -1,8 +1,9 @@
-import type { Vec2 } from '@crashit/physics-core';
+import type { Obstacle, Vec2 } from '@crashit/physics-core';
 import { useMemo } from 'react';
 import * as THREE from 'three';
 import { offsetLine, type Road, roadGeometry, stripEdges } from '../simple/roads';
-import { noiseTexture } from './textures';
+import { Grass } from './Grass';
+import { groundMaterial } from './ground';
 
 /** Triangle strip between two polylines of equal length at heights za / zb; uv = world metres / 5. */
 function ribbon(a: Vec2[], b: Vec2[], za: number, zb: number, closed = false): THREE.BufferGeometry {
@@ -54,16 +55,8 @@ function flat(p: Vec2[]): THREE.BufferGeometry {
  * islands, dashed centre lines and edge lines of roads without kerbs. Kerb stones themselves are drawn by the scene
  * (from the same kerbs the physics uses).
  */
-export function Roads3D({ roads, radii, snow = false, wet = false }: { roads: Road[]; radii?: Record<string, number>; snow?: boolean; wet?: boolean }) {
-  const tex = useMemo(
-    () => ({
-      asphalt: noiseTexture(snow ? '#7d8084' : '#45484d', 0.16, 1, 7),
-      grass: noiseTexture(snow ? '#e9ecef' : '#5b7146', 0.2, 160, 11),
-      pavement: noiseTexture(snow ? '#dfe2e5' : '#b4b2ac', 0.07, 1, 3, 4),
-      pavers: noiseTexture(snow ? '#e4e2df' : '#9a8a78', 0.12, 1, 5, 6),
-    }),
-    [snow],
-  );
+export function Roads3D({ roads, radii, snow = false, wet = false, grass, obstacles }: { roads: Road[]; radii?: Record<string, number>; snow?: boolean; wet?: boolean; grass?: Vec2 | null; obstacles?: Obstacle[] }) {
+  const o = { wet, snow };
   const geo = useMemo(() => {
     const carriage = roads.flatMap((r) =>
       r.strips.map((s) => {
@@ -101,37 +94,29 @@ export function Roads3D({ roads, radii, snow = false, wet = false }: { roads: Ro
     const edgeLines = edges.filter((e) => !e.kerb).map((e) => ribbon(offsetLeft(e.pts, -0.15), offsetLeft(e.pts, -0.3), 0.007, 0.007));
     return { carriage, walks, islands, dashes, edgeLines };
   }, [roads, radii]);
+  const paved = useMemo(() => [...geo.carriage, ...geo.walks, ...geo.islands.map((i) => i.g)], [geo]);
   return (
     <group>
-      <mesh position={[0, 0, -0.01]} receiveShadow>
+      <mesh position={[0, 0, -0.01]} receiveShadow material={groundMaterial('grass', o)}>
         <planeGeometry args={[600, 600]} />
-        <meshStandardMaterial map={tex.grass} roughness={1} />
       </mesh>
+      {grass && !obstacles?.some((q) => q.kind === 'ditch') && <Grass centre={grass} paved={paved} snow={snow} />}
       {geo.carriage.map((g, k) => (
-        <mesh key={`c${k}`} geometry={g} receiveShadow>
-          <meshStandardMaterial map={tex.asphalt} roughness={wet ? 0.35 : 0.95} metalness={wet ? 0.15 : 0} />
-        </mesh>
+        <mesh key={`c${k}`} geometry={g} receiveShadow material={groundMaterial('asphalt', o)} />
       ))}
       {geo.walks.map((g, k) => (
-        <mesh key={`w${k}`} geometry={g} receiveShadow>
-          <meshStandardMaterial map={tex.pavement} roughness={0.85} />
-        </mesh>
+        <mesh key={`w${k}`} geometry={g} receiveShadow material={groundMaterial('pavement', o)} />
       ))}
       {geo.islands.map((i, k) => (
-        <mesh key={`i${k}`} geometry={i.g} position={[0, 0, i.h]} receiveShadow>
-          <meshStandardMaterial map={tex[i.mat]} roughness={i.mat === 'grass' ? 1 : 0.85} />
-        </mesh>
+        <mesh key={`i${k}`} geometry={i.g} position={[0, 0, i.h]} receiveShadow material={groundMaterial(i.mat, o)} />
       ))}
       {geo.dashes.map((d, k) => (
-        <mesh key={`d${k}`} position={[d.x, d.y, 0.007]} rotation={[0, 0, d.a]}>
+        <mesh key={`d${k}`} position={[d.x, d.y, 0.007]} rotation={[0, 0, d.a]} receiveShadow material={groundMaterial('marking', o)}>
           <planeGeometry args={[d.l, 0.12]} />
-          <meshStandardMaterial color="#e9e9e9" roughness={0.6} />
         </mesh>
       ))}
       {geo.edgeLines.map((g, k) => (
-        <mesh key={`e${k}`} geometry={g}>
-          <meshStandardMaterial color="#e9e9e9" roughness={0.6} />
-        </mesh>
+        <mesh key={`e${k}`} geometry={g} receiveShadow material={groundMaterial('marking', o)} />
       ))}
     </group>
   );

@@ -4,6 +4,7 @@ import { useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { posesAt } from '../playback';
 import { useApp } from '../store';
+import { leafMaterial, treeModel } from './tree';
 
 /** Shared materials of the street furniture. */
 const M = {
@@ -13,7 +14,6 @@ const M = {
   concrete: new THREE.MeshStandardMaterial({ color: '#c4c0b6', roughness: 0.92 }),
   pole: new THREE.MeshStandardMaterial({ color: '#a8a59d', roughness: 0.85 }),
   bark: new THREE.MeshStandardMaterial({ color: '#4a3624', roughness: 1 }),
-  leaves: [new THREE.MeshStandardMaterial({ color: '#3d6e2f', roughness: 0.9, flatShading: true }), new THREE.MeshStandardMaterial({ color: '#4c8236', roughness: 0.9, flatShading: true })],
   glass: new THREE.MeshPhysicalMaterial({ color: '#cfe6f5', metalness: 0, roughness: 0.05, transmission: 0.6, transparent: true, opacity: 0.35, side: THREE.DoubleSide }),
   lampLit: new THREE.MeshBasicMaterial({ color: new THREE.Color('#fff4dc').multiplyScalar(1.6), toneMapped: false }),
   red: new THREE.MeshBasicMaterial({ color: new THREE.Color('#ff2a1a').multiplyScalar(2.2), toneMapped: false }),
@@ -146,20 +146,13 @@ function Signal({ toward }: { toward: number }) {
 }
 
 function Tree({ seed }: { seed: number }) {
-  const r = (k: number) => {
-    const x = Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453;
-    return x - Math.floor(x);
-  };
+  const h = Math.sin(seed * 12.9898) * 43758.5453;
+  const r = h - Math.floor(h);
+  const t = treeModel(Math.floor(r * 97));
   return (
-    <group rotation={[0, 0, r(0) * 6.28]}>
-      <mesh position={[0, 0, 1.6]} rotation={[Math.PI / 2, 0, 0]} material={M.bark} castShadow>
-        <cylinderGeometry args={[0.13, 0.22, 3.2, 10]} />
-      </mesh>
-      {[0, 1, 2, 3].map((k) => (
-        <mesh key={k} position={[(r(k + 1) - 0.5) * 1.6, (r(k + 5) - 0.5) * 1.6, 4.2 + r(k + 9) * 2]} material={M.leaves[k % 2]} castShadow>
-          <icosahedronGeometry args={[1.4 + r(k + 13) * 0.9, 1]} />
-        </mesh>
-      ))}
+    <group rotation={[0, 0, r * 6.28]} scale={0.9 + 0.35 * r}>
+      <mesh geometry={t.wood} material={M.bark} castShadow receiveShadow />
+      <mesh geometry={t.leaves} material={leafMaterial()} castShadow receiveShadow />
     </group>
   );
 }

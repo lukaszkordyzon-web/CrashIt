@@ -474,3 +474,12 @@ ul.parts li b { font-weight: 600; }
   .court-sketch svg { max-width: none; }
   .court-tbl tr { break-inside: avoid; }
 }
+
+/* camera and quality buttons over the 3D view */
+.view3d-bar { position: absolute; top: 10px; left: 10px; right: 10px; display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; pointer-events: none; }
+.view3d-bar > * { pointer-events: auto; }
+.view3d-bar div { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 8px; background: rgba(18, 20, 24, 0.72); }
+.view3d-bar button { border: none; border-radius: 6px; background: rgba(18, 20, 24, 0.72); color: #d5d9de; font-size: 12px; padding: 5px 10px; white-space: nowrap; }
+.view3d-bar div button { background: transparent; }
+.view3d-bar button:hover { color: #fff; }
+.view3d-bar div button.on { background: rgba(255, 255, 255, 0.18); color: #fff; }

@@ -75,6 +75,12 @@ dwóch brył sztywnych zderzenie jest liczone **w czasie** (krok 0,4 ms) od pier
 W 3D nadwozie pracuje na zawieszeniu (nurkowanie przy hamowaniu, przechył w zakręcie, kołysanie po uderzeniu,
 uniesienie na krawężniku), koła podążają za nawierzchnią.
 
+Nadwozia w 3D są generowane z wymiarów pojazdu i typu nadwozia (nie odwzorowują konkretnej marki): szyby, wnętrze,
+lampy, felgi, szczeliny drzwi. Zgniot z obliczeń wgniata blachę, tłucze szyby i lampy; pofałdowanie blachy, pęknięcia
+szyby i rozrzut odłamków są ilustracją, nie wynikiem obliczeń ani dowodem. Kamera: swobodna, z góry, za pojazdem i z miejsca kierowcy
+(orientacyjna). Przełącznik „Jakość” odciąża słabsze karty graficzne; na telefonach domyślnie działa tryb szybki.
+Panoramy nieba: [Poly Haven](https://polyhaven.com) (CC0), z paczki `@pmndrs/assets`.
+
 ## Uruchomienie
 
 ```bash

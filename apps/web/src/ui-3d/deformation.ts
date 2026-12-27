@@ -192,3 +192,158 @@ export function fieldFromProfile(v: VehicleParams, dmg: VehicleDamage): CrushFie
     profile: { s: els.map((e) => e.s), depth: els.map((e) => e.c) },
   };
 }
+
+/* ---------------------------- detailed sheet metal ---------------------------- */
+
+/** Smooth 3-D value noise in [−1, 1]. */
+function vnoise(x: number, y: number, z: number): number {
+  const X = Math.floor(x);
+  const Y = Math.floor(y);
+  const Z = Math.floor(z);
+  const f = (t: number) => t * t * (3 - 2 * t);
+  const u = f(x - X);
+  const v = f(y - Y);
+  const w = f(z - Z);
+  let r = 0;
+  for (let c = 0; c < 8; c++) {
+    const i = c & 1;
+    const j = (c >> 1) & 1;
+    const k = c >> 2;
+    r += (i ? u : 1 - u) * (j ? v : 1 - v) * (k ? w : 1 - w) * hashNoise(X + i, Y + j, Z + k);
+  }
+  return r;
+}
+const ridge = (x: number, y: number, z: number) => 1 - 2 * Math.abs(vnoise(x, y, z));
+
+/** Amplitude limit of the decorative folds [m]; the crush depth itself comes only from the crush field. */
+export const FOLD_MAX = 0.045;
+
+/**
+ * Displacement of one body point: the measured / computed crush (as in computeDisplacements) plus folds of the sheet
+ * metal and the buckled bonnet or boot lid. The folds are illustrative: they are bounded by FOLD_MAX and do not change
+ * the depth of the damage.
+ */
+export function crushAtPoint(field: CrushField, x: number, y: number, z: number, height: number, out: [number, number, number]): boolean {
+  out[0] = out[1] = out[2] = 0;
+  const o = field.outward;
+  const s = -x * o.y + y * o.x;
+  // the element profile of the detailed model ends abruptly: the panels within 20 cm of its ends are pulled along
+  let C = crushDepthAt(field, s);
+  for (let k = 1; field.profile && k <= 5; k++) {
+    const w = (1 - k / 6) ** 1.5;
+    C = Math.max(C, w * crushDepthAt(field, s - 0.04 * k), w * crushDepthAt(field, s + 0.04 * k));
+  }
+  if (C <= 0) return false;
+  const d = field.offset - (x * o.x + y * o.y);
+  const D = Math.max(0.5 * C, 0.15);
+  const reach = C + D + 0.3;
+  if (d > reach) return false;
+  const vf = verticalFactor(z, height);
+  const amount = C * vf * (1 - smoothstep(0, C + D, d));
+  const dirIn = -(field.dir.x * o.x + field.dir.y * o.y);
+  const k = amount / dirIn;
+  const env = Math.min(1, C / 0.12) * (1 - smoothstep(0.45 * reach, reach, d));
+  const A = Math.min(FOLD_MAX, 0.2 * C) * env;
+  // long folds across the push direction, broken up by finer creases
+  const f1 = ridge((d * 5.5) + 0.35 * vnoise(x * 3, y * 3, z * 3), s * 1.7, z * 2.6);
+  const f2 = ridge(x * 13 + 7, y * 13, z * 12);
+  const f3 = vnoise(x * 5 + 31, y * 5, z * 5);
+  const n = A * (0.55 * f1 + 0.25 * f2 - 0.2);
+  out[0] = field.dir.x * k - o.x * Math.max(0, -n) + o.x * Math.max(0, n) * 0.5;
+  out[1] = field.dir.y * k - o.y * Math.max(0, -n) + o.y * Math.max(0, n) * 0.5;
+  out[2] = -0.04 * amount * (z / height) + A * (0.7 * f3 + 0.35 * f2);
+  // bonnet / boot lid folds upwards behind the crushed zone
+  if ((field.face === 'front' || field.face === 'rear') && z > 0.5 * height && z < 0.8 * height) {
+    const t = (d - C - 0.22) / 0.2;
+    out[2] += Math.min(0.14, 0.4 * C) * Math.exp(-t * t) * smoothstep(0.5 * height, 0.56 * height, z) * (1 - smoothstep(0.72 * height, 0.8 * height, z)) * (0.75 + 0.35 * vnoise(s * 2.2, 3, 5));
+  }
+  return true;
+}
+
+/** Final displacement and normals of a surface under the crush field; null when the surface is untouched. */
+export function crushSurface(field: CrushField, pos: Float32Array, nrm: Float32Array, height: number, rigid = 0): { delta: Float32Array; normal: Float32Array } | null {
+  const n = pos.length / 3;
+  const delta = new Float32Array(pos.length);
+  const normal = Float32Array.from(nrm);
+  const a: [number, number, number] = [0, 0, 0];
+  const b: [number, number, number] = [0, 0, 0];
+  const c: [number, number, number] = [0, 0, 0];
+  const e = 0.012;
+  let any = false;
+  for (let i = 0; i < n; i++) {
+    const [x, y, z] = [pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]];
+    if (!crushAtPoint(field, x, y, z, height, a)) continue;
+    any = true;
+    delta.set(a, 3 * i);
+    // the normal follows the deformed tangent plane
+    const [nx, ny, nz] = [nrm[3 * i], nrm[3 * i + 1], nrm[3 * i + 2]];
+    let tx: number;
+    let ty: number;
+    let tz: number;
+    if (Math.abs(nz) < 0.9) {
+      const l = Math.hypot(nx, ny) || 1;
+      [tx, ty, tz] = [-ny / l, nx / l, 0];
+    } else {
+      const l = Math.hypot(nx, nz) || 1;
+      [tx, ty, tz] = [nz / l, 0, -nx / l];
+    }
+    const [ux, uy, uz] = [ny * tz - nz * ty, nz * tx - nx * tz, nx * ty - ny * tx];
+    crushAtPoint(field, x + e * tx, y + e * ty, z + e * tz, height, b);
+    crushAtPoint(field, x + e * ux, y + e * uy, z + e * uz, height, c);
+    const p = [e * tx + b[0] - a[0], e * ty + b[1] - a[1], e * tz + b[2] - a[2]];
+    const q = [e * ux + c[0] - a[0], e * uy + c[1] - a[1], e * uz + c[2] - a[2]];
+    const m = [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
+    const l = Math.hypot(m[0], m[1], m[2]);
+    if (l > 1e-9) normal.set([m[0] / l, m[1] / l, m[2] / l], 3 * i);
+  }
+  // number plates: each block of `rigid` vertices moves as one, resting on the outermost point of the bent panel
+  for (let k = 0; rigid && k < n; k += rigid) {
+    let m = 0;
+    for (let i = k; i < k + rigid; i++) if (delta[3 * i] * field.outward.x + delta[3 * i + 1] * field.outward.y > delta[3 * (k + m)] * field.outward.x + delta[3 * (k + m) + 1] * field.outward.y) m = i - k;
+    const q = [0, 1, 2].map((c) => delta[3 * (k + m) + c]);
+    for (let i = k; i < k + rigid; i++) {
+      delta.set(q, 3 * i);
+      normal.set(nrm.subarray(3 * i, 3 * i + 3), 3 * i);
+    }
+  }
+  return any ? { delta, normal } : null;
+}
+
+/**
+ * Glass and lamps do not bend, they break: connected pieces (a window, a lens) whose displacement exceeds `limit`
+ * disappear. Returns the index buffer without them, and the pieces kept / broken by centroid test.
+ */
+export function shatter(pos: Float32Array, index: ArrayLike<number>, delta: Float32Array, limit: number, keep?: (cx: number, cy: number, cz: number) => boolean): { index: number[]; broken: number; laminated: number[] } {
+  const n = pos.length / 3;
+  const up = Int32Array.from({ length: n }, (_, i) => i);
+  const find = (i: number) => {
+    while (up[i] !== i) i = up[i] = up[up[i]];
+    return i;
+  };
+  for (let t = 0; t < index.length; t += 3) {
+    const a = find(index[t]);
+    up[find(index[t + 1])] = a;
+    up[find(index[t + 2])] = a;
+  }
+  const mx = new Float32Array(n);
+  const sum = new Float32Array(4 * n);
+  for (let i = 0; i < n; i++) {
+    const r = find(i);
+    mx[r] = Math.max(mx[r], Math.hypot(delta[3 * i], delta[3 * i + 1], delta[3 * i + 2]));
+    for (let c = 0; c < 3; c++) sum[4 * r + c] += pos[3 * i + c];
+    sum[4 * r + 3]++;
+  }
+  const out: number[] = [];
+  const laminated: number[] = [];
+  let broken = 0;
+  for (let t = 0; t < index.length; t += 3) {
+    const r = find(index[t]);
+    const tri = [index[t], index[t + 1], index[t + 2]];
+    if (mx[r] <= limit) out.push(...tri);
+    else if (keep?.(sum[4 * r] / sum[4 * r + 3], sum[4 * r + 1] / sum[4 * r + 3], sum[4 * r + 2] / sum[4 * r + 3])) {
+      out.push(...tri);
+      laminated.push(...tri);
+    } else broken++;
+  }
+  return { index: out, broken, laminated };
+}

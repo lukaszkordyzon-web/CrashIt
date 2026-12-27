@@ -1,0 +1,89 @@
+import { useFrame, useThree } from '@react-three/fiber';
+import { cogToRear } from '@crashit/physics-core';
+import { useEffect, useRef } from 'react';
+import * as THREE from 'three';
+import { posesAt } from '../playback';
+import { getActive, useApp } from '../store';
+import { carBody } from './carBody';
+import { type CameraMode, useView3D } from './viewState';
+
+/** Camera positions other than the free orbit: from above, behind a car, from the driver's seat. */
+export function CameraRig({ home, distance }: { home: THREE.Vector3; distance: number }) {
+  const mode = useView3D((s) => s.camera);
+  const { camera, controls } = useThree();
+  const cam = camera as THREE.PerspectiveCamera;
+  const first = useRef(true);
+  const jump = useRef(true);
+  // handle for screenshots and tests
+  useEffect(() => void ((window as unknown as { __crashitCamera: unknown }).__crashitCamera = { camera, controls }), [camera, controls]);
+  useEffect(() => {
+    jump.current = true;
+    const orbit = controls as unknown as { target: THREE.Vector3; update(): void } | null;
+    cam.fov = mode.startsWith('driver') ? 62 : mode.startsWith('chase') ? 42 : 34;
+    cam.updateProjectionMatrix();
+    if (first.current) {
+      first.current = false;
+      if (mode === 'orbit') return;
+    }
+    if (mode === 'orbit') cam.position.set(home.x - 0.62 * distance, home.y - 0.8 * distance, 0.27 * distance + 0.4);
+    if (mode === 'top') cam.position.set(home.x, home.y - 0.01, distance * 2.1);
+    if (mode === 'orbit' || mode === 'top') {
+      orbit?.target.copy(home);
+      orbit?.update();
+    }
+  }, [mode, cam, controls, home.x, home.y, distance]); // eslint-disable-line react-hooks/exhaustive-deps
+  useFrame((_, dt) => {
+    if (mode === 'orbit' || mode === 'top') return;
+    const i = Number(mode.slice(-1));
+    const act = getActive();
+    const st = useApp.getState();
+    const pose = act ? posesAt(act.scenario, act.outcome, st.time)[i] : st.caseData.vehicles[i]?.rest;
+    if (!pose) return;
+    const [c, s] = [Math.cos(pose.psi), Math.sin(pose.psi)];
+    const to = (x: number, y: number, z: number) => new THREE.Vector3(pose.x + c * x - s * y, pose.y + s * x + c * y, z);
+    if (mode.startsWith('driver')) {
+      if (!act) return;
+      const e = carBody(act.scenario.vehicles[i]).eye;
+      cam.position.copy(to(e.x, e.y, e.z));
+      cam.lookAt(to(e.x + 12, e.y - 0.3, e.z - 0.9));
+      return;
+    }
+    const back = act ? cogToRear(act.scenario.vehicles[i]) : 2;
+    const want = to(-back - 5.2, 1.4, 2.1);
+    if (jump.current) cam.position.copy(want);
+    else cam.position.lerp(want, 1 - Math.exp(-dt * 5));
+    jump.current = false;
+    cam.lookAt(to(2.5, 0, 0.7));
+  });
+  return null;
+}
+
+const VIEWS: Array<[CameraMode, string, string]> = [
+  ['orbit', 'Swobodna', 'obracaj, przesuwaj i przybliżaj myszą'],
+  ['top', 'Z góry', 'widok z góry'],
+  ['chase0', 'Za P1', 'kamera jedzie za pojazdem 1'],
+  ['chase1', 'Za P2', 'kamera jedzie za pojazdem 2'],
+  ['driver0', 'Kierowca P1', 'widok z miejsca kierowcy pojazdu 1 (orientacyjny)'],
+  ['driver1', 'Kierowca P2', 'widok z miejsca kierowcy pojazdu 2 (orientacyjny)'],
+];
+
+export function ViewControls({ replay }: { replay: boolean }) {
+  const { camera, setCamera, quality, setQuality } = useView3D();
+  useEffect(() => {
+    if (!replay && camera !== 'orbit' && camera !== 'top') setCamera('orbit');
+  }, [replay, camera, setCamera]);
+  return (
+    <div className="view3d-bar" data-testid="view3d-bar">
+      <div role="group" aria-label="kamera">
+        {VIEWS.filter(([k]) => replay || k === 'orbit' || k === 'top').map(([k, l, t]) => (
+          <button key={k} className={camera === k ? 'on' : ''} title={t} onClick={() => setCamera(k)} data-testid={`cam-${k}`}>
+            {l}
+          </button>
+        ))}
+      </div>
+      <button className={quality === 'high' ? 'on' : ''} title="Pełna jakość obrazu; wyłącz, jeśli obraz się zacina" onClick={() => setQuality(quality === 'high' ? 'eco' : 'high')} data-testid="quality3d">
+        {quality === 'high' ? 'Jakość: pełna' : 'Jakość: szybka'}
+      </button>
+    </div>
+  );
+}
