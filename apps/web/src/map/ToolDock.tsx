@@ -247,13 +247,13 @@ function CrashTools() {
   return (
     <div className="dock-wrap">
       {pathDraw !== null && (
-        <Options hint={free ? `Klikaj kolejne punkty toru P${car + 1}. Kliknij ostatni jeszcze raz albo „Gotowe”, żeby skończyć.` : `Klikaj punkty drogi P${car + 1}, od miejsca skąd jechał. Zakończ kliknięciem w miejsce zderzenia.`}>
+        <Options hint={free ? `Klikaj punkty toru P${car + 1}` : `Klikaj punkty drogi P${car + 1}, od miejsca skąd jechał. Zakończ kliknięciem w miejsce zderzenia.`}>
           {drawn > 0 && (
             <div className="row wrap">
               <button onClick={() => updateCase((c) => void c.vehicles[car].path!.pop())} data-testid="path-undo">
                 Cofnij punkt
               </button>
-              <button onClick={() => updateCase((c) => void (c.vehicles[car].path = []))}>Zacznij od nowa</button>
+              <button onClick={() => updateCase((c) => void (c.vehicles[car].path = []))}>Od nowa</button>
             </div>
           )}
         </Options>

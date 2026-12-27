@@ -286,6 +286,8 @@ export function Scene3D() {
       if (free) {
         // before a free run the cars wait at the start of their paths
         const [a, b] = cv.path ?? [];
+        // no path yet: the car stands where it was put on the map
+        if (v && !b && cv.rest) return { v, field: null, staticPose: cv.rest, paint: paintOf(cv.paint, i), model3d: cv.model3d };
         return v && a && b ? { v, field: null, staticPose: { x: a.x, y: a.y, psi: Math.atan2(b.y - a.y, b.x - a.x) }, paint: paintOf(cv.paint, i), model3d: cv.model3d } : null;
       }
       if (!v || !cv.rest) return null;

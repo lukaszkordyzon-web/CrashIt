@@ -44,6 +44,16 @@ dwóch brył sztywnych zderzenie jest liczone **w czasie** (krok 0,4 ms) od pier
   uszkodzenia kół z rzeczywistego zgniotu przy kole; w odtworzeniu auta wchodzą w siebie i zgniatają się w trakcie kontaktu;
 - koszt: ~5 ms na zderzenie (całość symulacji ok. 2× dłużej niż model impulsowy).
 
+- **obraz zgniecenia** (`ui-3d/sheet.ts`): panele zaginają się i pękają na szwach, ale nie rozciągają się (granica wydłużenia
+  blachy), części twarde (silnik, lampy, lusterka, fotele) przesuwają się jako bryły; pod poszyciem jest typowa konstrukcja
+  auta (`ui-3d/carStructure.ts`: klatka, podłużnice, pas przedni, silnik, chłodnica, zawieszenie, wydech), widoczna przez
+  rozdarcia i w widoku „Konstrukcja”. To ilustracja: obliczenia korzystają tylko z modelu opisanego wyżej.
+
+### Jazda swobodna
+
+Bez solwera i bez miejsca zderzenia: każde auto jedzie po narysowanym torze z ustawioną prędkością, a kontakt wynika
+z ruchu. Tory poprawia się na mapie (przeciągnięcie punktu, plus na linii dodaje punkt, kliknięcie punktu pozwala go usunąć).
+
 ### Fizyka ruchu po zderzeniu
 
 - opony: liniowa sztywność znoszenia + koło Kamma, tryby toczenia / hamowania (ABS) / blokady;

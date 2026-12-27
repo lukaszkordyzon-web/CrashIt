@@ -508,8 +508,7 @@ ul.parts li b { font-weight: 600; }
   .wizard { height: auto; }
   .wizard-nav { position: sticky; bottom: 0; background: var(--surface-1); z-index: 3; border-radius: 0 0 18px 18px; }
   .map-hint { top: 64px; max-width: calc(100% - 130px); padding: 8px 13px; }
-  .dock-wrap { bottom: 8px; max-width: calc(100% - 12px); }
-  .dock { width: 100%; }
+  .dock-wrap { left: 6px; right: 6px; bottom: 8px; max-width: none; transform: none; }
   .tool span { font-size: 11px; }
   .view3d-bar { left: 12px; top: 64px; flex-wrap: wrap; justify-content: flex-start; }
   .view3d-bar > .push { margin-left: 0; }

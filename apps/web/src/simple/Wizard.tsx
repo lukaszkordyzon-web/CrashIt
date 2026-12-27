@@ -149,7 +149,7 @@ const goTo = (m: Missing) => {
 /** Panel of the current stage: the essentials on top, everything optional folded below. */
 export function Wizard() {
   const { step, setStep, caseData, setAutoSolve } = useStill();
-  const { car, setCar } = useUi();
+  const { car, setCar, pathDraw, setPathDraw } = useUi();
   const mode = useUi((s) => s.simMode);
   const idx = STEPS.findIndex((s) => s.id === step);
   const cur = { ...STEPS[idx], ...(mode === 'free' ? FREE_TEXT[step] : {}) };
@@ -164,7 +164,8 @@ export function Wizard() {
       car === 0 && here.some((m) => m.car === 1)
         ? { label: 'Dalej: drugie auto', go: () => setCar(1) }
         : { label: mode === 'free' ? 'Dalej: tory jazdy' : 'Dalej: zderzenie', go: () => setStep('crash') };
-  else if (step === 'crash' && mode === 'free') next = missing.length ? { label: missing[0].text[0].toUpperCase() + missing[0].text.slice(1), go: () => goTo(missing[0]) } : { label: 'Dalej: prędkości i start', go: () => setStep('result') };
+  else if (step === 'crash' && pathDraw !== null) next = { label: 'Gotowe', go: () => setPathDraw(null) };
+  else if (step === 'crash' && mode === 'free') next = missing.length ? { label: missing[0].text[0].toUpperCase() + missing[0].text.slice(1), go: () => (goTo(missing[0]), missing[0].step === 'crash' && setPathDraw(missing[0].car!)) } : { label: 'Dalej: prędkości i start', go: () => setStep('result') };
   else if (step === 'crash')
     next = missing.length
       ? { label: here.length ? 'Zobacz, czego brakuje' : 'Uzupełnij auta', go: () => (here.length ? setStep('result') : goTo(missing[0])) }
