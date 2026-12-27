@@ -32,7 +32,7 @@ export function PhotoGround({ site, src, centre, z, wet, high }: { site: Site; s
   );
 }
 
-function PhotoTile({ t, z, lift, wet }: { t: TileRect; z: Z; lift: number; wet: boolean }) {
+export function PhotoTile({ t, z, lift, wet }: { t: TileRect; z: Z; lift: number; wet: boolean }) {
   const { gl, invalidate } = useThree();
   const [map, setMap] = useState<THREE.Texture | null>(null);
   useEffect(() => {

@@ -516,3 +516,7 @@ ul.parts li b { font-weight: 600; }
   .menu .pop { right: -100px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+.scene-guard { position: absolute; inset: 0; }
+.scene-error { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px; padding: 72px 24px 24px; text-align: center; }
+.scene-error p { max-width: 46ch; margin: 0; }

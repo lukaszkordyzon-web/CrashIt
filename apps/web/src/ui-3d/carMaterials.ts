@@ -65,6 +65,7 @@ function make() {
     privacy: P({ color: '#050707', roughness: 0.02, transparent: true, opacity: 0.8, envMapIntensity: 1.5, side: DS, depthWrite: false }),
     dark: P({ color: '#0a0a0b', roughness: 0.95, side: DS, envMapIntensity: 0.4 }),
     chrome: P({ color: '#d9dde1', metalness: 1, roughness: 0.14, side: DS }),
+    satin: P({ color: '#9da2a7', metalness: 0.85, roughness: 0.38, side: DS }),
     lampBase: P({ color: '#3c4146', metalness: 0.9, roughness: 0.3, side: DS }),
     lens: P({ color: '#ffffff', roughness: 0.02, transparent: true, opacity: 0.13, envMapIntensity: 1.6, side: THREE.FrontSide, depthWrite: false }),
     projector: P({ color: '#8fa3b5', roughness: 0.03, metalness: 0.2, clearcoat: 1 }),
@@ -195,7 +196,7 @@ export const crackMaterial = () =>
   }));
 
 /** Reflections of the sky on polished surfaces are stronger than the ambient light that the same panorama gives. */
-const POLISHED: MatName[] = ['glass', 'privacy', 'lens', 'tailLens', 'gloss', 'chrome', 'mirror'];
+const POLISHED: MatName[] = ['glass', 'privacy', 'lens', 'tailLens', 'gloss', 'chrome', 'satin', 'mirror'];
 export function reflect(scene: THREE.Scene, paint: THREE.Material): void {
   const env = scene.environment;
   const { m, rim } = carMaterials();

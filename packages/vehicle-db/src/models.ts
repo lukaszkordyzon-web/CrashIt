@@ -33,6 +33,10 @@ export interface VehicleModel {
   drive?: 'FWD' | 'RWD' | 'AWD';
   /** Turning circle, kerb to kerb [m] (manufacturer's figure, when known). */
   turnCircle?: number;
+  /** Front bumper to front axle [m] (default: a typical share for the body type). */
+  frontOverhang?: number;
+  /** Rolling radius of the wheels [m] (default by body type). */
+  wheelRadius?: number;
 }
 
 const m = (
@@ -63,6 +67,7 @@ export const VEHICLES: VehicleModel[] = [
   m('vw-polo-6', 'Volkswagen', 'Polo', 'VI', '2017–', 'hatchback', 4.053, 1.751, 1.461, 2.548, 1100),
   m('vw-golf-7', 'Volkswagen', 'Golf', 'VII', '2012–2019', 'hatchback', 4.255, 1.799, 1.452, 2.637, 1230),
   m('vw-golf-8', 'Volkswagen', 'Golf', 'VIII', '2019–', 'hatchback', 4.284, 1.789, 1.456, 2.636, 1280),
+  m('vw-passat-b8', 'Volkswagen', 'Passat', 'B8', '2014–2022', 'sedan', 4.767, 1.832, 1.456, 2.791, 1430),
   m('vw-passat-b8-variant', 'Volkswagen', 'Passat Variant', 'B8', '2014–2023', 'kombi', 4.767, 1.832, 1.477, 2.791, 1450),
   m('vw-tiguan-2', 'Volkswagen', 'Tiguan', 'II', '2016–2024', 'suv', 4.486, 1.839, 1.673, 2.681, 1500),
   m('vw-t6', 'Volkswagen', 'Transporter', 'T6', '2015–', 'van', 4.904, 1.904, 1.99, 3.0, 1900),
@@ -86,7 +91,14 @@ export const VEHICLES: VehicleModel[] = [
   m('fiat-500', 'Fiat', '500', '312', '2007–2024', 'city', 3.571, 1.627, 1.488, 2.3, 940),
   m('fiat-panda-3', 'Fiat', 'Panda', 'III', '2012–', 'city', 3.653, 1.643, 1.551, 2.3, 950),
   m('bmw-3-g20', 'BMW', 'Seria 3', 'G20', '2018–', 'sedan', 4.709, 1.827, 1.442, 2.851, 1500, 'RWD'),
+  m('bmw-x3-g01', 'BMW', 'X3', 'G01', '2017–2024', 'suv', 4.708, 1.891, 1.676, 2.864, 1750, 'AWD'),
+  m('bmw-x5-g05', 'BMW', 'X5', 'G05', '2018–', 'suv', 4.922, 2.004, 1.745, 2.975, 2110, 'AWD'),
   m('audi-a4-b9', 'Audi', 'A4', 'B9', '2015–', 'sedan', 4.762, 1.842, 1.428, 2.82, 1450),
+  m('audi-a4-b9-avant', 'Audi', 'A4 Avant', 'B9', '2015–', 'kombi', 4.762, 1.842, 1.435, 2.82, 1500),
+  m('audi-a6-c8', 'Audi', 'A6', 'C8', '2018–2025', 'sedan', 4.939, 1.886, 1.457, 2.924, 1640),
+  m('audi-a6-c8-avant', 'Audi', 'A6 Avant', 'C8', '2018–2025', 'kombi', 4.939, 1.886, 1.467, 2.924, 1690),
+  m('audi-q3-f3', 'Audi', 'Q3', 'II (F3)', '2018–2025', 'suv', 4.484, 1.849, 1.616, 2.68, 1450),
+  m('audi-q5-fy', 'Audi', 'Q5', 'II (FY)', '2017–2024', 'suv', 4.663, 1.893, 1.659, 2.819, 1745, 'AWD'),
   m('mercedes-c-w205', 'Mercedes-Benz', 'Klasa C', 'W205', '2014–2021', 'sedan', 4.686, 1.81, 1.442, 2.84, 1500, 'RWD'),
   m('tesla-model-3', 'Tesla', 'Model 3', '—', '2017–', 'sedan', 4.694, 1.849, 1.443, 2.875, 1750, 'RWD'),
   // Generic classes (when the exact model is unknown).
@@ -111,5 +123,26 @@ const TURN: Record<string, number> = {
   'fiat-500': 9.3,
   'fiat-panda-3': 9.3,
   'tesla-model-3': 11.6,
+  'vw-passat-b8': 11.7,
+  'vw-passat-b8-variant': 11.7,
+  'audi-a6-c8': 12.1,
+  'audi-a6-c8-avant': 12.1,
+  'audi-q3-f3': 11.8,
+  'audi-q5-fy': 11.7,
+  'bmw-x3-g01': 12,
+  'bmw-x5-g05': 12.6,
 };
-for (const v of VEHICLES) if (TURN[v.id]) v.turnCircle = TURN[v.id];
+/** Front overhang and wheel radius [m] where the typical value for the body type is off (overhang of the Audis and the Tucson: estimate). */
+const SHAPE: Record<string, [number, number?]> = {
+  'hyundai-tucson-4': [0.9],
+  'audi-a6-c8': [0.92, 0.335],
+  'audi-a6-c8-avant': [0.92, 0.335],
+  'audi-q3-f3': [0.9, 0.345],
+  'audi-q5-fy': [0.89, 0.36],
+  'bmw-x3-g01': [0.856, 0.36],
+  'bmw-x5-g05': [0.874, 0.38],
+};
+for (const v of VEHICLES) {
+  if (TURN[v.id]) v.turnCircle = TURN[v.id];
+  if (SHAPE[v.id]) [v.frontOverhang, v.wheelRadius] = SHAPE[v.id];
+}

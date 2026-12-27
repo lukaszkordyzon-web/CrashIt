@@ -162,7 +162,7 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
   const lampsHit = parts.some((p) => p.mat === 'beam' && p.brokenIndex);
   const last = useRef<{ p: number; parts: Part[] | null }>({ p: -1, parts: null });
   const hc = cogHeightOf(spec.v);
-  const wg = wheelGeometry(body3d.wheels[0].r, body3d.wheelStyle);
+  const wg = wheelGeometry(body3d.wheels[0].r, body3d.wheelStyle, body3d.lowProfile);
 
   useFrame(({ scene }) => {
     reflect(scene, paint);

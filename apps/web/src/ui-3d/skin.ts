@@ -139,13 +139,15 @@ export class Mesh3 {
   /** Cut every triangle accepted by `use` along d = 0 (so afterwards no triangle straddles the curve). */
   split(d: Field, use?: (tag: number, x: number, y: number, z: number) => boolean): void {
     const n = this.pos.length / 3;
-    const val = new Float64Array(n).fill(NaN);
+    const val = new Map<number, number>();
     const at = (i: number) => {
-      if (Number.isNaN(val[i])) {
-        const q = d(this.pos[3 * i], this.pos[3 * i + 1], this.pos[3 * i + 2]);
-        val[i] = Math.abs(q) < 2e-4 ? 0 : q;
+      let q = val.get(i);
+      if (q === undefined) {
+        q = d(this.pos[3 * i], this.pos[3 * i + 1], this.pos[3 * i + 2]);
+        if (Math.abs(q) < 2e-4) q = 0;
+        val.set(i, q);
       }
-      return val[i];
+      return q;
     };
     const mid = new Map<number, number>();
     const cut = (a: number, b: number) => {
@@ -160,25 +162,21 @@ export class Mesh3 {
       }
       return m;
     };
-    const out: Mesh3['tris'] = [];
-    for (const t of this.tris) {
-      const [a, b, c, tag] = t;
-      if (use && !use(tag, this.pos[3 * a], this.pos[3 * a + 1], this.pos[3 * a + 2])) {
-        out.push(t);
-        continue;
-      }
+    const { tris, pos } = this;
+    // the first piece replaces the triangle, the others are appended (they need no second look)
+    for (let i = 0, count = tris.length; i < count; i++) {
+      const [a, b, c, tag] = tris[i];
+      if (use && !use(tag, pos[3 * a], pos[3 * a + 1], pos[3 * a + 2])) continue;
       const [da, db, dc] = [at(a), at(b), at(c)];
-      if ((da >= 0 && db >= 0 && dc >= 0) || (da <= 0 && db <= 0 && dc <= 0)) {
-        out.push(t);
-        continue;
-      }
+      if ((da >= 0 && db >= 0 && dc >= 0) || (da <= 0 && db <= 0 && dc <= 0)) continue;
       const v = [a, b, c];
       const s = [Math.sign(da), Math.sign(db), Math.sign(dc)];
       const z = s.indexOf(0);
       if (z >= 0) {
         const [p, q, r] = [v[z], v[(z + 1) % 3], v[(z + 2) % 3]];
         const m = cut(q, r);
-        out.push([p, q, m, tag], [p, m, r, tag]);
+        tris[i] = [p, q, m, tag];
+        tris.push([p, m, r, tag]);
         continue;
       }
       // the vertex alone on its side
@@ -186,9 +184,23 @@ export class Mesh3 {
       const [p, q, r] = [v[o], v[(o + 1) % 3], v[(o + 2) % 3]];
       const m1 = cut(p, q);
       const m2 = cut(p, r);
-      out.push([p, m1, m2, tag], [m1, q, r, tag], [m1, r, m2, tag]);
+      tris[i] = [p, m1, m2, tag];
+      tris.push([m1, q, r, tag], [m1, r, m2, tag]);
     }
-    this.tris = out;
+  }
+
+  /** Run `work` on the triangles with a vertex in the given range of x only: many cuts in one place stay cheap. */
+  within(x0: number, x1: number, work: () => void): void {
+    const rest: Mesh3['tris'] = [];
+    const part: Mesh3['tris'] = [];
+    for (const t of this.tris) {
+      const x = this.pos[3 * t[0]];
+      (x > x0 && x < x1 ? part : rest).push(t);
+    }
+    this.tris = part;
+    work();
+    for (const t of this.tris) rest.push(t);
+    this.tris = rest;
   }
 
   /** Retag triangles whose centroid satisfies the test. */

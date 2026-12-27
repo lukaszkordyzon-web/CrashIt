@@ -1,4 +1,5 @@
 import { cogToFront, cogToRear, type VehicleParams } from '@crashit/physics-core';
+import { type Look, LOOKS } from './carLook';
 import { Curve, type Field, smax } from './skin';
 
 /**
@@ -44,6 +45,16 @@ export interface Design {
   Xd: number;
   /** Rear screen lies in the upright tailgate (hatch, estate, SUV) rather than in the sloping top. */
   upright: boolean;
+  /** Styling of the particular model, if known. */
+  look?: Look;
+  /** X of the front / rear face on the centre line. */
+  faceF: (z: number) => number;
+  faceR: (z: number) => number;
+  /** Signed distance above each side crease (NaN outside its length). */
+  creases: Array<(X: number, z: number) => number>;
+  slant: number;
+  kink: number;
+  hasQuarter: boolean;
   /** Seeded choice 0..n−1 for styling variants. */
   pick: (n: number, salt: number) => number;
 }
@@ -54,8 +65,16 @@ const hash = (s: string) => {
   return h >>> 0;
 };
 
+const lineAt = (p: Array<[number, number]>, X: number) => {
+  let k = 0;
+  while (k < p.length - 2 && X > p[k + 1][0]) k++;
+  return p[k][1] + ((p[k + 1][1] - p[k][1]) * (X - p[k][0])) / (p[k + 1][0] - p[k][0]);
+};
+
 export function designOf(v: VehicleParams): Design {
   const style = (['city', 'hatchback', 'liftback', 'sedan', 'kombi', 'suv', 'van'].includes(v.bodyType ?? '') ? v.bodyType : 'hatchback') as Style;
+  const look = LOOKS[v.modelId ?? ''];
+  const sil = look?.sil ?? {};
   const L = v.length;
   const H = v.height;
   const hw = v.width / 2;
@@ -85,14 +104,16 @@ export function designOf(v: VehicleParams): Design {
     deck = [0.03, h(0.56)];
     nose = [[L - 0.06, h(0.45)], [L - 0.2, h(0.505)]];
   } else {
-    const hoodN = suv ? 0.565 : 0.53;
-    const hoodC = suv ? 0.655 : style === 'city' ? 0.66 : 0.675;
-    const cx = style === 'city' ? 0.2 : style === 'sedan' || style === 'liftback' ? 0.36 : 0.3;
+    const hoodN = sil.hoodN ?? (suv ? 0.565 : 0.53);
+    const hoodC = sil.hoodC ?? (suv ? 0.655 : style === 'city' ? 0.66 : 0.675);
+    const cx = sil.cowl ?? (style === 'city' ? 0.2 : style === 'sedan' || style === 'liftback' ? 0.36 : 0.3);
     cowl = [Xf - cx, h(hoodC)];
-    header = [Xf - cx - (style === 'city' ? 0.68 : suv ? 0.72 : 0.8), h(0.945)];
+    header = [Xf - cx - (sil.screen ?? (style === 'city' ? 0.68 : suv ? 0.72 : 0.8)), h(look ? 0.955 : 0.945)];
     const xp = (header[0] + Xr) / 2 + 0.12;
-    roof = [[header[0] - 0.22, h(0.982)], [xp + 0.2, h(0.998)], [xp - 0.2, h(0.998)]];
-    nose = [[L - 0.1, h(hoodN)], [L - Lf * 0.42, h(hoodN + 0.065)], [Xf + 0.05, h(hoodC - 0.045)]];
+    roof = [[header[0] - 0.22, h(look ? 0.988 : 0.982)], [xp + 0.2, h(0.998)], [xp - 0.2, h(0.998)]];
+    nose = look
+      ? [[L - 0.05, h(hoodN + 0.012)], [L - Lf * 0.45, h(hoodN + 0.062)], [Xf + 0.05, h(hoodC - 0.03)]]
+      : [[L - 0.1, h(hoodN)], [L - Lf * 0.42, h(hoodN + 0.065)], [Xf + 0.05, h(hoodC - 0.045)]];
     if (style === 'sedan') {
       roofEnd = [Xr + 0.22, h(0.945)];
       deck = [Math.max(0.5, Xr - 0.42), h(0.74)];
@@ -111,12 +132,14 @@ export function designOf(v: VehicleParams): Design {
       roofEnd = [style === 'city' ? 0.26 : 0.34, h(0.93)];
       deck = [0.13, h(0.675)];
     }
+    if (sil.roofEnd) roofEnd = [sil.roofEnd[0], h(sil.roofEnd[1])];
+    if (sil.deck) deck = [sil.deck[0], h(sil.deck[1])];
   }
   const topPts: Array<[number, number]> = [];
   if (upright) topPts.push([-0.3, roofEnd[1] - 0.05], roofEnd);
   else topPts.push([-0.2, deck[1] - 0.035], [0.04, deck[1] - 0.005], deck, roofEnd);
   topPts.push(...roof, header, cowl, ...nose);
-  topPts.push([L + 0.3, nose[0][1] - (van ? 0.35 : 0.22)]);
+  topPts.push([L + 0.3, nose[0][1] - (van ? 0.35 : look ? 0.12 : 0.22)]);
   const T = new Curve(topPts, 0.05, -0.4, L + 0.4);
   // plan curvature of the screens: strong at the windscreen, weaker at the tail
   const bend = new Curve(
@@ -135,7 +158,16 @@ export function designOf(v: VehicleParams): Design {
     L + 0.4,
   );
   const crown = new Curve([[0, 0.05], [Xr, van ? 0.03 : 0.075], [header[0], van ? 0.03 : 0.075], [cowl[0], 0.03], [cowl[0] + 0.3, 0.07], [L, 0.09]], 0.1, -0.4, L + 0.4);
-  const top = (X: number, y: number) => T.at(X + bend.at(X) * y * y) - crown.at(X) * y * y;
+  // bonnet creases, fading out at both ends
+  const hoodLines = look?.hood ?? [];
+  const ridge = (X: number, y: number) => {
+    const t = (X - cowl[0]) / (L - cowl[0]);
+    if (t < 0.02 || t > 0.97) return 0;
+    let s = 0;
+    for (const l of hoodLines) s += l.a * Math.exp(-Math.abs(y - l.y0 - (l.y1 - l.y0) * t) / 0.05);
+    return s * Math.min(1, (t - 0.02) / 0.15, (0.97 - t) / 0.12);
+  };
+  const top = (X: number, y: number) => T.at(X + bend.at(X) * y * y) - crown.at(X) * y * y + (hoodLines.length ? ridge(X, y) : 0);
   const topSlope = (X: number, y: number) => T.slope(X + bend.at(X) * y * y);
 
   // ---- front and rear faces: X as a function of the height
@@ -143,7 +175,9 @@ export function designOf(v: VehicleParams): Design {
   const xF = new Curve(
     van
       ? [[zs - 0.1, L - 0.16], [zs + 0.03, L - 0.05], [zs + 0.12, L - 0.005], [0.52, L], [0.66, L - 0.03], [h(0.42), L - 0.075], [h(0.5), L - 0.17]]
-      : [[zs - 0.1, L - 0.22], [zs + 0.02, L - 0.07], [zs + 0.1, L - 0.01], [h(0.3), L], [h(0.39), L - 0.008], [h(0.47), L - 0.04], [h(suv ? 0.565 : 0.53), L - 0.1], [h(0.62), L - 0.24]],
+      : look
+        ? [[zs - 0.1, L - 0.2], [zs + 0.02, L - 0.05], [zs + 0.1, L - 0.006], [h(0.3), L], [h(0.4), L - 0.004], [h((sil.hoodN ?? 0.53) - 0.04), L - 0.022], [h(sil.hoodN ?? 0.53), L - 0.05], [h(0.64), L - 0.2]]
+        : [[zs - 0.1, L - 0.22], [zs + 0.02, L - 0.07], [zs + 0.1, L - 0.01], [h(0.3), L], [h(0.39), L - 0.008], [h(0.47), L - 0.04], [h(suv ? 0.565 : 0.53), L - 0.1], [h(0.62), L - 0.24]],
     0.018,
     0,
     H + 0.3,
@@ -160,10 +194,10 @@ export function designOf(v: VehicleParams): Design {
   );
 
   // ---- body side
-  const zB0 = van ? h(0.575) : suv ? h(0.635) : style === 'city' ? h(0.62) : h(0.635);
-  const rise = van ? 0 : suv ? 0.05 : 0.065;
+  const zB0 = sil.belt ? h(sil.belt) : van ? h(0.575) : suv ? h(0.635) : style === 'city' ? h(0.62) : h(0.635);
+  const rise = sil.rise ?? (van ? 0 : suv ? 0.05 : 0.065);
   const belt = (X: number) => zB0 + rise * Math.min(1.15, Math.max(-0.4, (cowl[0] - 0.3 - X) / (cowl[0] - 0.3 - Xr)));
-  const tumble = van ? 0.1 : suv ? 0.34 : 0.42;
+  const tumble = sil.tumble ?? (van ? 0.1 : suv ? 0.34 : 0.42);
   const zRef = belt(Xf);
   const sec = new Curve(
     van
@@ -200,21 +234,35 @@ export function designOf(v: VehicleParams): Design {
   // the glasshouse tapers towards the tail
   const waist = new Curve([[0, van ? 0 : -0.05], [Xr, van ? 0 : -0.022], [Xr + 0.9, 0], [L, 0]], 0.12, -0.4, L + 0.4);
   const archR = wr + (suv ? 0.065 : 0.05);
+  const creases = (look?.creases ?? []).map((c) => ({ a: c.a * 1.15, p: c.pts.map(([t, z]): [number, number] => [Xr + t * (Xf - Xr), z]) }));
+  const deep = Math.max(0, ...creases.map((c) => c.a));
+  const crease = (X: number, z: number) => {
+    let s = 0;
+    for (const { a, p } of creases) {
+      const n = p.length - 1;
+      if (X < p[0][0] || X > p[n][0]) continue;
+      const q = z - lineAt(p, X);
+      // sharp edge: a short step above, a long hollow below
+      s = Math.max(s, a * Math.exp(-Math.abs(q) / (q > 0 ? 0.035 : 0.09)) * Math.min(1, (X - p[0][0]) / 0.2, (p[n][0] - X) / 0.2));
+    }
+    return s;
+  };
+  const bulge = sil.haunch ?? (van ? 0 : suv ? 0.016 : 0.02);
   const side = (X: number, z: number) => {
     const t = z - belt(X);
-    let y = hw + plan.at(X) + sec.at(t) + (t > -0.1 ? waist.at(X) * Math.min(1, (t + 0.1) / 0.2) : 0);
+    let y = hw + (deep ? crease(X, z) - deep : 0) + plan.at(X) + sec.at(t) + (t > -0.1 ? waist.at(X) * Math.min(1, (t + 0.1) / 0.2) : 0);
     // muscular haunches round the wheel arches
     for (const w of [Xr, Xf]) {
       const d = Math.hypot(X - w, z - wr);
       if (d < archR + 0.16) {
         const q = (d - archR + 0.01) / 0.17;
-        y += (van ? 0 : suv ? 0.016 : 0.02) * Math.max(0, 1 - Math.max(0, q)) ** 2 * (3 - 2 * Math.max(0, 1 - Math.max(0, q)));
+        y += bulge * Math.max(0, 1 - Math.max(0, q)) ** 2 * (3 - 2 * Math.max(0, 1 - Math.max(0, q)));
       }
     }
     return Math.min(y, hw);
   };
-  const kf = van ? 0.1 : 0.17;
-  const kr = van ? 0.03 : 0.12;
+  const kf = sil.kf ?? (van ? 0.1 : 0.17);
+  const kr = sil.kr ?? (van ? 0.03 : 0.12);
   const f: Field = (X, y, z) => {
     const ay = Math.abs(y);
     const s = topSlope(X, ay);
@@ -231,17 +279,18 @@ export function designOf(v: VehicleParams): Design {
     // upper edge: roof rail ≈ 9 cm radius, bonnet shoulder tighter
     const edge = van ? 0.1 : t > 0.12 ? 0.15 : 0.085;
     let q = smax(fTop, fSide, edge);
-    q = smax(q, fF, van ? 0.16 : 0.13);
+    q = smax(q, fF, van ? 0.16 : look ? 0.075 : 0.13);
     q = smax(q, fR, van ? 0.05 : 0.09);
     return smax(q, fBot, 0.05);
   };
 
   const Xb = van ? Xf - 1.12 : (header[0] + cowl[0]) / 2 - (style === 'city' ? 1.0 : 0.86);
-  const Xc = style === 'city' ? Math.max(0.55, Xr - 0.02) : Math.max(Xr + 0.1, Xb - 0.98);
-  const Xd = style === 'kombi' || suv ? 0.42 : style === 'hatchback' ? Xr - 0.12 : style === 'liftback' ? Xr - 0.12 : Xc;
+  const win = look?.win;
+  const Xc = win?.c !== undefined ? Xr + win.c : style === 'city' ? Math.max(0.55, Xr - 0.02) : Math.max(Xr + 0.1, Xb - 0.98);
+  const Xd = win?.end !== undefined ? Xr + win.end : style === 'kombi' || suv ? 0.42 : style === 'hatchback' ? Xr - 0.12 : style === 'liftback' ? Xr - 0.12 : Xc;
   const seed = hash(v.name.replace(/\s*[12]$/, ''));
   return {
-    style, L, hw, H, Xr, Xf, wr, archR, ht: v.track / 2, clear, f, top, topSlope, shift: (X, y) => X + bend.at(X) * y * y, side, belt, cowl, header, roofEnd, deck, Xb, Xc, Xd, upright,
+    style, L, hw, H, Xr, Xf, wr, archR, ht: v.track / 2, clear, f, top, topSlope, shift: (X, y) => X + bend.at(X) * y * y, side, belt, look, creases: creases.map(({ p }) => (X: number, z: number) => z - lineAt(p, X)), faceF: (z) => xF.at(z), faceR: (z) => xR.at(z), slant: win?.slant ?? (van ? 0 : style === 'sedan' ? 0.5 : style === 'liftback' ? 0.75 : style === 'kombi' || suv ? 0.12 : 0.35), kink: win?.kink ?? 0, hasQuarter: !van && Xd < Xc - 0.15, cowl, header, roofEnd, deck, Xb, Xc, Xd, upright,
     pick: (n, salt) => Math.floor(((Math.imul(seed ^ (salt * 0x9e3779b1), 0x85ebca6b) >>> 0) / 4294967296) * n),
   };
 }

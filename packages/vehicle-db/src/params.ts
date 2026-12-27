@@ -46,7 +46,7 @@ export function toVehicleParams(model: VehicleModel, extraMass = 75, damagedFace
     length: model.length,
     width: model.width,
     height: model.height,
-    frontOverhang: overhangs * frontShareOverhang,
+    frontOverhang: model.frontOverhang ?? overhangs * frontShareOverhang,
     cAlpha: 55_000 + 15 * (mass - 1200),
     // front axle: steering compliance and roll steer lower the effective stiffness (understeer ≈ 2–2.5°/g)
     cAlphaFront: 0.8 * (55_000 + 15 * (mass - 1200)),
@@ -63,7 +63,8 @@ export function toVehicleParams(model: VehicleModel, extraMass = 75, damagedFace
     },
     damageWidth: 1.2,
     bodyType: model.body,
-    wheelRadius: profile.wheelRadius,
+    modelId: model.id,
+    wheelRadius: model.wheelRadius ?? profile.wheelRadius,
   };
 }
 

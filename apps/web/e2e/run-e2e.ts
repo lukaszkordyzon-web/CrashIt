@@ -320,6 +320,7 @@ try {
   await page.locator('input[aria-label=czas]').fill('0.5');
   await page.waitForTimeout(500);
   check(true, '3D view rendered');
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/crash3d.png` });
 
   }
 
@@ -473,6 +474,34 @@ try {
   await page.click('[data-testid=free-run]');
   await page.waitForSelector('[data-testid=free-summary]', { timeout: 30000 });
   check(/nie utrzymał toru/.test(await page.locator('[data-testid=free-summary]').innerText()), 'free run: at 90 km/h P2 cannot hold the bend (tyres / steering at the limit)');
+  }
+  if (part === 'case') {
+    // ---------- 3D when the map tiles do not load / the graphics card gives up ----------
+    const p2 = await browser.newPage({ viewport: { width: 1000, height: 700 } });
+    const crashes: string[] = [];
+    p2.on('pageerror', (e: Error) => crashes.push(e.message));
+    await p2.route(/tile\.openstreetmap|arcgisonline/, (r: any) => r.abort());
+    await p2.goto(`http://localhost:${PORT}`, { waitUntil: 'domcontentloaded' });
+    await p2.click('[data-testid=welcome-new]');
+    await p2.evaluate(() => {
+      const g = (window as any).__crashit.getState();
+      g.updateCase((c: any) => void (c.basemap = 'osm'));
+      g.setView('3d');
+    });
+    await p2.waitForSelector('[data-testid=scene3d] canvas', { timeout: 30_000 });
+    await p2.waitForTimeout(2500);
+    check((await p2.locator('[data-testid=scene3d] canvas').count()) === 1 && crashes.length === 0, '3D view survives map tiles that fail to load');
+    const lose = () =>
+      p2.evaluate(() => (document.querySelector('[data-testid=scene3d] canvas') as HTMLCanvasElement).getContext('webgl2')!.getExtension('WEBGL_lose_context')!.loseContext());
+    await lose();
+    await p2.waitForSelector('[data-testid=scene-error]', { timeout: 5000 });
+    await p2.waitForSelector('[data-testid=scene3d] canvas', { timeout: 20_000 });
+    await p2.waitForTimeout(1500);
+    await lose();
+    await p2.waitForSelector('[data-testid=scene-error]', { timeout: 5000 });
+    await p2.waitForTimeout(1000);
+    check(await p2.locator('[data-testid=scene-error]').isVisible(), 'lost graphics context: one automatic retry, then a message; the rest of the app keeps working');
+    await p2.close();
   }
   check(errors.length === 0, `no console errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
 } finally {

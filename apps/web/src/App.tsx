@@ -19,6 +19,7 @@ import { SolverPanel } from './solver/SolverPanel';
 import { getActive, hasSolution, PRE_IMPACT_T, replayEnd, useActive, useApp } from './store';
 import { useUi } from './store-extra';
 import { Telemetry } from './telemetry/Telemetry';
+import { SceneGuard } from './ui-3d/SceneGuard';
 
 const Scene3D = lazy(() => import('./ui-3d/Scene3D').then((m) => ({ default: m.Scene3D })));
 
@@ -287,9 +288,11 @@ function Views() {
         {view === '2d' ? (
           <MapPlan />
         ) : (
-          <Suspense fallback={<div className="loading">Ładowanie sceny 3D…</div>}>
-            <Scene3D key={mode === 'simple' ? `${app.caseNo}|${solved}` : app.scenario.name} />
-          </Suspense>
+          <SceneGuard>
+            <Suspense fallback={<div className="loading">Ładowanie sceny 3D…</div>}>
+              <Scene3D key={mode === 'simple' ? `${app.caseNo}|${solved}` : app.scenario.name} />
+            </Suspense>
+          </SceneGuard>
         )}
         {mode === 'simple' && view === '2d' && <ToolDock />}
       </div>

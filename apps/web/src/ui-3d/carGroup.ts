@@ -18,7 +18,7 @@ export function carGroup(v: VehicleParams, paint: THREE.Material, plate: THREE.M
     if (p.mat === 'paint') g.add(new THREE.Mesh(p.geom, M.liner));
   }
   for (const w of b.wheels) {
-    const wg = wheelGeometry(w.r, b.wheelStyle);
+    const wg = wheelGeometry(w.r, b.wheelStyle, b.lowProfile);
     const k = new THREE.Group();
     k.position.set(w.x, w.y, w.r);
     if (w.y < 0) k.rotation.z = Math.PI;

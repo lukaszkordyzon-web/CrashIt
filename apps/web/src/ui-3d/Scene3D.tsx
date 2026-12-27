@@ -1,9 +1,9 @@
 import { Line, OrbitControls } from '@react-three/drei';
 import { Bloom, EffectComposer, N8AO, ToneMapping, Vignette } from '@react-three/postprocessing';
-import { Canvas, useFrame, useLoader } from '@react-three/fiber';
+import { Canvas, useFrame } from '@react-three/fiber';
 import { bodyCorners, type Curb, groundHeight, type Obstacle, type Pose, type Scenario, type SimOutcome, type VehicleParams } from '@crashit/physics-core';
 import { ToneMappingMode } from 'postprocessing';
-import { type default as React, Suspense, useMemo, useRef } from 'react';
+import { type default as React, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { EVIDENCE_COLOR, paintOf } from '../colors';
 import { TILE_SOURCES, tilesFor } from '../map/geo';
@@ -22,7 +22,7 @@ import { groundMaterial, tyreMarkTexture } from './ground';
 import { Rain } from './Rain';
 import { RoadObjects3D } from './RoadObjects3D';
 import { Roads3D } from './Roads3D';
-import { PhotoGround, Surroundings3D } from './Surroundings3D';
+import { PhotoGround, PhotoTile, Surroundings3D } from './Surroundings3D';
 import { useView3D } from './viewState';
 
 function Ghost({ pose, v }: { pose: Pose; v: VehicleParams }) {
@@ -228,25 +228,14 @@ function TileGround({ c }: { c: SimpleCase }) {
         <planeGeometry args={[600, 600]} />
         <meshStandardMaterial color="#4b4f55" />
       </mesh>
-      <Suspense fallback={null}>
-        {tiles.map((t) => (
-          <Tile key={t.key} url={t.url} x0={t.x0} x1={t.x1} y0={t.y0} y1={t.y1} />
-        ))}
-      </Suspense>
+      {tiles.map((t) => (
+        <PhotoTile key={t.key} t={t} z={FLAT} lift={0} wet={false} />
+      ))}
     </>
   );
 }
 
-function Tile({ url, x0, x1, y0, y1 }: { url: string; x0: number; x1: number; y0: number; y1: number }) {
-  const tex = useLoader(THREE.TextureLoader, url, (l) => l.setCrossOrigin('anonymous'));
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return (
-    <mesh position={[(x0 + x1) / 2, (y0 + y1) / 2, 0]} receiveShadow>
-      <planeGeometry args={[x1 - x0, y1 - y0]} />
-      <meshStandardMaterial map={tex} roughness={1} />
-    </mesh>
-  );
-}
+const FLAT = () => 0;
 
 /* ----------------------------- scene ----------------------------- */
 

@@ -54,12 +54,13 @@ function spoke(r0: number, r1: number, w0: number, w1: number, face: (r: number)
   return f;
 }
 
-export function wheelGeometry(r: number, style: number): WheelGeometry {
-  const key = `${r.toFixed(3)}|${style}`;
+/** `low`: low-profile tyres on larger rims. */
+export function wheelGeometry(r: number, style: number, low = false): WheelGeometry {
+  const key = `${r.toFixed(3)}|${style}|${low}`;
   const hit = cache.get(key);
   if (hit) return hit;
   const W = TYRE_W / 2;
-  const rr = r * (style === 3 ? 0.62 : 0.695);
+  const rr = r * (style === 3 ? 0.62 : low ? 0.74 : 0.695);
   // tyre: beads, bulged sidewall with a rim protector, rounded shoulder, four circumferential grooves
   const p: Array<[number, number]> = [[rr - 0.004, W - 0.02], [rr + 0.006, W - 0.006], [rr + 0.016, W + 0.001], [rr + 0.022, W - 0.001]];
   const sh = r - 0.016;
@@ -81,12 +82,13 @@ export function wheelGeometry(r: number, style: number): WheelGeometry {
   const rimParts: THREE.BufferGeometry[] = [];
   rimParts.push(strip(lathe([[rr - 0.03, lip - 0.05], [rr - 0.018, lip - 0.012], [rr - 0.012, lip - 0.002], [rr - 0.002, lip + 0.002], [rr + 0.006, lip - 0.002], [rr + 0.004, lip - 0.012]].reverse() as Array<[number, number]>)));
   const face = (q: number) => lip - 0.016 - 0.022 * Math.sin(Math.PI * Math.min(1, Math.max(0, (q - 0.05) / (rr - 0.05)))) ** 0.8;
-  const N = [5, 10, 5, 8][style];
+  const N = [5, 10, 5, 8, 7][style];
   for (let k = 0; k < N; k++) {
     const M = new THREE.Matrix4().makeRotationY((k * 2 * Math.PI) / N);
     if (style === 0) for (const s of [-1, 1]) rimParts.push(spoke(0.045, rr - 0.012, 0.03, 0.021, face, s * 0.052).applyMatrix4(M));
     else if (style === 1) rimParts.push(spoke(0.045, rr - 0.012, 0.024, 0.023, face, 0).applyMatrix4(M));
     else if (style === 2) rimParts.push(spoke(0.045, rr - 0.012, 0.05, 0.085, face, 0).applyMatrix4(M));
+    else if (style === 4) for (const s of [-1, 1]) rimParts.push(spoke(0.045, rr - 0.012, 0.026, 0.016, face, s * 0.036 + 0.02).applyMatrix4(M));
     else rimParts.push(spoke(0.06, rr - 0.012, 0.055, 0.085, face, 0).applyMatrix4(M));
   }
   // hub with cap and wheel bolts

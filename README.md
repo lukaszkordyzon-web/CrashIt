@@ -72,7 +72,7 @@ dwóch brył sztywnych zderzenie jest liczone **w czasie** (krok 0,4 ms) od pier
 W 3D nadwozie pracuje na zawieszeniu (nurkowanie przy hamowaniu, przechył w zakręcie, kołysanie po uderzeniu,
 uniesienie na krawężniku), koła podążają za nawierzchnią.
 
-Nadwozia w 3D są generowane z wymiarów pojazdu i typu nadwozia (nie odwzorowują konkretnej marki): szyby, wnętrze,
+Nadwozia w 3D są generowane z wymiarów pojazdu i typu nadwozia. Golf VII/VIII, Octavia III/IV, Yaris IV, Tucson IV, Passat B8, Audi A4 B9, A6 C8, Q3, Q5, BMW X3 G01 i X5 G05 mają własny opis stylistyki (`ui-3d/carLook.ts`: lampy, światła dzienne, grill, linia okien, przetłoczenia) — to przybliżenie bez znaków firmowych, bez wpływu na obliczenia; pozostałe modele mają wygląd ogólny dla typu: szyby, wnętrze,
 lampy, felgi, szczeliny drzwi. Zgniot z obliczeń wgniata blachę, tłucze szyby i lampy; pofałdowanie blachy, pęknięcia
 szyby i rozrzut odłamków są ilustracją, nie wynikiem obliczeń ani dowodem. Kamera: swobodna, z góry, za pojazdem i z miejsca kierowcy
 (orientacyjna). Przełącznik „Jakość” odciąża słabsze karty graficzne; na telefonach domyślnie działa tryb szybki.
