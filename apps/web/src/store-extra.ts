@@ -1,5 +1,6 @@
 import type { ObstacleKind } from '@crashit/physics-core';
 import { create } from 'zustand';
+import type { OverlayKind } from './map/geoportal';
 import type { RoadKind } from './simple/roads';
 import type { SkidMark } from './simple/case';
 
@@ -45,6 +46,9 @@ export const useUi = create<{
   /** Marking where vehicle i began to roll over (one click). */
   rollDraw: number | null;
   setRollDraw: (i: number | null) => void;
+  /** Geoportal overlay on the map. */
+  overlay: OverlayKind | null;
+  setOverlay: (o: OverlayKind | null) => void;
   /** Simulation step: reconstruction by the solver or a free run of the vehicles (no solver). */
   simMode: 'solve' | 'free';
   setSimMode: (m: 'solve' | 'free') => void;
@@ -53,6 +57,8 @@ export const useUi = create<{
   pushLive: (rows: LiveRow[]) => void;
   clearLive: () => void;
 }>((set) => ({
+  overlay: null,
+  setOverlay: (overlay) => set({ overlay }),
   simMode: 'solve',
   setSimMode: (simMode) => set({ simMode }),
   live: [],

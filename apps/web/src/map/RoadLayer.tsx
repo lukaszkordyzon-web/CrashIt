@@ -13,6 +13,7 @@ export function RoadLayer({
   radii,
   tx,
   sketch,
+  photo = false,
   draft,
   selected,
 }: {
@@ -20,6 +21,8 @@ export function RoadLayer({
   radii?: Record<string, number>;
   tx: ViewTx;
   sketch: boolean;
+  /** Drawn over an orthophoto: only tinted, so that the road below can be traced. */
+  photo?: boolean;
   draft?: Road | null;
   selected?: number | null;
 }) {
@@ -29,7 +32,9 @@ export function RoadLayer({
   const d = (pts: Vec2[], close = false) => pts.map((p, i) => `${i ? 'L' : 'M'}${sx(p.x).toFixed(1)},${sy(p.y).toFixed(1)}`).join('') + (close ? 'Z' : '');
   const pal = sketch
     ? { road: '#e6e7ea', walk: '#f6f6f4', island: '#dfeadb', apron: '#eceae4', splitter: '#eef0ea', kerb: '#1d1f23', edge: '#6b7280', centre: '#8a8f98' }
-    : { road: '#3d4147', walk: '#6a6e73', island: '#3f5a37', apron: '#8a7f72', splitter: '#6a6e73', kerb: '#e4e7eb', edge: '#d9dce0', centre: '#e9e9e9' };
+    : photo
+      ? { road: 'rgba(70,140,255,0.16)', walk: 'rgba(255,255,255,0.12)', island: 'rgba(80,200,90,0.2)', apron: 'rgba(255,190,90,0.2)', splitter: 'rgba(255,255,255,0.15)', kerb: '#ffe14d', edge: '#ffffff', centre: '#ffffff' }
+      : { road: '#3d4147', walk: '#6a6e73', island: '#3f5a37', apron: '#8a7f72', splitter: '#6a6e73', kerb: '#e4e7eb', edge: '#d9dce0', centre: '#e9e9e9' };
   const draftGeo = useMemo(() => (draft ? draft.strips.map((s) => stripPolygon(s)) : []), [draft]);
   return (
     <g pointerEvents="none" data-testid="road-layer">

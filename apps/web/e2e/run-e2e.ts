@@ -242,6 +242,37 @@ try {
   await page.waitForTimeout(500);
   check(true, '3D view rendered');
 
+  // the real place: orthophoto and heights (Geoportal), buildings and trees (OpenStreetMap), all answered here
+  const cors = { 'access-control-allow-origin': '*' };
+  const PHOTO = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAAAAADhZOFXAAAAFklEQVR4nGM4AQR5QMCAhwEiQBw8DABzkybBdvwg+wAAAABJRU5ErkJggg==', 'base64');
+  await page.route(/mapy\.geoportal\.gov\.pl/, (r: any) => r.fulfill({ contentType: 'image/png', body: PHOTO, headers: cors }));
+  await page.route(/services\.gugik\.gov\.pl/, (r: any) => {
+    const list = new URL(r.request().url()).searchParams.get('list')!.split(',');
+    return r.fulfill({ contentType: 'text/html', headers: cors, body: list.map((p) => `${p} ${(100 + 0.04 * (Number(p.split(' ')[1]) % 10_000)).toFixed(2)}`).join(',') });
+  });
+  const place = (await state()).caseData.site;
+  const near = (x: number, y: number) => ({ lat: place.lat + y / 111_290, lon: place.lon + x / 68_300 });
+  const block = [near(20, 20), near(40, 20), near(40, 32), near(20, 32), near(20, 20)];
+  const surroundBody = JSON.stringify({ elements: [{ type: 'way', tags: { building: 'yes', 'building:levels': '4' }, geometry: block }, { type: 'node', ...near(12, 12), tags: { natural: 'tree' } }] });
+  await page.route(/overpass/, (r: any) => r.fulfill({ contentType: 'application/json', body: surroundBody, headers: cors }));
+  await page.click('text="Prosty"');
+  await page.locator('.view-head button').first().click();
+  await page.click('[data-testid=step-place]');
+  await page.click('[data-testid=real-load]');
+  await page.waitForFunction(() => document.querySelectorAll('[data-testid=real-log] li').length === 3);
+  await page.click('[data-testid=real-slope]');
+  await page.click('[data-testid=real-obstacles]');
+  st = await state();
+  check(
+    st.caseData.basemap === 'ortho' && st.caseData.surround.buildings[0].h === 13 && st.caseData.surround.terrain.length === 2 && Math.abs(st.caseData.slope.grade - 4) < 0.15 && Math.abs(st.caseData.slope.dir) < 0.05 && st.caseData.obstacles.at(-1).kind === 'tree',
+    `real place loaded: photo, building, tree as an obstacle, slope ${st.caseData.slope.grade}% from the terrain model`,
+  );
+  await page.locator('.view-head button').nth(1).click();
+  await page.waitForSelector('[data-testid=scene3d] canvas');
+  await page.waitForTimeout(1500);
+  check(errors.length === 0, 'orthophoto, building and tree drawn in 3D without errors');
+  await page.unroute(/overpass/);
+
   // roads from OpenStreetMap (Overpass answered from a fixture), then the same data from a saved file
   const osmFixture = new URL('./fixtures/osm-sample.json', import.meta.url);
   const osmBody = (await import('node:fs')).readFileSync(osmFixture, 'utf8');

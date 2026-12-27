@@ -1,3 +1,4 @@
+import type { Surround } from './surround';
 import {
   type Curb,
   type Obstacle,
@@ -227,7 +228,7 @@ export interface CaseVehicle {
   skids?: SkidMark[];
 }
 
-export type Basemap = 'osm' | 'satellite' | 'schema' | 'none';
+export type Basemap = 'osm' | 'ortho' | 'satellite' | 'schema' | 'none';
 
 export interface SimpleCase {
   title: string;
@@ -256,6 +257,8 @@ export interface SimpleCase {
   muMeasured?: { mu: number; sigma: number; note?: string };
   /** Road gradient: rise [%] and the direction it rises towards [rad, as headings]. */
   slope?: { grade: number; dir: number };
+  /** Buildings, trees and relief around the scene (picture only). */
+  surround?: Surround;
   /** How the wreck positions were obtained (sets their uncertainty in the fit). */
   accuracy?: Accuracy;
   /** Survey reference for typing positions: point (local metres) and baseline direction [rad]. */

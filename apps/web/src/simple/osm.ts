@@ -50,8 +50,10 @@ const ENDPOINTS = ['https://overpass-api.de/api/interpreter', 'https://overpass.
 export const overpassUrl = (q: string) => `${ENDPOINTS[0]}?data=${encodeURIComponent(q)}`;
 
 /** Fetch the roads around a point from the Overpass API (tries a few public servers). */
-export async function fetchOsm(lat: number, lon: number, radius: number): Promise<OsmWay[]> {
-  const q = overpassQuery(lat, lon, radius);
+export const fetchOsm = async (lat: number, lon: number, radius: number): Promise<OsmWay[]> => parseOsm(await overpass(overpassQuery(lat, lon, radius)));
+
+/** Run an Overpass query and return the answer as text. */
+export async function overpass(q: string): Promise<string> {
   let last: unknown = null;
   for (const url of ENDPOINTS) {
     const ctl = new AbortController();
@@ -59,7 +61,7 @@ export async function fetchOsm(lat: number, lon: number, radius: number): Promis
     try {
       const res = await fetch(url, { method: 'POST', body: new URLSearchParams({ data: q }), signal: ctl.signal });
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return parseOsm(await res.text());
+      return await res.text();
     } catch (e) {
       last = e;
     } finally {

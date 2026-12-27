@@ -11,8 +11,8 @@ import { useUi } from '../store-extra';
 import { CarTop } from '../ui-2d/CarTop';
 import { crushFieldFor, fieldFromDamage, fieldFromProfile } from '../ui-3d/deformation';
 import { degStr, kmhStr } from '../units';
-import { BaseLayer, CurbLayer, ObstacleLayer, type ViewTx } from './BaseLayer';
-import { TILE_SOURCES } from './geo';
+import { BaseLayer, CurbLayer, ObstacleLayer, TileLayer, type ViewTx } from './BaseLayer';
+import { useBaseSource, useOverlay } from './useTiles';
 
 interface ViewBox {
   cx: number;
@@ -60,6 +60,8 @@ export function MapPlan() {
   const rollDraw = useUi((s) => s.rollDraw);
   const setRollDraw = useUi((s) => s.setRollDraw);
   /** Plan sytuacyjny: a line drawing on paper while the accident is described (the map is only a faint reference). */
+  const base = useBaseSource(simple ? caseData.basemap : 'none', caseData.site);
+  const overlay = useOverlay(useUi((s) => (simple ? s.overlay : null)));
   const sketch = simple && !replay && step !== 'place' && step !== 'roads';
   const drawing = !!(curbDraw || pathDraw !== null || objDraw || roadDraw || skidDraw || rollDraw !== null);
   const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
@@ -523,7 +525,7 @@ export function MapPlan() {
             </marker>
           ))}
         </defs>
-        <BaseLayer basemap={simple ? caseData.basemap : 'none'} site={caseData.site} tx={tx} size={size} sketch={sketch} />
+        <BaseLayer basemap={simple ? caseData.basemap : 'none'} src={base.src} site={caseData.site} tx={tx} size={size} sketch={sketch} />
         {simple && (!!caseData.roads?.length || roadDraw) && (
           <RoadLayer
             roads={caseData.roads ?? []}
@@ -531,11 +533,17 @@ export function MapPlan() {
             selected={step === 'roads' ? selRoad : null}
             tx={tx}
             sketch={sketch}
+            photo={caseData.basemap === 'ortho'}
             draft={roadDraw && roadDraw.pts.length && hover ? makeRoad(roadDraw.kind, [...roadDraw.pts, hover], { width: roadDraw.width, kerb: roadDraw.kerb, radius: roadDraw.radius }) : null}
           />
         )}
         {simple && step === 'roads' && !drawing && roadHandles()}
         {simple && roadDraw?.pts.map((p, k) => <circle key={`rp${k}`} cx={sx(p.x)} cy={sy(p.y)} r={4} fill="#7aa7ff" stroke="#fff" strokeWidth={1.5} />)}
+        {overlay.src && (
+          <g opacity={0.9} pointerEvents="none" data-testid="overlay-layer">
+            <TileLayer src={overlay.src} site={caseData.site} tx={tx} />
+          </g>
+        )}
         {simple && <CurbLayer curbs={caseData.curbs ?? []} tx={tx} sketch={sketch} draft={curbDraw?.a ? { a: curbDraw.a, b: hover ?? curbDraw.a, height: curbDraw.height } : null} />}
 
         {/* uncertainty cloud of rest positions */}
@@ -845,7 +853,8 @@ export function MapPlan() {
         <div style={{ width: nice * view.k }} />
         <span>{nice} m</span>
       </div>
-      {simple && (caseData.basemap === 'osm' || caseData.basemap === 'satellite') && <div className="map-overlay bottom-right attribution">{TILE_SOURCES[caseData.basemap].attribution}</div>}
+      {(base.src || overlay.src) && <div className="map-overlay bottom-right attribution">{[base.src, overlay.src].flatMap((s) => s?.attribution ?? []).join(' · ')}</div>}
+      {base.error && <div className="map-overlay bottom-right attribution">Geoportal nie odpowiada, ortofotomapa niedostępna</div>}
       {hint && !replay && <div className="map-overlay top-left map-hint">{hint}</div>}
     </div>
   );

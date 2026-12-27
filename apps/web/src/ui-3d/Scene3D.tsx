@@ -7,6 +7,8 @@ import { type default as React, Suspense, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { EVIDENCE_COLOR, paintOf } from '../colors';
 import { TILE_SOURCES, tilesFor } from '../map/geo';
+import { useBaseSource } from '../map/useTiles';
+import { relief, surroundOffset } from '../simple/surround';
 import { replayStart, wheelPaths } from '../playback';
 import { caseCurbs, caseVehicleParams, damageSpec, type SimpleCase } from '../simple/case';
 import { hasSolution, PRE_IMPACT_T, useActive, useApp } from '../store';
@@ -20,6 +22,7 @@ import { groundMaterial, tyreMarkTexture } from './ground';
 import { Rain } from './Rain';
 import { RoadObjects3D } from './RoadObjects3D';
 import { Roads3D } from './Roads3D';
+import { PhotoGround, Surroundings3D } from './Surroundings3D';
 import { useView3D } from './viewState';
 
 function Ghost({ pose, v }: { pose: Pose; v: VehicleParams }) {
@@ -309,6 +312,14 @@ export function Scene3D() {
   const center = new THREE.Vector3(0.65 * focus.x + 0.35 * mid.x, 0.65 * focus.y + 0.35 * mid.y, 0.55);
   const d = Math.min(30, Math.max(10.5, span * 0.95));
   const basemap = simple ? c.basemap : 'none';
+  const photo = useBaseSource(basemap, c.site).src;
+  const isPhoto = basemap === 'ortho' && !!photo;
+  // the relief is flat where the cars move
+  const sur = simple && basemap !== 'schema' && basemap !== 'none' ? c.surround : undefined;
+  const off = useMemo(() => (sur ? surroundOffset(sur, c.site) : null), [sur, c.site]);
+  const flatR = Math.round(Math.max(30, span / 2 + 12));
+  const ground = useMemo(() => relief(isPhoto && off ? sur?.terrain : undefined, off ?? { x: 0, y: 0 }, flatR), [isPhoto, off, sur, flatR]);
+  const photoAt = useMemo(() => ({ x: Math.round(center.x), y: Math.round(center.y) }), [Math.round(center.x), Math.round(center.y)]); // eslint-disable-line react-hooks/exhaustive-deps
   const L = SUNLIGHT[light];
   const sun = SUN[light];
   const R = Math.min(60, Math.max(22, span * 1.3));
@@ -344,7 +355,9 @@ export function Scene3D() {
         </directionalLight>
         <SunTarget x={center.x} y={center.y} />
         <GroundFirst>
-          {roads.length > 0 ? (
+          {isPhoto ? (
+            <PhotoGround site={c.site} src={photo} centre={photoAt} z={ground} wet={wet} high={high} />
+          ) : roads.length > 0 ? (
             <Roads3D roads={roads} radii={c.corners} snow={snow} wet={wet} grass={high ? { x: center.x, y: center.y } : null} obstacles={obstacles} />
           ) : basemap === 'schema' ? (
             <SchemaGround curbH={schemaKerb.length ? Math.max(...schemaKerb.map((k) => k.height)) : 0} wet={wet} snow={snow} />
@@ -354,6 +367,7 @@ export function Scene3D() {
             <GridGround />
           )}
         </GroundFirst>
+        {sur && off && <Surroundings3D s={sur} off={off} z={ground} obstacles={obstacles} />}
         <RoadObjects3D obstacles={obstacles} focus={focus} active={replay ? active : null} />
         {(basemap !== 'schema' ? curbs : drawnKerbs).length > 0 && <KerbStones curbs={basemap !== 'schema' ? curbs : drawnKerbs} />}
         {replay && active && <Marks sc={active.scenario} out={active.outcome} />}

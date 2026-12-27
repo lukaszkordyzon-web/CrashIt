@@ -9,7 +9,7 @@ z oceną niepewności (ważenie istotności). Wizualizacja: React + Three.js (de
 
 **Prosty** (domyślny) — kreator dla każdego, kto chce sprawdzić, jak mógł przebiegać wypadek:
 
-1. **Miejsce** — wyszukiwanie adresu, podkład: mapa OSM, zdjęcie satelitarne, schemat skrzyżowania (offline) lub siatka.
+1. **Miejsce** — wyszukiwanie adresu, podkład: mapa OSM, ortofotomapa z Geoportalu, zdjęcie satelitarne, schemat skrzyżowania (offline) lub siatka. Przycisk „Wczytaj prawdziwe otoczenie” pobiera ortofotomapę i wysokości terenu (GUGiK, geoportal.gov.pl) oraz budynki, drzewa i latarnie (© współtwórcy OpenStreetMap, ODbL). Zdjęcie jest wtedy nawierzchnią w 3D, a spadek z modelu terenu i pobliskie drzewa można przyjąć do obliczeń. Teren poza miejscem zdarzenia, budynki i niedodane drzewa są tylko obrazem. Wymaga połączenia z serwerami map, więc nie działa w wersji na claude.ai.
 2. **Pojazdy** — baza ~40 popularnych modeli (wymiary, masa, kształt nadwozia) + osoby/bagaż;
    kolor lakieru i opcjonalnie własny model 3D `.glb` (zostaje w przeglądarce, dopasowany do wymiarów, z odkształceniem).
 3. **Wraki** — przeciąganie i obracanie realistycznych sylwetek tam, gdzie pojazdy się zatrzymały.

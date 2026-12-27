@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { type Curb, type Obstacle, obstacleOutline, SHELTER_HALF } from '@crashit/physics-core';
 import type { Basemap } from '../simple/case';
-import { type Site, TILE_SOURCES, tilesFor } from './geo';
+import { type Site, type TileSource, tilesFor } from './geo';
 
 export interface ViewTx {
   sx: (x: number) => number;
@@ -11,27 +11,27 @@ export interface ViewTx {
 }
 
 /** Map background: slippy-map tiles, a schematic intersection, or a metric grid. */
-export function BaseLayer({ basemap, site, tx, size, sketch = false }: { basemap: Basemap; site: Site; tx: ViewTx; size: { w: number; h: number }; sketch?: boolean }) {
+export function BaseLayer({ basemap, src, site, tx, size, sketch = false }: { basemap: Basemap; src: TileSource | null; site: Site; tx: ViewTx; size: { w: number; h: number }; sketch?: boolean }) {
   if (sketch)
     // plan sytuacyjny: paper with a light metric grid; a map underneath only as a faint reference
     return (
       <g>
         <GridLayer tx={tx} size={size} sketch />
-        {(basemap === 'osm' || basemap === 'satellite') && (
-          <g opacity={0.22} style={{ filter: 'grayscale(1)' }}>
-            <TileLayer src={basemap} site={site} tx={tx} />
+        {src && (
+          <g opacity={basemap === 'ortho' ? 0.4 : 0.22} style={{ filter: 'grayscale(1)' }}>
+            <TileLayer src={src} site={site} tx={tx} />
           </g>
         )}
         {basemap === 'schema' && <SchemaLayer tx={tx} size={size} sketch />}
       </g>
     );
-  if (basemap === 'osm' || basemap === 'satellite') return <TileLayer src={basemap} site={site} tx={tx} />;
+  if (src) return <TileLayer src={src} site={site} tx={tx} />;
   if (basemap === 'schema') return <SchemaLayer tx={tx} size={size} />;
   return <GridLayer tx={tx} size={size} />;
 }
 
-function TileLayer({ src, site, tx }: { src: 'osm' | 'satellite'; site: Site; tx: ViewTx }) {
-  const tiles = useMemo(() => tilesFor(site, TILE_SOURCES[src], tx.bounds, tx.k), [site, src, tx.bounds, tx.k]);
+export function TileLayer({ src, site, tx }: { src: TileSource; site: Site; tx: ViewTx }) {
+  const tiles = useMemo(() => tilesFor(site, src, tx.bounds, tx.k), [site, src, tx.bounds, tx.k]);
   return (
     <g className="tiles">
       {tiles.map((t) => (

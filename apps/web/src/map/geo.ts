@@ -31,6 +31,8 @@ export interface TileSource {
   label: string;
   url: (z: number, x: number, y: number) => string;
   maxZoom: number;
+  /** Pixels per tile side (default 256). */
+  tilePx?: number;
   attribution: string;
 }
 
@@ -68,7 +70,7 @@ export function tilesFor(site: Site, src: TileSource, bounds: { x0: number; x1: 
   const s = k0(site);
   const world = 2 * Math.PI * R;
   // ground metres per tile pixel at zoom z: world·s / (256·2^z)  → choose z so that ≈ 1/pxPerM
-  let z = Math.round(Math.log2((world * s * pxPerM) / 256));
+  let z = Math.round(Math.log2((world * s * pxPerM) / (src.tilePx ?? 256)));
   z = Math.max(1, Math.min(src.maxZoom, z));
   const mx0 = mercX(site.lon) + bounds.x0 / s;
   const mx1 = mercX(site.lon) + bounds.x1 / s;
@@ -88,7 +90,7 @@ export function tilesFor(site: Site, src: TileSource, bounds: { x0: number; x1: 
       const left = tx * tw - world / 2;
       const top = world / 2 - ty * tw;
       out.push({
-        key: `${z}/${wx}/${ty}`,
+        key: `${src.id}/${z}/${wx}/${ty}`,
         url: src.url(z, wx, ty),
         x0: (left - mercX(site.lon)) * s,
         x1: (left + tw - mercX(site.lon)) * s,

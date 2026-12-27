@@ -56,6 +56,7 @@ import {
 import { DamageDiagram, setMainFace } from './DamageDiagram';
 import { demoCase } from './demo';
 import { drivePath, driveOf, freeMissing, freeSummary, pathCheck, runFree, type VehicleDrive } from './freerun';
+import { OverlayPicker, RealPlace } from './RealPlace';
 import { Report } from './Report';
 import { VehiclePicker } from './VehiclePicker';
 
@@ -239,12 +240,14 @@ function StepPlace() {
           onChange={(b) => updateCase((c) => void (c.basemap = b))}
           options={[
             ['osm', 'Mapa'],
+            ['ortho', 'Ortofotomapa', 'Geoportal: zdjęcie lotnicze Polski, najdokładniejsze do obrysowania jezdni'],
             ['satellite', 'Satelita'],
             ['schema', 'Schemat skrzyżowania', 'Bez internetu: typowe skrzyżowanie dwóch jezdni 7 m'],
             ['none', 'Siatka'],
           ]}
         />
       </div>
+      <RealPlace />
       <div className="muted small">Miejsce: {caseData.site.label} ({caseData.site.lat.toFixed(5)}, {caseData.site.lon.toFixed(5)})</div>
       <hr />
       <div className="row">
@@ -1033,6 +1036,7 @@ function Roads() {
           </button>
         ))}
       </div>
+      <OverlayPicker />
       <div className="field">
         <span>Szerokość jezdni</span>
         <Chips<number> value={opts.width} onChange={(w) => set({ width: w })} options={ROAD_WIDTHS} />
