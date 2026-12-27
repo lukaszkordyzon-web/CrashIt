@@ -34,10 +34,11 @@ const decode = (dataUrl: string): ArrayBuffer => {
  * Photographic sky light (CC0 panoramas from Poly Haven via @pmndrs/assets): the sun of the panorama is turned to the
  * direction of the scene's sun, and the photographed ground is replaced by a neutral road grey.
  */
-function panorama(kind: Light): THREE.DataTexture {
+export function panorama(kind: Light): THREE.DataTexture {
   const raw = new EXRLoader().parse(decode({ day: dayExr, overcast: overcastExr, dusk: duskExr, night: nightExr }[kind])) as unknown as { data: Uint16Array; width: number; height: number };
   const { width: w, height: h, data } = raw;
-  const f = Float32Array.from(data, (x) => THREE.DataUtils.fromHalfFloat(x));
+  // compression left negative values round the sun: reflected in the paint they gave black and white specks
+  const f = Float32Array.from(data, (x) => Math.max(0, THREE.DataUtils.fromHalfFloat(x)));
   const row = (y: number) => {
     let s = 0;
     for (let x = 0; x < w; x++) s += f[4 * (y * w + x) + 1];
