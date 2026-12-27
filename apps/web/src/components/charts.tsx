@@ -219,10 +219,10 @@ export function PdofDial({ pdof, color, label }: { pdof: number; color: string; 
           );
         })}
         <rect x={c - 8} y={c - 18} width={16} height={36} rx={4} fill={color} opacity={0.7} />
-        <line x1={sx(fx, fy)} y1={sy(fx)} x2={sx(fx * 0.3, fy * 0.3)} y2={sy(fx * 0.3)} stroke="#fff" strokeWidth={2.5} markerEnd="url(#dialArrow)" />
+        <line x1={sx(fx, fy)} y1={sy(fx)} x2={sx(fx * 0.3, fy * 0.3)} y2={sy(fx * 0.3)} stroke="var(--text-primary)" strokeWidth={2.5} markerEnd="url(#dialArrow)" />
         <defs>
           <marker id="dialArrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto">
-            <path d="M0,0 L10,5 L0,10 z" fill="#fff" />
+            <path d="M0,0 L10,5 L0,10 z" fill="var(--text-primary)" />
           </marker>
         </defs>
       </svg>

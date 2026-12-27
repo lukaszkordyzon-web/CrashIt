@@ -77,6 +77,8 @@ export function CarTop({
     return (
       <g transform={transform} onPointerDown={onPointerDown} style={style} data-testid={testId}>
         {title && <title>{title}</title>}
+        {/* dark halo: the dashes stay readable on a light map */}
+        {!ghost && <polygon points={poly(d.body.pts)} fill="none" stroke="#17181a" strokeOpacity={0.55} strokeWidth={3.2} vectorEffect="non-scaling-stroke" />}
         <polygon
           points={poly(d.body.pts)}
           fill={ghost ? color : 'transparent'}

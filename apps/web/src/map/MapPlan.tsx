@@ -12,6 +12,8 @@ import { CarTop } from '../ui-2d/CarTop';
 import { crushFieldFor, fieldFromDamage, fieldFromProfile } from '../ui-3d/deformation';
 import { degStr, kmhStr } from '../units';
 import { BaseLayer, CurbLayer, ObstacleLayer, TileLayer, type ViewTx } from './BaseLayer';
+import { Icon } from '../components/icons';
+import { Layers } from './Layers';
 import { useBaseSource, useOverlay } from './useTiles';
 
 interface ViewBox {
@@ -22,7 +24,7 @@ interface ViewBox {
 
 type Drag =
   | { kind: 'pan'; x0: number; y0: number; vb: ViewBox; moved: boolean }
-  | { kind: 'wreck'; i: number; dx: number; dy: number }
+  | { kind: 'wreck'; i: number; dx: number; dy: number; x0: number; y0: number; moved: boolean }
   | { kind: 'rotate'; i: number }
   | { kind: 'impact' }
   | { kind: 'radius' }
@@ -57,12 +59,14 @@ export function MapPlan() {
   const selRoad = useUi((s) => s.selRoad);
   const setSelRoad = useUi((s) => s.setSelRoad);
   const simMode = useUi((s) => s.simMode);
+  const sketchOn = useUi((s) => s.sketch);
   const rollDraw = useUi((s) => s.rollDraw);
   const setRollDraw = useUi((s) => s.setRollDraw);
-  /** Plan sytuacyjny: a line drawing on paper while the accident is described (the map is only a faint reference). */
   const base = useBaseSource(simple ? caseData.basemap : 'none', caseData.site);
   const overlay = useOverlay(useUi((s) => (simple ? s.overlay : null)));
-  const sketch = simple && !replay && step !== 'place' && step !== 'roads';
+  /** Plan sytuacyjny as a line drawing on paper (the map is only a faint reference). */
+  const sketch = simple && !replay && sketchOn && step !== 'place';
+  const placing = step === 'crash' && !caseData.impact;
   const drawing = !!(curbDraw || pathDraw !== null || objDraw || roadDraw || skidDraw || rollDraw !== null);
   const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
 
@@ -80,24 +84,33 @@ export function MapPlan() {
   }, []);
 
   // Fit when the case/scenario identity changes.
-  const fitKey = simple ? `${caseData.title}|${caseData.site.lat}|${caseData.site.lon}` : app.scenario.name;
+  const fitKey = simple ? `${app.caseNo}|${caseData.site.lat}|${caseData.site.lon}` : app.scenario.name;
   const fit = useMemo((): ViewBox => {
     const pts: Array<{ x: number; y: number }> = [];
     if (simple) {
       caseData.vehicles.forEach((v) => v.rest && pts.push(v.rest));
-      if (caseData.impact) pts.push(caseData.impact);
+      const P = caseData.impact;
+      if (P) {
+        pts.push(P);
+        // the handles that show where the vehicles came from
+        caseData.vehicles.forEach((v) => v.heading !== null && pts.push({ x: P.x - HANDLE_DIST * Math.cos(v.heading), y: P.y - HANDLE_DIST * Math.sin(v.heading) }));
+      }
     } else if (active) {
       pts.push(...active.outcome.poi, ...active.outcome.rest);
     }
-    if (pts.length === 0) pts.push({ x: -25, y: -18 }, { x: 25, y: 18 });
+    const empty = pts.length === 0;
+    if (empty) pts.push({ x: -25, y: -18 }, { x: 25, y: 18 });
     const xs = pts.map((p) => p.x);
     const ys = pts.map((p) => p.y);
-    const pad = 9;
+    const pad = simple ? 5 : 9;
+    // room for the tools over the lower edge of the map
+    const dock = simple && !empty ? Math.min(90, size.h / 5) : 0;
     const x0 = Math.min(...xs) - pad;
     const x1 = Math.max(...xs) + pad;
     const y0 = Math.min(...ys) - pad;
     const y1 = Math.max(...ys) + pad;
-    return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2, k: Math.min(size.w / (x1 - x0), size.h / (y1 - y0), 40) };
+    const k = Math.min(size.w / (x1 - x0), (size.h - dock) / (y1 - y0), 40);
+    return { cx: (x0 + x1) / 2, cy: (y0 + y1) / 2 - dock / 2 / k, k };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [fitKey, size.w, size.h]);
   useEffect(() => setVb(null), [fitKey]);
@@ -270,6 +283,10 @@ export function MapPlan() {
       setVb({ ...d.vb, cx: d.vb.cx - dx, cy: d.vb.cy + dy });
       return;
     }
+    if (d.kind === 'wreck' && !d.moved) {
+      if (Math.abs(e.clientX - d.x0) + Math.abs(e.clientY - d.y0) <= 4) return;
+      d.moved = true;
+    }
     const m = mouse(e);
     const r1 = (v: number) => Math.round(v * 20) / 20;
     if (d.kind === 'wreck') app.updateCase((c) => void (c.vehicles[d.i].rest = { ...c.vehicles[d.i].rest!, x: r1(m.x - d.dx), y: r1(m.y - d.dy) }));
@@ -345,7 +362,7 @@ export function MapPlan() {
       } else setRoadDraw({ ...roadDraw, pts: next });
       return;
     }
-    if (d?.kind === 'pan' && !d.moved && simple && step === 'roads' && !drawing) {
+    if (d?.kind === 'pan' && !d.moved && simple && step === 'place' && !drawing) {
       // pick a road to edit (the topmost one under the click)
       const m = mouse(e);
       const roads = caseData.roads ?? [];
@@ -459,7 +476,9 @@ export function MapPlan() {
       });
       return;
     }
-    if (d?.kind === 'pan' && !d.moved && simple && step === 'impact') {
+    // a press on a wreck without a drag counts as a click on the map under it
+    if ((d?.kind === 'pan' || d?.kind === 'wreck') && !d.moved && simple && placing) {
+      // only the first click places it; later the point is dragged
       const m = mouse(e);
       app.updateCase((c) => void (c.impact = { x: Math.round(m.x * 20) / 20, y: Math.round(m.y * 20) / 20 }));
     }
@@ -501,7 +520,7 @@ export function MapPlan() {
     return [0, 1].map((i) => crushFieldFor(sc.vehicles[i], out.poi[i], out.contactPoint, i === 0 ? { x: -S.x, y: -S.y } : S, out.energy[i]));
   }, [simple, sc, out]);
   const cloud = app.solver.posterior && !app.solver.stale ? app.solver.posterior.restCloud : [];
-  const hint = simple ? HINTS[step] : null;
+  const hint = !simple || drawing || step !== 'crash' ? null : placing ? 'Kliknij miejsce zderzenia' : caseData.vehicles.some((v) => v.heading === null) ? 'Przeciągnij kółka „?” tam, skąd jechały auta' : null;
 
   // Scale bar
   const target = 110 / view.k;
@@ -511,7 +530,7 @@ export function MapPlan() {
     <div className="plan">
       <svg
         ref={ref}
-        className={`plan-svg ${simple && (step === 'impact' || drawing) ? 'crosshair' : ''} ${sketch ? 'sketch' : ''}`}
+        className={`plan-svg ${simple && (placing || drawing) ? 'crosshair' : ''} ${sketch ? 'sketch' : ''}`}
         onWheel={onWheel}
         onPointerDown={(e) => start(e, { kind: 'pan', x0: e.clientX, y0: e.clientY, vb: view, moved: false })}
         onPointerMove={onMove}
@@ -530,14 +549,14 @@ export function MapPlan() {
           <RoadLayer
             roads={caseData.roads ?? []}
             radii={caseData.corners}
-            selected={step === 'roads' ? selRoad : null}
+            selected={step === 'place' ? selRoad : null}
             tx={tx}
             sketch={sketch}
             photo={caseData.basemap === 'ortho'}
             draft={roadDraw && roadDraw.pts.length && hover ? makeRoad(roadDraw.kind, [...roadDraw.pts, hover], { width: roadDraw.width, kerb: roadDraw.kerb, radius: roadDraw.radius }) : null}
           />
         )}
-        {simple && step === 'roads' && !drawing && roadHandles()}
+        {simple && step === 'place' && !drawing && roadHandles()}
         {simple && roadDraw?.pts.map((p, k) => <circle key={`rp${k}`} cx={sx(p.x)} cy={sy(p.y)} r={4} fill="#7aa7ff" stroke="#fff" strokeWidth={1.5} />)}
         {overlay.src && (
           <g opacity={0.9} pointerEvents="none" data-testid="overlay-layer">
@@ -655,7 +674,7 @@ export function MapPlan() {
             if (!pts.length && pathDraw !== i) return null;
             const all = [...pts, ...(pathDraw === i && hover ? [hover] : []), ...(caseData.impact && pathDraw !== i ? [caseData.impact] : [])];
             const curve = smoothPath(all, 0.5).p;
-            const editing = pathDraw === i || step === 'impact';
+            const editing = pathDraw === i || step === 'crash';
             // stretches the car cannot drive at the speed in play (free run: the set speed; solved: the found one)
             const cv = caseValues;
             const speed = step === 'result' && simMode === 'free' ? driveOf(v, i).speed / 3.6 : cv ? (i === 0 ? cv.v1 : cv.v2) : 0;
@@ -676,7 +695,7 @@ export function MapPlan() {
 
         {/* ------------ simple-mode editing layers ------------ */}
         {simple && !replay && preview && (
-          <g opacity={step === 'impact' ? 1 : 0.55}>
+          <g opacity={step === 'crash' ? 1 : 0.55}>
             {[0, 1].map((i) => (
               <CarTop key={`poi${i}`} v={preview.vehicles[i]} pose={preview.geom.poi[i]} color={VEH_COLORS[i]} variant="ghost" crush={damageFields[i]} sx={sx} sy={sy} k={view.k} title={`Ustawienie w chwili zderzenia: ${vehicleName(caseData.vehicles[i], i)}`} />
             ))}
@@ -688,7 +707,8 @@ export function MapPlan() {
           caseData.vehicles.map((v, i) => {
             const p = vparams[i];
             if (!v.rest || !p) return null;
-            const editable = step === 'wrecks' || step === 'vehicles';
+            // while something is being drawn, clicks go to the map
+            const editable = (step === 'crash' || step === 'cars') && !drawing;
             const f = p.lf + p.frontOverhang;
             const handle = toWorld(v.rest, f + 1.4, 0);
             return (
@@ -702,7 +722,7 @@ export function MapPlan() {
                   sx={sx}
                   sy={sy}
                   k={view.k}
-                  onPointerDown={editable ? (e) => start(e, { kind: 'wreck', i, dx: mouse(e).x - v.rest!.x, dy: mouse(e).y - v.rest!.y }) : undefined}
+                  onPointerDown={editable ? (e) => start(e, { kind: 'wreck', i, dx: mouse(e).x - v.rest!.x, dy: mouse(e).y - v.rest!.y, x0: e.clientX, y0: e.clientY, moved: false }) : undefined}
                   title={`Wrak ${vehicleName(v, i)} — miejsce zatrzymania${editable ? ' (przeciągnij)' : ''}`}
                   testId={`wreck${i}`}
                 />
@@ -741,7 +761,7 @@ export function MapPlan() {
         {simple && caseData.impact && (
           <g>
             <circle cx={sx(caseData.impact.x)} cy={sy(caseData.impact.y)} r={caseData.impactRadius * view.k} className="impact-region" />
-            {step === 'impact' &&
+            {step === 'crash' &&
               caseData.vehicles.map((v, i) => {
                 const P = caseData.impact!;
                 const h = v.heading ?? DEFAULT_HEADING[i];
@@ -754,6 +774,7 @@ export function MapPlan() {
                     <g
                       className="handle"
                       onPointerDown={(e) => {
+                        if (drawing) return;
                         if (!set) app.updateCase((c) => void (c.vehicles[i].heading = h));
                         start(e, { kind: 'heading', i });
                       }}
@@ -767,21 +788,21 @@ export function MapPlan() {
                   </g>
                 );
               })}
-            <g className="handle" onPointerDown={(e) => step === 'impact' && start(e, { kind: 'impact' })} data-testid="impact">
+            <g className="handle" onPointerDown={(e) => step === 'crash' && !drawing && start(e, { kind: 'impact' })} data-testid="impact">
               <circle cx={sx(caseData.impact.x)} cy={sy(caseData.impact.y)} r={9} fill="#ffd54a" stroke="#000" strokeWidth={1.5} />
               <text x={sx(caseData.impact.x)} y={sy(caseData.impact.y) + 4} textAnchor="middle" className="handle-icon dark">
                 ✸
               </text>
               <title>Miejsce zderzenia</title>
             </g>
-            {step === 'impact' && (
+            {step === 'crash' && (
               <circle
                 className="handle"
                 cx={sx(caseData.impact.x + caseData.impactRadius)}
                 cy={sy(caseData.impact.y)}
                 r={6}
                 fill="#ffd54a"
-                onPointerDown={(e) => start(e, { kind: 'radius' })}
+                onPointerDown={(e) => !drawing && start(e, { kind: 'radius' })}
               >
                 <title>Promień niepewności miejsca zderzenia: {caseData.impactRadius.toFixed(1)} m (przeciągnij)</title>
               </circle>
@@ -836,14 +857,15 @@ export function MapPlan() {
 
       {/* overlays */}
       <div className="map-overlay top-right">
+        {simple && <Layers />}
         <button className="icon-btn" title="Dopasuj widok" onClick={() => setVb(null)}>
-          ⤢
+          <Icon name="fit" />
         </button>
         <button className="icon-btn" title="Przybliż" onClick={() => setVb({ ...view, k: view.k * 1.4 })}>
-          +
+          <Icon name="plus" />
         </button>
         <button className="icon-btn" title="Oddal" onClick={() => setVb({ ...view, k: view.k / 1.4 })}>
-          −
+          <Icon name="minus" />
         </button>
         <div className="north" title="Północ">
           N<br />▲
@@ -855,21 +877,9 @@ export function MapPlan() {
       </div>
       {(base.src || overlay.src) && <div className="map-overlay bottom-right attribution">{[base.src, overlay.src].flatMap((s) => s?.attribution ?? []).join(' · ')}</div>}
       {base.error && <div className="map-overlay bottom-right attribution">Geoportal nie odpowiada, ortofotomapa niedostępna</div>}
-      {hint && !replay && <div className="map-overlay top-left map-hint">{hint}</div>}
+      {hint && !replay && <div className="map-overlay map-hint">{hint}</div>}
     </div>
   );
 }
-
-const HINTS: Record<string, string | null> = {
-  place: 'Przesuń mapę do miejsca wypadku (przeciągnij, kółko myszy = zoom) albo wyszukaj adres po lewej.',
-  roads: 'Odwzoruj miejsce: wstaw drogi z szablonów (skrzyżowanie, rondo, łuk…) na podkładzie mapy, dorysuj krawężniki i obiekty.',
-  traces: 'Narysuj ślady hamowania i znoszenia, zaznacz obiekty, w które uderzyły pojazdy.',
-  vehicles: 'Wybrane pojazdy pojawią się na mapie — w następnym kroku ustawisz je tam, gdzie się zatrzymały.',
-  wrecks: 'Przeciągnij wraki tam, gdzie się zatrzymały. Biały uchwyt ↻ obraca pojazd. Po lewej: czy leżał na dachu / boku i gdzie zaczęło się dachowanie.',
-  damage: 'Zaznacz uszkodzenia po lewej — na wrakach zobaczysz je na czerwono.',
-  impact: 'Kliknij miejsce zderzenia. Przeciągnij kolorowe uchwyty, aby wskazać, skąd jechały pojazdy. Półprzezroczyste sylwetki pokazują ustawienie w chwili zderzenia.',
-  conditions: null,
-  result: null,
-};
 
 export type { Pose };

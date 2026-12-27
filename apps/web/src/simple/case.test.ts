@@ -8,7 +8,7 @@ import { DEMO_TRUTH, demoCase } from './demo';
 describe('simple case → scenario', () => {
   it('lists what is missing in an empty case', () => {
     const m = missingFor(emptyCase());
-    expect(m.map((x) => x.step)).toEqual(expect.arrayContaining(['vehicles', 'wrecks', 'damage', 'impact']));
+    expect(m.map((x) => x.step)).toEqual(expect.arrayContaining(['cars', 'crash']));
     expect(buildScenario(emptyCase())).toBeNull();
   });
 

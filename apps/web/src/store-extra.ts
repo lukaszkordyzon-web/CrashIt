@@ -1,3 +1,4 @@
+import { useApp } from './store';
 import type { ObstacleKind } from '@crashit/physics-core';
 import { create } from 'zustand';
 import type { OverlayKind } from './map/geoportal';
@@ -46,6 +47,12 @@ export const useUi = create<{
   /** Marking where vehicle i began to roll over (one click). */
   rollDraw: number | null;
   setRollDraw: (i: number | null) => void;
+  /** Vehicle shown in the panel (and used by the drawing tools). */
+  car: 0 | 1;
+  setCar: (c: 0 | 1) => void;
+  /** Show the plan as a line drawing on white paper. */
+  sketch: boolean;
+  setSketch: (s: boolean) => void;
   /** Geoportal overlay on the map. */
   overlay: OverlayKind | null;
   setOverlay: (o: OverlayKind | null) => void;
@@ -57,6 +64,10 @@ export const useUi = create<{
   pushLive: (rows: LiveRow[]) => void;
   clearLive: () => void;
 }>((set) => ({
+  car: 0,
+  setCar: (car) => set({ car }),
+  sketch: false,
+  setSketch: (sketch) => set({ sketch }),
   overlay: null,
   setOverlay: (overlay) => set({ overlay }),
   simMode: 'solve',
@@ -81,3 +92,8 @@ export const useUi = create<{
   curbDraw: null,
   setCurbDraw: (curbDraw) => set({ curbDraw }),
 }));
+
+// another case: nothing selected or half-drawn from the previous one
+useApp.subscribe((s, p) => {
+  if (s.caseNo !== p.caseNo) useUi.setState({ car: 0, selRoad: null, roadDraw: null, curbDraw: null, objDraw: null, pathDraw: null, skidDraw: null, rollDraw: null });
+});

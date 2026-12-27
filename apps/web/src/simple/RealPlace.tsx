@@ -6,6 +6,7 @@ import { useBaseSource, useOverlay } from '../map/useTiles';
 import { useApp } from '../store';
 import { useUi } from '../store-extra';
 import type { SimpleCase } from './case';
+import { fetchOsm, osmToRoads } from './osm';
 import { fetchSurround, type Surround, surroundOffset, terrainSlope } from './surround';
 
 const WORDS = ['wschód', 'północny wschód', 'północ', 'północny zachód', 'zachód', 'południowy zachód', 'południe', 'południowy wschód'];
@@ -34,6 +35,8 @@ export function RealPlace() {
     const site = { ...caseData.site };
     const c = sceneCentre(caseData);
     const at = localToLonLat(site, c.x, c.y);
+    // roads drawn by hand stay as they are
+    const wantRoads = !(caseData.roads ?? []).some((r) => r.src !== 'osm');
     const jobs = await Promise.allSettled([
       orthoKindAt(site).then((k) => {
         updateCase((q) => void (q.basemap = 'ortho'));
@@ -47,11 +50,20 @@ export function RealPlace() {
         note(true, `Budynki: ${r.buildings.length}, drzewa: ${r.trees.length}, latarnie: ${r.lamps.length}`);
         return r;
       }),
+      wantRoads
+        ? fetchOsm(at.lat, at.lon, 200).then((ways) => {
+            const roads = osmToRoads(ways, site, c, 200, 'auto');
+            const now = useApp.getState().caseData.site;
+            if (roads.length && now.lat === site.lat && now.lon === site.lon) updateCase((q) => void (q.roads = roads));
+            note(true, `Drogi: ${roads.length}`);
+          })
+        : Promise.resolve(),
     ]);
-    const [o, t, b] = jobs;
+    const [o, t, b, r] = jobs;
     if (o.status === 'rejected') note(false, 'Ortofotomapa: brak odpowiedzi Geoportalu');
     if (t.status === 'rejected') note(false, 'Teren: brak odpowiedzi usługi wysokości');
     if (b.status === 'rejected') note(false, 'Budynki i drzewa: brak odpowiedzi OpenStreetMap');
+    if (r.status === 'rejected') note(false, 'Drogi: brak odpowiedzi OpenStreetMap');
     if (t.status === 'fulfilled' || b.status === 'fulfilled')
       updateCase((q) => {
         // the user moved to another place in the meantime
@@ -81,18 +93,16 @@ export function RealPlace() {
   }
   return (
     <section className="card" data-testid="real-place">
-      <div className="veh-head">
-        <b>Prawdziwe otoczenie</b> <span className="muted">Geoportal i OpenStreetMap</span>
-      </div>
-      <p className="muted small">Ustaw mapę na miejscu zdarzenia. Program pobierze zdjęcie lotnicze, wysokości terenu, budynki, drzewa i latarnie. Działa dla Polski.</p>
+      <b className="card-title">Prawdziwe otoczenie</b>
+      <p className="muted small">Jednym kliknięciem: zdjęcie lotnicze, drogi, spadek terenu, budynki i drzewa (Geoportal, OpenStreetMap; Polska).</p>
       <button className="primary" onClick={load} disabled={busy} data-testid="real-load">
-        {busy ? 'Pobieram…' : s && off ? 'Pobierz ponownie' : 'Wczytaj prawdziwe otoczenie'}
+        {busy ? 'Pobieram…' : s && off ? 'Pobierz ponownie' : 'Wczytaj otoczenie'}
       </button>
       {log.length > 0 && (
         <ul className="small real-log" data-testid="real-log">
           {log.map((l) => (
             <li key={l.text} className={l.ok ? '' : 'warn'}>
-              {l.ok ? '✓' : '✗'} {l.text}
+              {l.text}
             </li>
           ))}
         </ul>
@@ -124,9 +134,9 @@ export function RealPlace() {
           </button>
         </div>
       )}
-      <p className="muted small">
-        Ortofotomapa może być starsza lub nowsza niż zdarzenie. Położenie drzew i latarni w OpenStreetMap bywa przesunięte o 1–2 m, a wysokość części budynków jest szacowana. Wymiary ważne dla opinii potwierdź pomiarem.
-      </p>
+      {(s || log.length > 0) && <p className="muted small">
+        Ortofotomapa może być starsza lub nowsza niż zdarzenie. Położenie drzew i latarni w OpenStreetMap bywa przesunięte o 1–2 m, a wysokość części budynków jest szacowana. Wymiary ważne dla opinii potwierdź pomiarem. Dane dróg i budynków: © współtwórcy OpenStreetMap (ODbL).
+      </p>}
     </section>
   );
 }

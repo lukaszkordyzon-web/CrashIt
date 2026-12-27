@@ -8,11 +8,16 @@ import { ParamsEditor } from './editor/ParamsEditor';
 import { VehiclesEditor } from './editor/VehiclesEditor';
 import { MapPlan } from './map/MapPlan';
 import { replayStart, speedAt } from './playback';
-import { emptyCase, type SimpleCase } from './simple/case';
+import { Icon } from './components/icons';
+import { Popover } from './components/ui';
+import { ToolDock } from './map/ToolDock';
+import { emptyCase, missingFor, type SimpleCase, type StepId } from './simple/case';
+import { demoCase } from './simple/demo';
 import { Welcome } from './simple/Welcome';
-import { Wizard } from './simple/Wizard';
+import { STEPS, Wizard } from './simple/Wizard';
 import { SolverPanel } from './solver/SolverPanel';
 import { getActive, hasSolution, PRE_IMPACT_T, replayEnd, useActive, useApp } from './store';
+import { useUi } from './store-extra';
 import { Telemetry } from './telemetry/Telemetry';
 
 const Scene3D = lazy(() => import('./ui-3d/Scene3D').then((m) => ({ default: m.Scene3D })));
@@ -50,14 +55,30 @@ export function App() {
     }
   };
 
+  // Ctrl+Z / Ctrl+Shift+Z outside text fields (there the browser undoes the typing)
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z' || (e.target as HTMLElement).closest?.('input, textarea, select')) return;
+      const st = useApp.getState();
+      if (st.mode !== 'simple') return;
+      e.preventDefault();
+      if (e.shiftKey) st.redo();
+      else st.undo();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
   return (
     <div className={`app ${simple ? 'simple' : 'expert'}`}>
       <header className="top">
         <div className="brand">
-          Crash<b>It</b> <span className="muted">· {simple ? caseData.title : 'rekonstrukcja wypadków · Kudlich–Slibar + RK4 + CEM'}</span>
-        </div>
-        <div className="row">
-          {!simple && (
+          <span className="logo">
+            Crash<b>It</b>
+          </span>
+          {simple ? (
+            <input className="case-title" aria-label="nazwa sprawy" value={caseData.title} size={Math.max(12, Math.min(34, caseData.title.length))} onChange={(e) => app.updateCase((c) => void (c.title = e.target.value))} />
+          ) : (
             <select
               aria-label="scenariusz"
               value={PRESETS.find((p) => p.make().name === scenario.name)?.id ?? ''}
@@ -76,27 +97,60 @@ export function App() {
               ))}
             </select>
           )}
+        </div>
+        {simple && <StageNav />}
+        <div className="top-actions">
           {simple && (
-            <ConfirmButton
-              label="Nowa sprawa"
-              confirmLabel="Na pewno? Kliknij ponownie"
-              onConfirm={() => {
-                setCase(emptyCase());
-                app.setStep('place');
-              }}
-            />
+            <>
+              <button className="icon-btn" title="Cofnij (Ctrl+Z)" aria-label="Cofnij" disabled={!app.past.length} onClick={app.undo} data-testid="undo">
+                <Icon name="undo" />
+              </button>
+              <button className="icon-btn" title="Ponów (Ctrl+Shift+Z)" aria-label="Ponów" disabled={!app.future.length} onClick={app.redo} data-testid="redo">
+                <Icon name="redo" />
+              </button>
+            </>
           )}
-          <button onClick={save}>Zapisz</button>
-          <button onClick={() => fileRef.current?.click()}>Wczytaj</button>
+          <Popover button={<Icon name="more" />} label="Menu" className="menu" testId="menu">
+            {(close) => {
+              const item = (f: () => void) => () => {
+                f();
+                close();
+              };
+              return (
+                <>
+                  <button onClick={item(save)}>Zapisz do pliku</button>
+                  <button onClick={item(() => fileRef.current?.click())}>Wczytaj z pliku</button>
+                  {simple && (
+                    <>
+                      <button onClick={item(openDemo)} data-testid="menu-demo">
+                        Otwórz przykład
+                      </button>
+                      <ConfirmButton
+                        label="Nowa sprawa"
+                        confirmLabel="Usunąć obecną? Kliknij ponownie"
+                        onConfirm={item(() => {
+                          setCase(emptyCase());
+                          app.setStep('place');
+                        })}
+                      />
+                      <hr />
+                      <button onClick={item(() => setMode('expert'))} data-testid="mode-expert">
+                        Tryb ekspercki
+                      </button>
+                    </>
+                  )}
+                </>
+              );
+            }}
+          </Popover>
           <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={(e) => e.target.files?.[0] && load(e.target.files[0])} />
-          <div className="mode-toggle" role="group" aria-label="tryb">
-            <button className={simple ? 'on' : ''} onClick={() => setMode('simple')} data-testid="mode-simple">
-              Prosty
+          {simple ? (
+            <ComputeButton />
+          ) : (
+            <button className="primary" onClick={() => setMode('simple')} data-testid="mode-simple">
+              Wróć do trybu prostego
             </button>
-            <button className={!simple ? 'on' : ''} onClick={() => setMode('expert')} data-testid="mode-expert">
-              Ekspert
-            </button>
-          </div>
+          )}
         </div>
       </header>
 
@@ -122,6 +176,67 @@ export function App() {
       )}
       {simple && welcome && <Welcome />}
     </div>
+  );
+}
+
+/** The example case: opens on the result and computes it. */
+export function openDemo() {
+  const st = useApp.getState();
+  st.setCase(demoCase());
+  st.setStep('result');
+  st.setAutoSolve(true);
+  st.setWelcome(false);
+}
+
+function StageNav() {
+  const { step, setStep, caseData, caseValues, solver } = useApp();
+  const missing = missingFor(caseData);
+  const done = (id: StepId) => (id === 'result' ? !!caseValues && !solver.stale : id !== 'place' && !missing.some((m) => m.step === id));
+  return (
+    <nav className="stages" aria-label="etapy">
+      {STEPS.map((s) => (
+        <button key={s.id} className={step === s.id ? 'on' : ''} aria-current={step === s.id ? 'step' : undefined} onClick={() => setStep(s.id)} data-testid={`step-${s.id}`}>
+          {s.label}
+          {done(s.id) && <Icon name="check" size={15} />}
+        </button>
+      ))}
+    </nav>
+  );
+}
+
+/** Always in reach: computes when the description is complete, otherwise leads to what is missing. */
+function ComputeButton() {
+  const { caseData, solver, caseValues, setStep, setAutoSolve } = useApp();
+  const missing = missingFor(caseData);
+  if (missing.length)
+    return (
+      <button
+        className="need"
+        title={missing.map((m) => m.text).join('\n')}
+        onClick={() => {
+          const m = missing[0];
+          if (m.car !== undefined) useUi.getState().setCar(m.car);
+          setStep(m.step);
+        }}
+        data-testid="compute"
+      >
+        Brakuje <b>{missing.length}</b>
+      </button>
+    );
+  return (
+    <button
+      className="primary"
+      disabled={solver.running}
+      onClick={() => {
+        useUi.getState().setSimMode('solve');
+        useApp.getState().setFreeRun(null);
+        setStep('result');
+        setAutoSolve(true);
+      }}
+      data-testid="compute"
+    >
+      {solver.running ? 'Liczę…' : caseValues ? 'Przelicz' : 'Oblicz'}
+    </button>
   );
 }
 
@@ -164,7 +279,7 @@ function Views() {
           onChange={setView}
           tabs={[
             ['2d', mode === 'simple' ? 'Mapa' : 'Plan 2D'],
-            ['3d', 'Widok 3D'],
+            ['3d', mode === 'simple' ? '3D' : 'Widok 3D'],
           ]}
         />
       </div>
@@ -173,9 +288,10 @@ function Views() {
           <MapPlan />
         ) : (
           <Suspense fallback={<div className="loading">Ładowanie sceny 3D…</div>}>
-            <Scene3D key={mode === 'simple' ? `${app.caseData.title}|${solved}` : app.scenario.name} />
+            <Scene3D key={mode === 'simple' ? `${app.caseNo}|${solved}` : app.scenario.name} />
           </Suspense>
         )}
+        {mode === 'simple' && view === '2d' && <ToolDock />}
       </div>
       {showTimeline && <Timeline />}
     </>
@@ -227,9 +343,11 @@ function Timeline() {
           if (!playing && (time >= end || time < start)) setTime(start);
           setPlaying(!playing);
         }}
+        className="play"
+        aria-label={playing ? 'Zatrzymaj' : 'Odtwórz'}
         data-testid="play"
       >
-        {playing ? '❚❚' : '▶'}
+        <Icon name={playing ? 'pause' : 'play'} />
       </button>
       <input type="range" min={start} max={end} step={0.01} value={time} onChange={(e) => setTime(Number(e.target.value))} aria-label="czas" />
       <span className="time">t = {time.toFixed(2)} s</span>

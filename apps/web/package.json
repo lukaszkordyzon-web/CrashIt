@@ -13,6 +13,7 @@
     "@crashit/physics-core": "workspace:*",
     "@crashit/vehicle-db": "workspace:*",
     "@crashit/worker": "workspace:*",
+    "@fontsource-variable/geist": "5.3.0",
     "@react-three/drei": "^10.7.9",
     "@react-three/fiber": "^9.8.2",
     "@react-three/postprocessing": "^3.2.2",

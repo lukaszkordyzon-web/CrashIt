@@ -84,7 +84,7 @@ export function DamageDiagram({ cv, color, onChange }: { cv: CaseVehicle; color:
 
   return (
     <div className="dd-wrap">
-    <div className="dd-label">widok z góry · przód auta po prawej ▶</div>
+    <div className="dd-label">przód auta po prawej</div>
     <svg width={W} height={H} className="damage-diagram" data-testid="damage-diagram">
       <CarTop v={v} pose={{ x: 0, y: 0, psi: 0 }} color={color} variant="wreck" crush={field} sx={sx} sy={sy} k={k} />
       {zones.map((z) => {
@@ -101,7 +101,7 @@ export function DamageDiagram({ cv, color, onChange }: { cv: CaseVehicle; color:
       <span>Dach:</span>
       {ROOF_ZONES.map((l, i) => (
         <button key={i} className={`chip ${isOn('roof', i) ? 'on' : ''}`} disabled={!d} onClick={() => toggle('roof', i)} data-testid={`zone-roof-${i}`}>
-          {l}
+          {l.replace(' dachu', '')}
         </button>
       ))}
     </div>

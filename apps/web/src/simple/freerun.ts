@@ -12,7 +12,7 @@ import {
   type Scenario,
   type SimOutcome,
 } from '@crashit/physics-core';
-import { caseCurbs, caseVehicleParams, layoutPreview, type CaseVehicle, type SimpleCase, SURFACES, wheelsFor } from './case';
+import { caseCurbs, caseVehicleParams, layoutPreview, type CaseVehicle, type SimpleCase, type StepId, SURFACES, wheelsFor } from './case';
 
 /** How a vehicle is let go in the free run (no solver). */
 export interface VehicleDrive {
@@ -29,15 +29,15 @@ export const defaultDrive = (i: number): VehicleDrive => ({ speed: i === 0 ? 50 
 export const driveOf = (v: CaseVehicle, i: number): VehicleDrive => v.drive ?? defaultDrive(i);
 
 /** What is still missing before the vehicles can be let go. */
-export function freeMissing(c: SimpleCase): Array<{ step: 'vehicles'; text: string }> {
-  const out: Array<{ step: 'vehicles'; text: string }> = [];
+export function freeMissing(c: SimpleCase): Array<{ step: StepId; text: string }> {
+  const out: Array<{ step: StepId; text: string }> = [];
   const lay = layoutPreview(c);
   c.vehicles.forEach((v, i) => {
     const P = `P${i + 1}`;
-    if (!v.modelId) out.push({ step: 'vehicles', text: `wybierz model pojazdu ${P}` });
-    else if ((v.path?.length ?? 0) < 2 && !lay) out.push({ step: 'vehicles', text: `narysuj tor jazdy ${P} (albo zaznacz miejsce zderzenia, jeśli ${P} stał)` });
+    if (!v.modelId) out.push({ step: 'cars', text: `wybierz model pojazdu ${P}` });
+    else if ((v.path?.length ?? 0) < 2 && !lay) out.push({ step: 'crash', text: `narysuj tor jazdy ${P} (albo zaznacz miejsce zderzenia, jeśli ${P} stał)` });
   });
-  if (c.vehicles.every((v) => (v.path?.length ?? 0) < 2)) out.push({ step: 'vehicles', text: 'narysuj tor jazdy co najmniej jednego pojazdu' });
+  if (c.vehicles.every((v) => (v.path?.length ?? 0) < 2)) out.push({ step: 'crash', text: 'narysuj tor jazdy co najmniej jednego pojazdu' });
   return out;
 }
 

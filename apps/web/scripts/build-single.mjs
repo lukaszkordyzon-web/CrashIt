@@ -32,7 +32,7 @@ if (hits !== 1) throw new Error(`worker reference not found exactly once (${hits
 js = js.replace(workerRef, 'globalThis.__crashitWorkerUrl');
 
 const html = `<!doctype html>
-<html lang="pl" data-theme="dark">
+<html lang="pl" data-theme="light">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />

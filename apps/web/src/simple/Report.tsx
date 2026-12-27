@@ -3,6 +3,7 @@ import { BRAKE_BUILD_UP, crushAt, OBSTACLE_PROPS, pdofToClock, speedBeforeBrakin
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { VEH_COLORS } from '../colors';
+import { Tabs } from '../components/fields';
 import { SafetyPanel } from '../components/Safety';
 import { useApp } from '../store';
 import { caseMu, CONTACT_EFFECT, gradeAlong, LIGHT, REST_ATTITUDE, SKY, skidBeforeOf, SURFACES, vehicleName } from './case';
@@ -16,6 +17,7 @@ const kmh = (v: number) => Math.round(v * 3.6);
 export function Report() {
   const { built, caseData, solver, setMode, setView, setTime, setPlaying } = useApp();
   const [print, setPrint] = useState(false);
+  const [tab, setTab] = useState<'run' | 'time' | 'forces'>('run');
   if (!built) return null;
   const { scenario: sc, outcome: out } = built;
   const post = solver.posterior && !solver.stale ? solver.posterior : null;
@@ -123,10 +125,50 @@ export function Report() {
       </div>
       {warnings.map((w) => (
         <div key={w.key} className="status status-warning small" data-testid={`warn-${w.key}`}>
-          ⚠ {w.text}
+          {w.text}
         </div>
       ))}
 
+      <div className="row wrap">
+        <button
+          className="primary"
+          onClick={() => {
+            setView('2d');
+            setTime(-1);
+            setPlaying(true);
+          }}
+          data-testid="replay"
+        >
+          Odtwórz na mapie
+        </button>
+        <button
+          onClick={() => {
+            setView('3d');
+            setTime(-1);
+            setPlaying(true);
+          }}
+        >
+          Zobacz w 3D
+        </button>
+        <button onClick={() => setPrint(true)} data-testid="court-open" title="Raport do akt: dane, założenia, model, wyniki z przedziałami, szkic w skali, dane do odtworzenia obliczeń">
+          Raport do akt
+        </button>
+        <button onClick={() => setMode('expert')} title="Wszystkie parametry, dowody, rozkłady a posteriori i bilans energii">
+          Tryb ekspercki
+        </button>
+      </div>
+
+      <Tabs
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          ['run', 'Przebieg'],
+          ['time', 'Czas i droga'],
+          ['forces', 'Siły i osoby'],
+        ]}
+      />
+
+      {tab === 'run' && (<>
       <div className="story">
         <h3>Najbardziej prawdopodobny przebieg</h3>
         <p>
@@ -241,38 +283,9 @@ export function Report() {
         </tbody>
       </table>
 
-      <TimeSpacePanel marg={marg} />
-
-      <SafetyPanel sc={sc} out={out} names={caseData.vehicles.map((cv, i) => vehicleName(cv, i))} />
-
-      <div className="row wrap">
-        <button
-          className="primary"
-          onClick={() => {
-            setView('2d');
-            setTime(-1);
-            setPlaying(true);
-          }}
-          data-testid="replay"
-        >
-          ▶ Odtwórz na mapie
-        </button>
-        <button
-          onClick={() => {
-            setView('3d');
-            setTime(-1);
-            setPlaying(true);
-          }}
-        >
-          Zobacz w 3D
-        </button>
-        <button onClick={() => setPrint(true)} data-testid="court-open" title="Raport do akt: dane, założenia, model, wyniki z przedziałami, szkic w skali, dane do odtworzenia obliczeń">
-          📄 Raport do akt
-        </button>
-        <button onClick={() => setMode('expert')} title="Wszystkie parametry, dowody, rozkłady a posteriori i bilans energii">
-          Szczegóły dla eksperta →
-        </button>
-      </div>
+      </>)}
+      {tab === 'time' && <TimeSpacePanel marg={marg} />}
+      {tab === 'forces' && <SafetyPanel sc={sc} out={out} names={caseData.vehicles.map((cv, i) => vehicleName(cv, i))} />}
 
       {print && createPortal(<CourtReport onClose={() => setPrint(false)} />, document.body)}
 

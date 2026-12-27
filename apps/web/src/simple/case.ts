@@ -357,19 +357,29 @@ export const emptyCase = (): SimpleCase => ({
 
 /* ------------------------------ readiness ------------------------------ */
 
-export type StepId = 'place' | 'roads' | 'conditions' | 'vehicles' | 'impact' | 'wrecks' | 'traces' | 'damage' | 'result';
+/** Stages of describing an accident. */
+export type StepId = 'place' | 'cars' | 'crash' | 'result';
 
-export function missingFor(c: SimpleCase): Array<{ step: StepId; text: string }> {
-  const out: Array<{ step: StepId; text: string }> = [];
-  c.vehicles.forEach((v, i) => {
-    const P = `P${i + 1}`;
-    if (!v.modelId) out.push({ step: 'vehicles', text: `wybierz model pojazdu ${P}` });
-    if (!v.rest) out.push({ step: 'wrecks', text: `ustaw wrak ${P} na mapie` });
-    if (!v.damage || v.damage.zones.length === 0) out.push({ step: 'damage', text: `zaznacz uszkodzenia ${P}` });
-    if (v.heading === null) out.push({ step: 'impact', text: `wskaż, skąd jechał ${P}` });
+export interface Missing {
+  step: StepId;
+  text: string;
+  /** Vehicle concerned. */
+  car?: 0 | 1;
+}
+/** What is still needed before the reconstruction can be computed, in the order of the stages. */
+export function missingFor(c: SimpleCase): Missing[] {
+  const cars: Missing[] = [];
+  const crash: Missing[] = [];
+  c.vehicles.forEach((v, k) => {
+    const car = k as 0 | 1;
+    const P = `P${k + 1}`;
+    if (!v.modelId) cars.push({ step: 'cars', car, text: `wybierz model pojazdu ${P}` });
+    if (!v.damage || v.damage.zones.length === 0) cars.push({ step: 'cars', car, text: `zaznacz uszkodzenia ${P}` });
+    if (v.heading === null) crash.push({ step: 'crash', car, text: `wskaż, skąd jechał ${P}` });
+    if (!v.rest) crash.push({ step: 'crash', car, text: `ustaw ${P} tam, gdzie się zatrzymał` });
   });
-  if (!c.impact) out.push({ step: 'impact', text: 'wskaż miejsce zderzenia' });
-  return out;
+  if (!c.impact) crash.unshift({ step: 'crash', text: 'wskaż miejsce zderzenia' });
+  return [...cars, ...crash];
 }
 
 /* ------------------------- case → physics scenario ------------------------- */

@@ -51,6 +51,8 @@ interface AppState {
   mode: Mode;
   // simple mode
   caseData: SimpleCase;
+  /** Grows when another case is opened (views start afresh). */
+  caseNo: number;
   step: StepId;
   /** Solved parameter values for the case (null = not solved yet). */
   caseValues: ParamValues | null;
@@ -68,6 +70,9 @@ interface AppState {
   solver: SolverState;
   /** Result of letting the vehicles go without the solver (shown instead of the solved case while set). */
   freeRun: FreeRunView | null;
+  /** Earlier / undone states of the case (undo, redo). */
+  past: SimpleCase[];
+  future: SimpleCase[];
 
   setMode: (m: Mode) => void;
   setStep: (s: StepId) => void;
@@ -85,6 +90,8 @@ interface AppState {
   setPlaying: (p: boolean) => void;
   setSolver: (s: Partial<SolverState>) => void;
   setFreeRun: (f: FreeRunView | null) => void;
+  undo: () => void;
+  redo: () => void;
 }
 
 export const RECORD_DT = 0.02;
@@ -109,6 +116,17 @@ function loadSaved(): { caseData: SimpleCase; caseValues: ParamValues | null; st
   }
 }
 
+/** Steps of cases saved before the wizard was reduced to four stages. */
+const OLD_STEPS: Record<string, StepId> = { roads: 'place', conditions: 'place', vehicles: 'cars', damage: 'cars', impact: 'crash', wrecks: 'crash', traces: 'crash' };
+const stepOf = (s: string | undefined): StepId => (s ? (OLD_STEPS[s] ?? (s as StepId)) : 'place');
+
+/** Changes closer together than this [ms] (a drag, typing) are undone as one. */
+const UNDO_GAP = 600;
+const UNDO_MAX = 60;
+let lastEdit = 0;
+// every press starts a new step: one click or one whole drag is one undo
+if (typeof window !== 'undefined') window.addEventListener('pointerdown', () => (lastEdit = 0), true);
+
 const saved = loadSaved();
 const initialCase = saved?.caseData ? freshRoads(saved.caseData) : emptyCase();
 const initialExpert = presetSideImpact();
@@ -116,7 +134,8 @@ const initialExpert = presetSideImpact();
 export const useApp = create<AppState>((set, get) => ({
   mode: 'simple',
   caseData: initialCase,
-  step: saved?.step ?? 'place',
+  caseNo: 0,
+  step: stepOf(saved?.step),
   caseValues: saved?.caseValues ?? null,
   built: build(initialCase, saved?.caseValues ?? null),
   welcome: !saved,
@@ -128,6 +147,8 @@ export const useApp = create<AppState>((set, get) => ({
   playing: false,
   solver: emptySolver,
   freeRun: null,
+  past: [],
+  future: [],
 
   setMode: (mode) => {
     const st = get();
@@ -136,21 +157,42 @@ export const useApp = create<AppState>((set, get) => ({
       set({ mode, scenario: st.built.scenario, outcome: st.built.outcome });
     } else set({ mode });
   },
-  setStep: (step) => set({ step }),
+  // describing the place and the collision happens on the map
+  setStep: (step) => set(step === 'place' || step === 'crash' ? { step, view: '2d' } : { step }),
   setCase: (c0, values = null) => {
     const c = freshRoads(c0);
-    set({ caseData: c, caseValues: values, built: build(c, values), solver: emptySolver, freeRun: null, time: -PRE_IMPACT_T, playing: false });
+    lastEdit = 0;
+    set({ caseData: c, caseNo: get().caseNo + 1, caseValues: values, built: build(c, values), solver: emptySolver, freeRun: null, time: -PRE_IMPACT_T, playing: false, past: [], future: [] });
   },
   updateCase: (fn) => {
     const c = structuredClone(get().caseData);
     fn(c);
     const st = get();
+    const now = Date.now();
+    const joined = now - lastEdit < UNDO_GAP && st.past.length > 0 && !st.future.length;
+    lastEdit = now;
     set({
+      past: joined ? st.past : [...st.past, st.caseData].slice(-UNDO_MAX),
+      future: [],
       caseData: c,
       built: build(c, st.caseValues),
       solver: st.solver.result ? { ...st.solver, stale: true } : st.solver,
       freeRun: null,
     });
+  },
+  undo: () => {
+    const st = get();
+    const c = st.past[st.past.length - 1];
+    if (!c) return;
+    lastEdit = 0;
+    set({ past: st.past.slice(0, -1), future: [st.caseData, ...st.future], caseData: c, built: build(c, st.caseValues), solver: st.solver.result ? { ...st.solver, stale: true } : st.solver, freeRun: null });
+  },
+  redo: () => {
+    const st = get();
+    const c = st.future[0];
+    if (!c) return;
+    lastEdit = 0;
+    set({ past: [...st.past, st.caseData], future: st.future.slice(1), caseData: c, built: build(c, st.caseValues), solver: st.solver.result ? { ...st.solver, stale: true } : st.solver, freeRun: null });
   },
   updateCaseMeta: (fn) => {
     const c = structuredClone(get().caseData);

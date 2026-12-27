@@ -25,7 +25,14 @@ export function BaseLayer({ basemap, src, site, tx, size, sketch = false }: { ba
         {basemap === 'schema' && <SchemaLayer tx={tx} size={size} sketch />}
       </g>
     );
-  if (src) return <TileLayer src={src} site={site} tx={tx} />;
+  if (src)
+    return (
+      <g>
+        {/* the grid shows until the tiles arrive (or when they cannot) */}
+        <GridLayer tx={tx} size={size} />
+        <TileLayer src={src} site={site} tx={tx} />
+      </g>
+    );
   if (basemap === 'schema') return <SchemaLayer tx={tx} size={size} />;
   return <GridLayer tx={tx} size={size} />;
 }
@@ -58,7 +65,7 @@ export function GridLayer({ tx, size, sketch = false }: { tx: ViewTx; size: { w:
   for (let y = Math.ceil(tx.bounds.y0 / step) * step; y <= tx.bounds.y1; y += step) gy.push(y);
   return (
     <g>
-      <rect width={size.w} height={size.h} fill={sketch ? '#fbfbf9' : '#1d2024'} />
+      <rect width={size.w} height={size.h} fill={sketch ? '#fbfbf9' : '#c9ccc6'} />
       {gx.map((x) => (
         <line key={`x${x}`} x1={tx.sx(x)} x2={tx.sx(x)} y1={0} y2={size.h} className={sketch ? 'grid-paper' : x === 0 ? 'grid0' : 'grid'} />
       ))}

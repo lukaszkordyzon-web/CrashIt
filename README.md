@@ -9,16 +9,13 @@ z oceną niepewności (ważenie istotności). Wizualizacja: React + Three.js (de
 
 **Prosty** (domyślny) — kreator dla każdego, kto chce sprawdzić, jak mógł przebiegać wypadek:
 
-1. **Miejsce** — wyszukiwanie adresu, podkład: mapa OSM, ortofotomapa z Geoportalu, zdjęcie satelitarne, schemat skrzyżowania (offline) lub siatka. Przycisk „Wczytaj prawdziwe otoczenie” pobiera ortofotomapę i wysokości terenu (GUGiK, geoportal.gov.pl) oraz budynki, drzewa i latarnie (© współtwórcy OpenStreetMap, ODbL). Zdjęcie jest wtedy nawierzchnią w 3D, a spadek z modelu terenu i pobliskie drzewa można przyjąć do obliczeń. Teren poza miejscem zdarzenia, budynki i niedodane drzewa są tylko obrazem. Wymaga połączenia z serwerami map, więc nie działa w wersji na claude.ai.
-2. **Pojazdy** — baza ~40 popularnych modeli (wymiary, masa, kształt nadwozia) + osoby/bagaż;
-   kolor lakieru i opcjonalnie własny model 3D `.glb` (zostaje w przeglądarce, dopasowany do wymiarów, z odkształceniem).
-3. **Wraki** — przeciąganie i obracanie realistycznych sylwetek tam, gdzie pojazdy się zatrzymały.
-4. **Uszkodzenia** — 12 stref na schemacie auta + głębokość → szacunek EES (CRASH3).
-5. **Zderzenie** — kliknięcie miejsca zderzenia (z promieniem niepewności) i strzałki „skąd jechał”.
-6. **Warunki** — nawierzchnia (przyczepność z rozrzutem), hamowanie, ślady przed zderzeniem, **krawężniki**
-   (rysowane na mapie, 6/12/20 cm; na schemacie skrzyżowania — jednym kliknięciem).
-7. **Wynik** — CEM w Web Workerach; raport: prędkości z przedziałem P5–P95, prędkość przed hamowaniem,
-   opis przebiegu, Δv, EES, kierunek uderzenia, ocena dopasowania; odtwarzanie na mapie i w 3D.
+1. **Miejsce** — wyszukiwanie adresu i „Wczytaj otoczenie”: ortofotomapa i wysokości terenu (GUGiK, geoportal.gov.pl) oraz drogi, budynki, drzewa i latarnie (© współtwórcy OpenStreetMap, ODbL). Zdjęcie jest wtedy nawierzchnią w 3D, a spadek z modelu terenu i pobliskie drzewa można przyjąć do obliczeń. Teren poza miejscem zdarzenia, budynki i niedodane drzewa są tylko obrazem. Wymaga połączenia z serwerami map, więc nie działa w wersji na claude.ai. Drogi, krawężniki i obiekty rysuje się narzędziami pod mapą; pogoda i nawierzchnia są w zwijanej sekcji.
+2. **Auta** — po jednym: model z bazy ~40 popularnych aut, wgniecione strefy na schemacie i stopień uszkodzeń (szacunek EES, CRASH3). W zwijanych sekcjach: obciążenie, pomiary z oględzin, kolor, własny model 3D `.glb`.
+3. **Zderzenie** — na mapie: miejsce zderzenia, skąd jechały i gdzie stanęły pojazdy; narzędziami pod mapą tor jazdy, ślady kół i początek dachowania. W panelu: hamowanie, koła po zderzeniu, uderzone obiekty, dokładność danych.
+4. **Wynik** — CEM w Web Workerach; prędkości z przedziałem P5–P95 na wierzchu, reszta raportu w zakładkach (przebieg, czas i droga, siły i osoby); odtwarzanie na mapie i w 3D, raport do akt.
+
+Każdą zmianę można cofnąć (Ctrl+Z) i ponowić (Ctrl+Shift+Z). Podkład mapy, nakładki i szkic na białym tle są pod przyciskiem warstw,
+a zapis, wczytanie, przykład i tryb ekspercki w menu „⋯”.
 
 Sprawa zapisuje się automatycznie w przeglądarce (localStorage) i do pliku JSON.
 
@@ -87,7 +84,7 @@ Panoramy nieba: [Poly Haven](https://polyhaven.com) (CC0), z paczki `@pmndrs/ass
 pnpm install
 pnpm dev          # aplikacja: http://localhost:5173
 pnpm test         # testy jednostkowe i walidacyjne (Vitest)
-pnpm e2e          # E2E w Chromium: kreator, przykład (odzyskane prędkości), UI (Web Workery) = wynik Node
+pnpm e2e          # E2E w Chromium: kreator, przykład (odzyskane prędkości), UI (Web Workery) = wynik Node; jedna część: pnpm e2e case|example|place
 pnpm typecheck
 pnpm solve side --seed 42   # CEM z wiersza poleceń (side | frontal | rear | plik.json)
 ```

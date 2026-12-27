@@ -5,8 +5,10 @@
  *  2. expert mode (Etap 3 acceptance) — the CEM coordinator + Web Worker pool give the same result as the Node evaluator
  *     for the same scenario and seed.
  * Map tiles are served by a local placeholder (no network needed).
- * Usage: pnpm e2e   (starts Vite itself; uses the pre-installed Chromium/Playwright)
+ * Usage: pnpm e2e [case|example|place]   (starts Vite itself; uses the pre-installed Chromium/Playwright).
+ * Without a part name the three independent parts run side by side.
  */
+import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { ParamSpace, runCem, SyncEvaluator } from '@crashit/cem-solver';
@@ -18,10 +20,32 @@ const require = createRequire(import.meta.url);
 // Pre-installed in the environment (not a project dependency) — loaded untyped.
 const { chromium } = require('playwright');
 
+const PARTS = ['case', 'example', 'place'] as const;
+const part = process.argv[2] as (typeof PARTS)[number] | undefined;
+if (!part) {
+  const codes = await Promise.all(
+    PARTS.map(
+      (p) =>
+        new Promise<number>((done) => {
+          const c = spawn(process.execPath, [...process.execArgv, fileURLToPath(import.meta.url), p], { stdio: ['ignore', 'pipe', 'pipe'] });
+          let out = '';
+          c.stdout.on('data', (d) => (out += d));
+          c.stderr.on('data', (d) => (out += d));
+          c.on('close', (code) => {
+            console.log(`--- ${p}\n${out.trimEnd()}`);
+            done(code ?? 1);
+          });
+        }),
+    ),
+  );
+  process.exit(codes.some(Boolean) ? 1 : 0);
+}
+const PORT = 5199 + PARTS.indexOf(part);
+
 const SETTINGS = { samples: 120, maxIter: 6, seed: 7 };
 const root = fileURLToPath(new URL('..', import.meta.url));
 
-const server = await createServer({ root, configFile: `${root}/vite.config.ts`, server: { port: 5199, strictPort: true }, logLevel: 'error' });
+const server = await createServer({ root, configFile: `${root}/vite.config.ts`, cacheDir: `node_modules/.vite-e2e-${part}`, server: { port: PORT, strictPort: true, ws: { port: PORT + 100 } }, logLevel: 'error' });
 await server.listen();
 const browser = await chromium.launch();
 let failed = false;
@@ -32,6 +56,7 @@ const check = (ok: boolean, msg: string) => {
 
 try {
   const page = await browser.newPage({ viewport: { width: 1500, height: 900 } });
+  page.setDefaultTimeout(15000);
   const errors: string[] = [];
   page.on('pageerror', (e: Error) => errors.push(e.message));
   page.on('console', (m: { type(): string; text(): string }) => m.type() === 'error' && errors.push(m.text()));
@@ -39,25 +64,28 @@ try {
   await page.route(/tile\.openstreetmap|arcgisonline|nominatim/, (r: any) =>
     r.request().url().includes('nominatim') ? r.fulfill({ json: [] }) : r.fulfill({ contentType: 'image/svg+xml', body: TILE }),
   );
-  await page.goto('http://localhost:5199', { waitUntil: 'networkidle' });
+  await page.goto(`http://localhost:${PORT}`, { waitUntil: 'networkidle' });
   check(await page.locator('[data-testid=plan2d]').isVisible(), 'map rendered');
   check(await page.locator('[data-testid=welcome]').isVisible(), 'welcome screen shown on first visit');
   const state = () => page.evaluate(() => (window as unknown as { __crashit: { getState(): any } }).__crashit.getState());
 
+  let st: any;
+  if (part === 'case') {
   // ---------- 1a. new case through the wizard ----------
   await page.click('[data-testid=welcome-new]');
-  await page.click('[data-testid=step-vehicles]');
+  await page.click('[data-testid=step-cars]');
   for (const [i, q, id] of [
     [0, 'octavia', 'skoda-octavia-3'],
     [1, 'yaris', 'toyota-yaris-4'],
   ] as const) {
+    await page.click(`[data-testid=car${i}]`);
     await page.locator(`[data-testid=vehicle${i}] input[aria-label="szukaj modelu"]`).fill(q);
     await page.click(`[data-testid=vehicle${i}] [data-testid=model-${id}]`);
   }
-  let st = await state();
+  st = await state();
   check(st.caseData.vehicles.every((v: any) => v.modelId && v.rest), 'models picked from the database, wrecks placed on the map');
   // drag wreck P2 by 3 m east
-  await page.click('[data-testid=step-wrecks]');
+  await page.click('[data-testid=step-crash]');
   const wb = (await page.locator('[data-testid=wreck1]').boundingBox())!;
   const x0 = st.caseData.vehicles[1].rest.x;
   await page.mouse.move(wb.x + wb.width / 2, wb.y + wb.height / 2);
@@ -66,15 +94,24 @@ try {
   await page.mouse.up();
   st = await state();
   check(st.caseData.vehicles[1].rest.x > x0 + 0.5, `wreck dragged on the map (x ${x0.toFixed(1)} → ${st.caseData.vehicles[1].rest.x.toFixed(1)} m)`);
-  await page.click('[data-testid=step-damage]');
+  // one undo takes the whole drag back, redo repeats it
+  const x1 = st.caseData.vehicles[1].rest.x;
+  await page.keyboard.press('Control+z');
+  const xu = (await state()).caseData.vehicles[1].rest.x;
+  await page.click('[data-testid=redo]');
+  check(Math.abs(xu - x0) < 1e-9 && (await state()).caseData.vehicles[1].rest.x === x1, 'undo and redo of a drag');
+  await page.click('[data-testid=step-cars]');
+  await page.click('[data-testid=car0]');
   await page.click('[data-testid=damage0] [data-testid=zone-front-1]');
   await page.click('[data-testid=damage0] [data-testid=zone-left-0]');
+  await page.click('[data-testid=next]'); // leads to the second car
   await page.click('[data-testid=damage1] [data-testid=zone-left-0]');
   await page.click('[data-testid=damage1] [data-testid=zone-left-1]');
   st = await state();
   check(st.caseData.vehicles[1].damage?.face === 'left' && st.caseData.vehicles[1].damage.zones.length === 2, 'damage zones marked');
   check(st.caseData.vehicles[0].damage?.face === 'front' && st.caseData.vehicles[0].damage.other?.left?.[0] === 0, 'damage on two sides: front (main impact) and front of the left side');
-  await page.click('[data-testid=step-impact]');
+  await page.click('[data-testid=next]');
+  await page.click('[data-testid=car0]');
   const pb = (await page.locator('[data-testid=plan2d]').boundingBox())!;
   await page.mouse.click(pb.x + pb.width * 0.45, pb.y + pb.height * 0.55);
   st = await state();
@@ -90,13 +127,13 @@ try {
   check(st.caseData.vehicles.every((v: any) => v.heading !== null), 'directions of travel set with the map handles');
   // path of travel drawn on the map: two points, finished by clicking the impact point
   await page.click('[data-testid=path-draw0]');
-  await page.mouse.click(pb.x + pb.width * 0.1, pb.y + pb.height * 0.9);
+  await page.mouse.click(pb.x + pb.width * 0.1, pb.y + pb.height * 0.75);
   await page.mouse.click(pb.x + pb.width * 0.2, pb.y + pb.height * 0.6);
   await page.mouse.click(pb.x + pb.width * 0.45, pb.y + pb.height * 0.55);
   st = await state();
   check(st.caseData.vehicles[0].path?.length === 2 && st.built?.scenario.approach?.[0]?.length === 2 && st.caseData.impact && Math.abs(st.caseData.impact.x - st.caseData.vehicles[0].path[1].x) > 1, 'path of travel drawn on the map, used by the replay');
   // kerb drawn on the map (conditions step) becomes part of the physics scenario
-  await page.click('[data-testid=step-roads]');
+  await page.click('[data-testid=step-place]');
   // road from a template: crossroads (centre + direction), its kerbs join the physics
   await page.click('[data-testid=road-cross]');
   const rb = (await page.locator('[data-testid=plan2d]').boundingBox())!;
@@ -137,30 +174,33 @@ try {
   const cs = st.caseData.curbs ?? [];
   check(cs.length === 2 && cs[0].b.x === cs[1].a.x && cs[0].b.y === cs[1].a.y && st.built?.scenario.curbs?.length === k1 + 2, 'kerb drawn on the map as one continuous run, used by the physics');
   // roadside objects: a lamp post (one click) and a steel barrier (two clicks)
+  await page.click('[data-testid=obj-menu]');
   await page.click('[data-testid=obj-lamp]');
-  await page.mouse.click(kb.x + kb.width * 0.3, kb.y + kb.height * 0.85);
+  await page.mouse.click(kb.x + kb.width * 0.1, kb.y + kb.height * 0.75);
   await page.click('[data-testid=obj-guardrail]');
-  await page.mouse.click(kb.x + kb.width * 0.6, kb.y + kb.height * 0.85);
-  await page.mouse.click(kb.x + kb.width * 0.9, kb.y + kb.height * 0.85);
+  await page.mouse.click(kb.x + kb.width * 0.85, kb.y + kb.height * 0.6);
+  await page.mouse.click(kb.x + kb.width * 0.85, kb.y + kb.height * 0.9);
   await page.keyboard.press('Escape');
   st = await state();
   const ob = st.caseData.obstacles ?? [];
   check(ob.length === 2 && ob[0].kind === 'lamp' && ob[1].kind === 'guardrail' && !!ob[1].b && st.built?.scenario.obstacles?.length === 2, 'lamp post and steel barrier placed on the map, used by the physics');
   // weather
-  await page.click('[data-testid=step-conditions]');
+  await page.click('[data-testid=fold-conditions]');
   await page.click('[data-testid=sky] >> text=deszcz');
   st = await state();
   check(st.caseData.weather?.sky === 'rain' && st.caseData.surface === 'wet', 'weather set; rain switches the dry road to wet');
   // plan: wreck on its roof, start of the roll-over, braking marks, struck object
-  await page.click('[data-testid=step-wrecks]');
+  await page.click('[data-testid=step-crash]');
+  await page.click('[data-testid=car1]');
   await page.click('[data-testid=attitude-chips1] >> text=na dachu');
   await page.click('[data-testid=roll-start1]');
   await page.mouse.click(rb.x + rb.width * 0.62, rb.y + rb.height * 0.35);
-  await page.click('[data-testid=step-traces]');
+  await page.click('[data-testid=dock-car0]');
   await page.click('[data-testid=skid-draw0-before]');
   await page.mouse.click(rb.x + rb.width * 0.2, rb.y + rb.height * 0.62);
   await page.mouse.click(rb.x + rb.width * 0.4, rb.y + rb.height * 0.62);
   await page.keyboard.press('Escape');
+  await page.click('[data-testid=fold-contacts]');
   await page.selectOption('[data-testid=contacts] select[aria-label=pojazd]', '1');
   await page.selectOption('[data-testid=contacts] select[aria-label=skutek]', 'broken');
   await page.click('[data-testid=contact-add]');
@@ -176,9 +216,13 @@ try {
   check(await page.locator('[data-testid=solve]').isVisible(), 'complete case is ready to compute');
   check(st.built !== null && st.built.scenario.unknowns.length === 12, 'physics scenario built from the case (incl. braking after the impact)');
 
+  }
+
+  if (part === 'example') {
+  await page.click('[data-testid=welcome-new]');
   // ---------- 1b. example case solved in the browser ----------
-  await page.click('[data-testid=step-place]');
-  await page.click('text=★ Wczytaj przykład');
+  await page.click('[data-testid=menu]');
+  await page.click('[data-testid=menu-demo]');
   // the example starts computing by itself, the computations stream past live
   await page.waitForSelector('[data-testid=live-log] .live-row', { timeout: 60_000 });
   check(true, 'live computation log streams during the search');
@@ -190,7 +234,9 @@ try {
   check(Math.abs(v1 - DEMO_TRUTH.v1 * 3.6) < 6 && Math.abs(v2 - DEMO_TRUTH.v2 * 3.6) < 6, `example: speeds recovered (${v1.toFixed(0)} / ${v2.toFixed(0)} km/h, true 52 / 31)`);
   check(m1.q05 <= DEMO_TRUTH.v1 && DEMO_TRUTH.v1 <= m1.q95, `example: true v1 inside the reported P5–P95 (${(m1.q05 * 3.6).toFixed(0)}–${(m1.q95 * 3.6).toFixed(0)} km/h)`);
   check(await page.locator('[data-testid=hero0]').innerText().then((t: string) => /km\/h/.test(t)), 'report shows speeds');
+  await page.click('[role=tab] >> text=Siły i osoby');
   check(await page.locator('[data-testid=safety]').isVisible(), 'report shows forces and occupant safety');
+  await page.click('[role=tab] >> text=Czas i droga');
   check(/zderzenie przestrzennie do uniknięcia/.test(await page.locator('[data-testid=ts-limit0]').innerText()), 'time–space: at 50 km/h P1 would have stopped before the collision point');
   await page.click('[data-testid=court-open]');
   await page.waitForSelector('[data-testid=court-report]');
@@ -198,6 +244,7 @@ try {
   const court = await page.locator('[data-testid=court-report]').innerText();
   check(/Szkic sytuacyjny w skali/.test(court) && /skala 1:\d+/.test(court) && /ziarno losowania 1/.test(court), 'printable report: scale sketch, solver seed and input fingerprint');
   await page.click('text=✕ Zamknij');
+  await page.click('[role=tab] >> text=Siły i osoby');
   check(/zablokowane/.test(await page.locator('[data-testid=safety1]').innerText()), 'struck wheel of P2 reported as jammed by the crush');
   check(/szczegółowy/.test(await page.locator('[data-testid=impact-model]').innerText()), 'impact computed with the detailed structure model');
   check(/Co się zgniotło[\s\S]*cm/i.test(await page.locator('[data-testid=safety0]').innerText()), 'crushed structural parts listed from the element crush');
@@ -207,6 +254,7 @@ try {
   check(t2 > t1 || t2 > 0, `replay animation runs after computing (t ${t1.toFixed(2)} → ${t2.toFixed(2)} s)`);
 
   // ---------- 2. expert mode: browser = Node ----------
+  await page.click('[data-testid=menu]');
   await page.click('[data-testid=mode-expert]');
   await page.selectOption('select[aria-label=scenariusz]', 'side');
   await page.waitForTimeout(200);
@@ -242,6 +290,15 @@ try {
   await page.waitForTimeout(500);
   check(true, '3D view rendered');
 
+  }
+
+  if (part === 'place') {
+  await page.evaluate(async (m: string) => {
+    const { demoCase } = await import(/* @vite-ignore */ m);
+    const s = (window as any).__crashit.getState();
+    s.setCase(demoCase(), null);
+    s.setWelcome(false);
+  }, '/src/simple/demo.ts');
   // the real place: orthophoto and heights (Geoportal), buildings and trees (OpenStreetMap), all answered here
   const cors = { 'access-control-allow-origin': '*' };
   const PHOTO = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAAAAADhZOFXAAAAFklEQVR4nGM4AQR5QMCAhwEiQBw8DABzkybBdvwg+wAAAABJRU5ErkJggg==', 'base64');
@@ -255,7 +312,7 @@ try {
   const block = [near(20, 20), near(40, 20), near(40, 32), near(20, 32), near(20, 20)];
   const surroundBody = JSON.stringify({ elements: [{ type: 'way', tags: { building: 'yes', 'building:levels': '4' }, geometry: block }, { type: 'node', ...near(12, 12), tags: { natural: 'tree' } }] });
   await page.route(/overpass/, (r: any) => r.fulfill({ contentType: 'application/json', body: surroundBody, headers: cors }));
-  await page.click('text="Prosty"');
+  if (await page.locator('[data-testid=mode-simple]').count()) await page.click('[data-testid=mode-simple]');
   await page.locator('.view-head button').first().click();
   await page.click('[data-testid=step-place]');
   await page.click('[data-testid=real-load]');
@@ -268,7 +325,7 @@ try {
     `real place loaded: photo, building, tree as an obstacle, slope ${st.caseData.slope.grade}% from the terrain model`,
   );
   await page.locator('.view-head button').nth(1).click();
-  await page.waitForSelector('[data-testid=scene3d] canvas');
+  await page.waitForSelector('[data-testid=scene3d] canvas', { timeout: 45_000 });
   await page.waitForTimeout(1500);
   check(errors.length === 0, 'orthophoto, building and tree drawn in 3D without errors');
   await page.unroute(/overpass/);
@@ -277,9 +334,10 @@ try {
   const osmFixture = new URL('./fixtures/osm-sample.json', import.meta.url);
   const osmBody = (await import('node:fs')).readFileSync(osmFixture, 'utf8');
   await page.route(/overpass/, (r: any) => r.fulfill({ contentType: 'application/json', body: osmBody, headers: { 'access-control-allow-origin': '*' } }));
-  await page.click('text="Prosty"');
+  if (await page.locator('[data-testid=mode-simple]').count()) await page.click('[data-testid=mode-simple]');
   await page.locator('.view-head button').first().click();
-  await page.click('[data-testid=step-roads]');
+  await page.click('[data-testid=step-place]');
+  await page.click('[data-testid=fold-roads]');
   await page.click('[data-testid=osm-load]');
   await page.waitForSelector('[data-testid=osm-msg]');
   st = await state();
@@ -346,6 +404,7 @@ try {
   await page.click('[data-testid=free-run]');
   await page.waitForSelector('[data-testid=free-summary]', { timeout: 30000 });
   check(/nie utrzymał toru/.test(await page.locator('[data-testid=free-summary]').innerText()), 'free run: at 90 km/h P2 cannot hold the bend (tyres / steering at the limit)');
+  }
   check(errors.length === 0, `no console errors${errors.length ? `: ${errors.join(' | ')}` : ''}`);
 } finally {
   await browser.close();
