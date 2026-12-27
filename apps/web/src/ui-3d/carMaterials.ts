@@ -54,6 +54,26 @@ const tyreBump = () => {
   return t;
 };
 
+/**
+ * Torn sheet metal: the vertex attribute `tear` (0 whole … 1 gone) is cut at a ragged line inside the triangles, so
+ * that the edge does not follow the mesh. Geometries without the attribute read 0.
+ */
+export const tearable = <M extends THREE.Material>(m: M): M => {
+  m.onBeforeCompile = (s) => {
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nattribute float tear;\nvarying float vTear;\nvarying vec3 vTearP;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvTear = tear;\nvTearP = position;');
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vTear;\nvarying vec3 vTearP;').replace(
+      '#include <clipping_planes_fragment>',
+      `#include <clipping_planes_fragment>
+      if (vTear > 0.02) {
+        float r = sin(vTearP.x * 61.0 + 2.0 * sin(vTearP.z * 47.0)) * sin(vTearP.y * 53.0 + 2.0 * sin(vTearP.x * 39.0)) + 0.5 * sin(vTearP.z * 151.0 + 3.0 * sin(vTearP.y * 97.0));
+        if (vTear + 0.13 * r > 0.5) discard;
+      }`,
+    );
+  };
+  m.customProgramCacheKey = () => 'tearable';
+  return m;
+};
+
 let shared: ReturnType<typeof make> | null = null;
 function make() {
   const m: Record<Exclude<MatName, 'paint' | 'plate'>, THREE.Material> = {
@@ -78,11 +98,20 @@ function make() {
     slat: P({ color: '#101113', roughness: 0.42, clearcoat: 0.25, side: DS }),
     interior: P({ color: '#2c2e31', roughness: 0.85, side: DS }),
     seat: P({ color: '#303236', roughness: 0.95, sheen: 0.4, sheenColor: new THREE.Color('#5a5c60'), sheenRoughness: 0.6 }),
+    // under the skin
+    steel: P({ color: '#8b9094', metalness: 0.35, roughness: 0.55, side: DS }),
+    alloy: P({ color: '#aeb2b5', metalness: 0.75, roughness: 0.45, side: DS }),
+    iron: P({ color: '#33363a', metalness: 0.5, roughness: 0.55, side: DS }),
+    cooler: P({ color: '#3f4347', metalness: 0.6, roughness: 0.6, side: DS }),
+    spring: P({ color: '#a8322a', metalness: 0.2, roughness: 0.4 }),
+    exhaust: P({ color: '#8a7f73', metalness: 0.8, roughness: 0.5, side: DS }),
+    tank: P({ color: '#b9bcb4', roughness: 0.45 }),
     mirror: P({ color: '#dfe6ec', metalness: 1, roughness: 0.02 }),
   };
+  for (const k of Object.keys(m) as Array<keyof typeof m>) if (!['glass', 'privacy', 'lens', 'tailLens', 'drl', 'tailLed', 'beam'].includes(k)) tearable(m[k]);
   return {
     m,
-    liner: P({ color: '#5c5e60', roughness: 0.95, side: THREE.BackSide, envMapIntensity: 0.5 }),
+    liner: tearable(P({ color: '#5c5e60', roughness: 0.95, side: THREE.BackSide, envMapIntensity: 0.5 })),
     tyre: P({ color: '#2b2b2c', roughness: 0.8, bumpMap: tyreBump(), bumpScale: 2.2 }),
     rim: P({ color: '#b4b8bd', metalness: 0.95, roughness: 0.27, clearcoat: 0.4, clearcoatRoughness: 0.1, side: DS }),
     rimDark: P({ color: '#2a2c2f', metalness: 0.8, roughness: 0.4, side: DS }),
@@ -93,7 +122,7 @@ function make() {
 export const carMaterials = () => (shared ??= make());
 
 export const paintMaterial = (p: Paint) =>
-  P({
+  tearable(P({
     color: p.hex,
     metalness: p.metallic ? 0.62 : 0,
     roughness: p.metallic ? 0.33 : 0.5,
@@ -101,7 +130,7 @@ export const paintMaterial = (p: Paint) =>
     clearcoatRoughness: 0.03,
     envMapIntensity: 1.05,
     side: THREE.FrontSide,
-  });
+  }));
 
 /** Number plate P1 / P2: EU band and a neutral text (never a real registration). */
 export const plateMaterial = (i: number) =>
@@ -194,6 +223,10 @@ export const crackMaterial = () =>
       }
     }),
   }));
+
+let ghost: THREE.Material | null = null;
+/** The skin in the view of the structure: a thin shell through which everything is seen. */
+export const ghostMaterial = () => (ghost ??= tearable(P({ color: '#a9c2d6', roughness: 0.25, transparent: true, opacity: 0.13, depthWrite: false, side: THREE.FrontSide })));
 
 /** Reflections of the sky on polished surfaces are stronger than the ambient light that the same panorama gives. */
 const POLISHED: MatName[] = ['glass', 'privacy', 'lens', 'tailLens', 'gloss', 'chrome', 'satin', 'mirror'];

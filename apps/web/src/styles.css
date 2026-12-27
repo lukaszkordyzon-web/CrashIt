@@ -117,6 +117,7 @@ input[type='number']::-webkit-inner-spin-button { opacity: 0.4; }
 .wizard-nav { display: flex; gap: 8px; padding: 12px 16px 16px; }
 .wizard-nav button { padding: 12px 16px; border-radius: 12px; }
 .stack { display: flex; flex-direction: column; gap: 14px; }
+.wizard-body > .chips { margin-bottom: 12px; }
 .lead { margin: 0; color: var(--text-secondary); }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .row.center { justify-content: center; }
@@ -399,7 +400,9 @@ ul.parts li b { font-weight: 600; }
 .view3d-bar div { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; border-radius: 11px; background: var(--surface-1); box-shadow: var(--shadow); }
 .view3d-bar button { border: none; border-radius: 8px; background: transparent; color: var(--text-secondary); font-weight: 500; font-size: 13px; padding: 7px 11px; white-space: nowrap; }
 .view3d-bar > button { background: var(--surface-1); border-radius: 11px; padding: 10px 13px; box-shadow: var(--shadow); }
-.view3d-bar button:hover { color: var(--text-primary); }
+.view3d-bar > .push { margin-left: auto; }
+.view3d-bar > .push.on { background: var(--text-primary); color: var(--surface-1); }
+.view3d-bar button:not(.push.on):hover { color: var(--text-primary); }
 .view3d-bar div button.on { background: var(--surface-2); color: var(--text-primary); }
 .label3d { color: #fff; font-weight: 700; font-size: 12px; background: #000a; padding: 1px 6px; border-radius: 4px; pointer-events: none; }
 .car-tag {
@@ -508,7 +511,8 @@ ul.parts li b { font-weight: 600; }
   .dock-wrap { bottom: 8px; max-width: calc(100% - 12px); }
   .dock { width: 100%; }
   .tool span { font-size: 11px; }
-  .view3d-bar { left: 12px; top: 64px; }
+  .view3d-bar { left: 12px; top: 64px; flex-wrap: wrap; justify-content: flex-start; }
+  .view3d-bar > .push { margin-left: 0; }
   .timeline { gap: 10px; flex-wrap: wrap; }
   .timeline .speed, .timeline .time { min-width: 0; }
   .welcome { grid-template-columns: 1fr; }

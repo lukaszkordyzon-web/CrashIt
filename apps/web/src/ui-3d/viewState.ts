@@ -5,6 +5,9 @@ interface ViewState {
   camera: CameraMode;
   /** Full detail, or a lighter picture for slow graphics cards. */
   quality: 'high' | 'eco';
+  /** Skin shown as a thin transparent shell, with the structure under it. */
+  xray: boolean;
+  setXray: (x: boolean) => void;
   setCamera: (c: CameraMode) => void;
   setQuality: (q: 'high' | 'eco') => void;
 }
@@ -22,6 +25,8 @@ const stored = (): 'high' | 'eco' => {
 export const useView3D = create<ViewState>((set) => ({
   camera: 'orbit',
   quality: stored(),
+  xray: false,
+  setXray: (xray) => set({ xray }),
   setCamera: (camera) => set({ camera }),
   setQuality: (quality) => {
     try {

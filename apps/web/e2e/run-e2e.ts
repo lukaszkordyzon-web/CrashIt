@@ -472,6 +472,13 @@ try {
   await page.click('[data-testid=path-del]');
   check((await paths())[0].length === was[0].length, 'picked point removed');
   await page.click('[data-testid=step-result]');
+  // the structure under a transparent skin
+  await page.locator('button', { hasText: /^3D$/ }).click();
+  await page.click('[data-testid=xray]');
+  check((await page.getAttribute('[data-testid=xray]', 'aria-pressed')) === 'true', '3D: the structure under the skin is shown');
+  await page.waitForTimeout(500);
+  await page.click('[data-testid=xray]');
+  await page.locator('button', { hasText: /^Mapa$/ }).click();
   // a sharp bend at 90 km/h: flagged before the run, and the driver cannot hold it
   await page.evaluate(() =>
     (window as any).__crashit.getState().updateCase((c: any) => {

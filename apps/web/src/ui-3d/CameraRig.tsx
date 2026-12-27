@@ -68,7 +68,7 @@ const VIEWS: Array<[CameraMode, string, string]> = [
 ];
 
 export function ViewControls({ replay }: { replay: boolean }) {
-  const { camera, setCamera, quality, setQuality } = useView3D();
+  const { camera, setCamera, quality, setQuality, xray, setXray } = useView3D();
   useEffect(() => {
     if (!replay && camera !== 'orbit' && camera !== 'top') setCamera('orbit');
   }, [replay, camera, setCamera]);
@@ -81,6 +81,9 @@ export function ViewControls({ replay }: { replay: boolean }) {
           </button>
         ))}
       </div>
+      <button className={`push ${xray ? 'on' : ''}`} aria-pressed={xray} title="Przezroczyste nadwozie: silnik, klatka, zawieszenie, chłodnica, wydech (układ typowy dla takiego auta)" onClick={() => setXray(!xray)} data-testid="xray">
+        Konstrukcja
+      </button>
       <button className={quality === 'high' ? 'on' : ''} title="Pełna jakość obrazu; wyłącz, jeśli obraz się zacina" onClick={() => setQuality(quality === 'high' ? 'eco' : 'high')} data-testid="quality3d">
         {quality === 'high' ? 'Jakość: pełna' : 'Jakość: szybka'}
       </button>

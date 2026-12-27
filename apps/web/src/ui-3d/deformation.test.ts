@@ -82,13 +82,13 @@ describe('heavy frontal damage', () => {
     expect(wheelPush(f, v.lf, v.track / 2, 0.31)).toBeGreaterThan(0.05);
     expect(wheelPush(f, -v.lr, v.track / 2, 0.31)).toBe(0);
     let n = 0;
-    for (let y = -0.8; y <= 0.8; y += 0.05) for (let z = 0.2; z < 0.7; z += 0.05) if (tornAt(f, cogToFront(v), y, z, v.height)) n++;
+    for (let y = -0.8; y <= 0.8; y += 0.05) for (let z = 0.2; z < 0.7; z += 0.05) if (tornAt(f, cogToFront(v), y, z, v.height) > 0.5) n++;
     expect(n).toBeGreaterThan(20);
   });
   it('a light one leaves the skin whole and the wheels in place', () => {
     const { v, f } = run(25);
     expect(f.peak).toBeLessThan(0.45);
     expect(wheelPush(f, v.lf, v.track / 2, 0.31)).toBe(0);
-    expect(tornAt(f, cogToFront(v), 0.2, 0.4, v.height)).toBe(false);
+    expect(tornAt(f, cogToFront(v), 0.2, 0.4, v.height)).toBe(0);
   });
 });

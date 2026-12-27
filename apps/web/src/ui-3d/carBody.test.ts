@@ -2,7 +2,8 @@ import { cogToFront, cogToRear } from '@crashit/physics-core';
 import { toVehicleParams, VEHICLES } from '@crashit/vehicle-db';
 import { describe, expect, it } from 'vitest';
 import { carBody } from './carBody';
-import { crushSurface, fieldFromDamage, FOLD_MAX, shatter } from './deformation';
+import { fieldFromDamage, FOLD_MAX, shatter } from './deformation';
+import { crushAssembly, type SheetMesh, TEAR } from './sheet';
 
 const bodies = [...new Set(VEHICLES.map((v) => v.body))].map((b) => VEHICLES.find((v) => v.body === b)!);
 
@@ -33,36 +34,60 @@ describe('carBody', () => {
     expect(Math.abs(hi[1] + lo[1])).toBeLessThan(0.02);
     expect(Math.abs(hi[2] - v.height)).toBeLessThan(0.08);
     for (const w of b.wheels) expect(w.y).toBeCloseTo(Math.sign(w.y) * (v.track / 2), 1);
-    for (const mat of ['glass', 'lens', 'tailLens', 'plate', 'interior', 'seat']) expect(b.parts.some((p) => p.mat === mat), mat).toBe(true);
+    for (const mat of ['glass', 'lens', 'tailLens', 'plate', 'interior', 'seat', 'steel', 'alloy', 'iron', 'cooler', 'spring', 'exhaust']) expect(b.parts.some((p) => p.mat === mat), mat).toBe(true);
   });
 });
 
-describe('crushSurface', () => {
+describe('crushAssembly', () => {
   const v = toVehicleParams(bodies[0]);
-  const field = fieldFromDamage(v, { face: 'front', center: 0, width: v.width, depth: 0.4 } as Parameters<typeof fieldFromDamage>[1]);
-  const paint = carBody(v).parts.find((p) => p.mat === 'paint')!;
-  const pos = Float32Array.from(paint.geom.attributes.position.array);
-  const nrm = Float32Array.from(paint.geom.attributes.normal.array);
-  const r = crushSurface(field, pos, nrm, v.height)!;
+  // the front half only: the damage ends abruptly, as in an offset impact
+  const field = fieldFromDamage(v, { face: 'front', center: 0.4, width: 0.9, depth: 0.45 } as Parameters<typeof fieldFromDamage>[1]);
+  const src = carBody(v).parts.filter((p) => ['paint', 'iron', 'spring'].includes(p.mat));
+  const meshes: SheetMesh[] = src.map((p) => ({ pos: Float32Array.from(p.geom.attributes.position.array), nrm: Float32Array.from(p.geom.attributes.normal.array), index: p.geom.index!.array, kind: p.mat === 'spring' ? 'hard' : 'sheet' }));
+  const res = crushAssembly(field, meshes, v.height);
+  const len = (q: ArrayLike<number>, d: Float32Array | null, i: number, j: number) => Math.hypot(...[0, 1, 2].map((c) => q[3 * i + c] + (d ? d[3 * i + c] : 0) - q[3 * j + c] - (d ? d[3 * j + c] : 0)));
 
-  it('pushes the front in to the peak of the crush field and leaves the rear alone', () => {
+  it('pushes the front in to about the peak of the crush field and leaves the rear alone', () => {
+    const [m, r] = [meshes[src.findIndex((p) => p.mat === 'paint')], res[src.findIndex((p) => p.mat === 'paint')]!];
     let max = 0;
-    for (let i = 0; i < pos.length; i += 3) {
-      const d = Math.hypot(r.delta[i], r.delta[i + 1], r.delta[i + 2]);
-      if (pos[i] < 0) expect(d).toBe(0);
+    for (let i = 0; i < m.pos.length; i += 3) {
+      if (m.pos[i] < -0.5) expect(Math.abs(r.delta[i])).toBeLessThan(1e-6);
       max = Math.max(max, -r.delta[i]);
     }
     expect(max).toBeGreaterThan(0.8 * field.peak);
     expect(max).toBeLessThan(field.peak + FOLD_MAX);
   });
-  it('keeps unit normals', () => {
-    for (let i = 0; i < nrm.length; i += 3) if (Math.abs(Math.hypot(r.normal[i], r.normal[i + 1], r.normal[i + 2]) - 1) > 1e-3) throw new Error(`normal ${i / 3}: ${[...r.normal.slice(i, i + 3)]} from ${[...nrm.slice(i, i + 3)]} at ${[...pos.slice(i, i + 3)]}`);
+  it('does not stretch: what is left of the panels keeps its size, the rest is torn', () => {
+    res.forEach((r, k) => {
+      if (!r) return;
+      const { pos, index } = meshes[k];
+      let gone = 0;
+      for (let t = 0; t < index.length; t += 3) {
+        if (r.torn?.[t / 3]) {
+          gone++;
+          continue;
+        }
+        for (const [a, b] of [[0, 1], [1, 2], [2, 0]]) {
+          const [i, j] = [index[t + a], index[t + b]];
+          if (len(pos, r.delta, i, j) > TEAR * len(pos, null, i, j) + 0.006) throw new Error(`${src[k].mat}: ${len(pos, null, i, j)} -> ${len(pos, r.delta, i, j)}`);
+        }
+      }
+      expect(gone / (index.length / 3)).toBeLessThan(0.08);
+    });
   });
-  it('returns null for parts outside the damage, and moves number plates as one piece', () => {
-    expect(crushSurface(field, new Float32Array([-1.5, 0, 0.6]), new Float32Array([-1, 0, 0]), v.height)).toBeNull();
-    const x = cogToFront(v);
-    const p = crushSurface(field, new Float32Array([x, -0.26, 0.4, x, 0.26, 0.4, x, 0.26, 0.5]), new Float32Array([1, 0, 0, 1, 0, 0, 1, 0, 0]), v.height, 3)!;
-    for (let c = 0; c < 3; c++) expect([p.delta[3 + c], p.delta[6 + c]]).toEqual([p.delta[c], p.delta[c]]);
+  it('hard parts keep their shape', () => {
+    const k = src.findIndex((p) => p.mat === 'spring');
+    const { pos, index } = meshes[k];
+    let moved = 0;
+    for (let t = 0; t < index.length; t += 3) {
+      const [i, j] = [index[t], index[t + 1]];
+      expect(Math.abs(len(pos, res[k]!.delta, i, j) - len(pos, null, i, j))).toBeLessThan(1e-3);
+      moved = Math.max(moved, -res[k]!.delta[3 * i]);
+    }
+    expect(moved).toBeGreaterThan(0.01);
+  });
+  it('keeps unit normals', () => {
+    for (const r of res) for (let i = 0; r && i < r.normal.length; i += 3) if (Math.abs(Math.hypot(r.normal[i], r.normal[i + 1], r.normal[i + 2]) - 1) > 1e-3) throw new Error(`normal ${i / 3}`);
   });
 });
 

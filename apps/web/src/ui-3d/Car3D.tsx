@@ -7,10 +7,12 @@ import { brakingAt, crushProgress, posesAt, skidsBefore, rollAt, staticAttitude,
 import { caseCurbs } from '../simple/case';
 import { getActive, replayEnd, useActive, useApp } from '../store';
 import { carBody, type MatName } from './carBody';
-import { carMaterials, crackMaterial, paintMaterial, plateMaterial, reflect } from './carMaterials';
+import { carMaterials, crackMaterial, ghostMaterial, paintMaterial, plateMaterial, reflect } from './carMaterials';
 import { wheelGeometry } from './carWheel';
 import { useCustomModel } from './customModel';
-import { type CrushField, crushSurface, shatter, tornAt, wheelPush, wreckCore } from './deformation';
+import { type CrushField, shatter, tornAt, wheelPush } from './deformation';
+import { type Crushed, crushAssembly, type PartKind, type SheetMesh } from './sheet';
+import { useView3D } from './viewState';
 
 export interface CarSpec {
   v: VehicleParams;
@@ -36,47 +38,80 @@ interface Part {
   /** Index without the shattered pieces, used once the crush has developed. */
   whole?: THREE.BufferAttribute;
   brokenIndex?: THREE.BufferAttribute;
+  /** Where the sheet is torn (see `tearable`). */
+  tear?: Float32Array;
 }
 
 const BRITTLE: Partial<Record<MatName, number>> = { glass: 0.035, privacy: 0.035, lens: 0.05, tailLens: 0.05, drl: 0.05, tailLed: 0.05, beam: 0.06, projector: 0.06, indicator: 0.06, mirror: 0.05 };
 /** Crush share at which glass and lamps burst. */
 const BURST = 0.3;
 
-function deformable(src: THREE.BufferGeometry, field: CrushField | null, height: number, mat: Part['mat'], material?: Part['material']): Part[] {
-  if (!src.attributes.normal) src.computeVertexNormals();
-  const base = Float32Array.from(src.attributes.position.array as Float32Array);
-  const baseN = Float32Array.from(src.attributes.normal.array as Float32Array);
-  const m = field ? crushSurface(field, base, baseN, height, mat === 'plate' ? base.length / 6 : 0) : null;
-  if (!m) return [{ mat, geom: src, material, morph: null }];
+/** How the parts of a material take the crush: panels fold and tear, fittings go with their panel, the rest is rigid. */
+const KIND: Partial<Record<Part['mat'], PartKind>> = {
+  seam: 'on', seal: 'on', slat: 'on', lampBase: 'on', tailBase: 'on', lens: 'on', tailLens: 'on', drl: 'on', tailLed: 'on', indicator: 'on',
+  beam: 'hard', projector: 'hard', mirror: 'hard', plate: 'hard', seat: 'hard', iron: 'hard', alloy: 'hard', spring: 'hard', tank: 'hard',
+};
+/** Long rails and pipes of these materials bend all the same. */
+const LONG = new Set<Part['mat']>(['iron', 'alloy']);
+
+interface Source {
+  geom: THREE.BufferGeometry;
+  mat: Part['mat'];
+  material?: Part['material'];
+}
+function deformAll(src: Source[], field: CrushField | null, height: number): Part[] {
+  const whole = (p: Source): Part => ({ mat: p.mat, geom: p.geom, material: p.material, morph: null });
+  if (!field) return src.map(whole);
+  const meshes: SheetMesh[] = src.map(({ geom, mat }) => {
+    if (!geom.attributes.normal) geom.computeVertexNormals();
+    const pos = Float32Array.from(geom.attributes.position.array as Float32Array);
+    return { pos, nrm: Float32Array.from(geom.attributes.normal.array as Float32Array), index: geom.index?.array ?? Uint32Array.from({ length: pos.length / 3 }, (_, i) => i), kind: LONG.has(mat) ? 'sheet' : (KIND[mat] ?? 'sheet'), onTop: mat === 'plate' };
+  });
+  const res = crushAssembly(field, meshes, height, src);
+  return src.flatMap((p, k) => {
+    const m = res[k];
+    return m ? deformed(p, meshes[k], m, field, height) : [whole(p)];
+  });
+}
+
+function deformed({ geom: src, mat, material }: Source, { pos: base, nrm: baseN }: SheetMesh, m: Crushed, field: CrushField, height: number): Part[] {
   const geom = new THREE.BufferGeometry();
   geom.setAttribute('position', new THREE.BufferAttribute(base.slice(), 3));
   geom.setAttribute('normal', new THREE.BufferAttribute(baseN.slice(), 3));
   for (const k of ['uv', 'uv1', 'color']) if (src.attributes[k]) geom.setAttribute(k, src.attributes[k]);
   geom.setIndex(src.index);
   for (const g of src.groups) geom.addGroup(g.start, g.count, g.materialIndex);
-  const part: Part = { mat, geom, material, morph: { base, baseN, ...m } };
+  const part: Part = { mat, geom, material, morph: { base, baseN, delta: m.delta, normal: m.normal } };
   const out = [part];
   const limit = BRITTLE[mat as MatName];
-  if (limit === undefined && mat !== 'custom' && mat !== 'plate' && src.index) {
-    const I = src.index.array;
-    const kept: number[] = [];
-    for (let k = 0; k < I.length; k += 3) {
-      const c = [0, 1, 2].map((a) => (base[3 * I[k] + a] + base[3 * I[k + 1] + a] + base[3 * I[k + 2] + a]) / 3);
-      if (!tornAt(field!, c[0], c[1], c[2], height)) kept.push(I[k], I[k + 1], I[k + 2]);
-    }
-    if (kept.length < I.length) {
-      part.whole = src.index;
-      part.brokenIndex = new THREE.BufferAttribute(Uint32Array.from(kept), 1);
-    }
-  }
-  if (limit !== undefined && src.index) {
+  if (!src.index || src.groups.length > 1) return out;
+  let I: ArrayLike<number> = src.index.array;
+  const count = I.length;
+  if (limit !== undefined) {
     // the windscreen is laminated: it cracks but stays in the frame
-    const s = shatter(base, src.index.array, m.delta, limit, mat === 'glass' ? (cx, cy, cz) => Math.abs(cy) < 0.2 && cx > 0.15 && cz > 0.55 * height : undefined);
-    if (s.broken) {
-      part.whole = src.index;
-      part.brokenIndex = new THREE.BufferAttribute(Uint32Array.from(s.index), 1);
-    }
+    const s = shatter(base, I, m.delta, limit, mat === 'glass' ? (cx, cy, cz) => Math.abs(cy) < 0.2 && cx > 0.15 && cz > 0.55 * height : undefined);
     if (s.laminated.length) out.push(cracked(part, s.laminated));
+    I = s.index;
+  } else {
+    const rip = SKIN.has(mat);
+    const kept: number[] = [];
+    const tear = m.tear ?? new Float32Array(base.length / 3);
+    let any = !!m.tear;
+    for (let k = 0; rip && k < tear.length; k++) {
+      const q = tornAt(field, base[3 * k], base[3 * k + 1], base[3 * k + 2], height);
+      if (q > 0.2) any = true;
+      tear[k] = Math.max(tear[k], q);
+    }
+    if (any && mat !== 'custom') {
+      part.tear = tear;
+      geom.setAttribute('tear', new THREE.BufferAttribute(new Float32Array(tear.length), 1));
+    }
+    for (let k = 0; k < I.length; k += 3) if (!((m.torn?.[k / 3] ?? 0) > (mat === 'custom' ? 0 : 1)) && Math.min(tear[I[k]], tear[I[k + 1]], tear[I[k + 2]]) < 0.75) kept.push(I[k], I[k + 1], I[k + 2]);
+    I = kept;
+  }
+  if (I.length < count) {
+    part.whole = src.index;
+    part.brokenIndex = new THREE.BufferAttribute(Uint32Array.from(I), 1);
   }
   return out;
 }
@@ -151,22 +186,10 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
   useEffect(() => () => tail.dispose(), [tail]);
   const custom = useCustomModel(spec.model3d, spec.v);
   const parts = useMemo(
-    () => (custom ? custom.meshes.flatMap((m) => deformable(m.geometry, spec.field, spec.v.height, 'custom', m.paintable ? paint : m.material)) : body3d.parts.flatMap((p) => deformable(p.geom, spec.field, spec.v.height, p.mat))),
+    () => deformAll(custom ? custom.meshes.map((m) => ({ geom: m.geometry, mat: 'custom', material: m.paintable ? paint : m.material })) : body3d.parts, spec.field, spec.v.height),
     [body3d, custom, spec.field, spec.v.height, paint],
   );
-  const core = useMemo(() => {
-    const c = custom || !spec.field ? null : wreckCore(spec.field, spec.v.height, spec.v.width);
-    if (!c) return null;
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(c.pos, 3));
-    g.setIndex(c.index);
-    g.computeVertexNormals();
-    return g;
-  }, [custom, spec.field, spec.v]);
-  useEffect(() => () => core?.dispose(), [core]);
-  const coreMat = useMemo(() => new THREE.MeshStandardMaterial({ color: '#34373b', metalness: 0.7, roughness: 0.55, side: THREE.DoubleSide }), []);
-  useEffect(() => () => coreMat.dispose(), [coreMat]);
-  const coreRef = useRef<THREE.Mesh>(null);
+  const xray = useView3D((q) => q.xray) && !custom;
   useEffect(() => () => parts.forEach((p) => p.morph && p.geom.dispose()), [parts]);
   const simpleCase = useApp((s) => (s.mode === 'simple' ? s.caseData : null));
   const curbs = useMemo(() => (simpleCase ? caseCurbs(simpleCase) : undefined), [simpleCase]);
@@ -243,9 +266,14 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
           n[k] = m.baseN[k] + progress * (m.normal[k] - m.baseN[k]);
         }
         pos.needsUpdate = nor.needsUpdate = true;
+        if (p.tear) {
+          const q = p.geom.attributes.tear as THREE.BufferAttribute;
+          (q.array as Float32Array).set(p.tear);
+          if (progress <= BURST) (q.array as Float32Array).fill(0);
+          q.needsUpdate = true;
+        }
         if (p.brokenIndex) p.geom.setIndex(progress > BURST ? p.brokenIndex : p.whole!);
       }
-      if (coreRef.current) coreRef.current.visible = progress > BURST;
       if (cracks.current) cracks.current.visible = progress > BURST;
       if (beams.current) beams.current.visible = !(lampsHit && progress > BURST);
     }
@@ -264,14 +292,13 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
                   <mesh
                     key={`${p.mat}${k}`}
                     geometry={p.geom}
-                    material={p.mat === 'custom' ? p.material : p.mat === 'paint' ? paint : p.mat === 'plate' ? plate : p.mat === 'tailLed' ? tail : M.m[p.mat as keyof typeof M.m]}
-                    castShadow={!CLEAR.has(p.mat)}
+                    material={p.mat === 'custom' ? p.material : xray && GHOST.has(p.mat) ? ghostMaterial() : p.mat === 'paint' ? paint : p.mat === 'plate' ? plate : p.mat === 'tailLed' ? tail : M.m[p.mat as keyof typeof M.m]}
+                    castShadow={!CLEAR.has(p.mat) && !(xray && GHOST.has(p.mat))}
                     receiveShadow={!CLEAR.has(p.mat)}
-                    renderOrder={CLEAR.has(p.mat) ? 3 : 0}
+                    renderOrder={CLEAR.has(p.mat) || (xray && GHOST.has(p.mat)) ? 3 : 0}
                   />
                 ))}
-              {parts.filter((p) => p.mat === 'paint').map((p, k) => <mesh key={`in${k}`} geometry={p.geom} material={M.liner} />)}
-              {core && <mesh ref={coreRef} geometry={core} material={coreMat} castShadow receiveShadow />}
+              {!xray && parts.filter((p) => p.mat === 'paint').map((p, k) => <mesh key={`in${k}`} geometry={p.geom} material={M.liner} />)}
               <group ref={cracks}>{parts.filter((p) => p.mat === 'crack').map((p, k) => <mesh key={k} geometry={p.geom} material={crackMaterial()} renderOrder={4} />)}</group>
             </group>
           </group>
@@ -296,6 +323,9 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
     </group>
   );
 }
+/** The skin: torn by heavy damage, transparent in the view of the structure. */
+const SKIN = new Set<Part['mat']>(['paint', 'trim', 'gloss', 'seal', 'seam', 'slat', 'satin', 'chrome', 'lampBase', 'tailBase', 'dark']);
+const GHOST = new Set<Part['mat']>([...SKIN, 'glass', 'privacy']);
 const CLEAR = new Set<Part['mat']>(['glass', 'privacy', 'lens', 'tailLens']);
 
 /** Low beams on the road. */

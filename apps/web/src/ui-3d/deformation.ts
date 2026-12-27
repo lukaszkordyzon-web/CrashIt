@@ -295,85 +295,14 @@ export function wheelPush(field: CrushField, x: number, y: number, r: number): n
   return Math.max(0, Math.min(o.x ? 0.45 : 0.22, crushDepthAt(field, -x * o.y + y * o.x) - reach));
 }
 
-/** Is the skin torn away here (heavy frontal / rear damage: bumper, grille, lamps)? */
-export function tornAt(field: CrushField, x: number, y: number, z: number, height: number): boolean {
-  if (field.face !== 'front' && field.face !== 'rear') return false;
+/** Is the skin torn away here (heavy frontal / rear damage: bumper, grille, lamps)? Above 0.5: gone. */
+export function tornAt(field: CrushField, x: number, y: number, z: number, height: number): number {
+  if (field.face !== 'front' && field.face !== 'rear') return 0;
   const q = smoothstep(0.45, 0.95, crushDepthAt(field, -x * field.outward.y + y * field.outward.x));
-  if (q <= 0) return false;
+  if (q <= 0) return 0;
   const d = field.offset - (x * field.outward.x + y * field.outward.y);
   const edge = Math.max(smoothstep(0.3, 0.5, d), smoothstep(0.46 * height, 0.56 * height, z));
-  return vnoise(x * 2.4 + 17, y * 2.6, z * 3.4) + 0.35 * vnoise(x * 11, y * 11, z * 11) > 0.75 - 0.85 * q + 2 * edge;
-}
-
-/** Crumpled structure and engine seen through the torn skin: a rough surface just behind the crushed front / rear. */
-export function wreckCore(field: CrushField, height: number, width: number): { pos: number[]; index: number[] } | null {
-  if ((field.face !== 'front' && field.face !== 'rear') || field.peak < 0.45) return null;
-  const o = field.outward;
-  const [n, m] = [48, 18];
-  const pos: number[] = [];
-  const index: number[] = [];
-  for (let j = 0; j <= m; j++)
-    for (let i = 0; i <= n; i++) {
-      const s = (i / n - 0.5) * 0.86 * width;
-      const z = 0.2 + (j / m) * (0.5 * height - 0.2);
-      const d = crushDepthAt(field, s) + 0.1 + 0.07 * ridge(s * 4, z * 5, 1) + 0.05 * vnoise(s * 14, z * 14, 4) + (j === m || !j ? 0.12 : 0);
-      const r = field.offset - d;
-      pos.push(o.x * r - o.y * s, o.y * r + o.x * s, z);
-      if (i < n && j < m) {
-        const a = j * (n + 1) + i;
-        index.push(a, a + 1, a + n + 2, a, a + n + 2, a + n + 1);
-      }
-    }
-  return { pos, index };
-}
-
-/** Final displacement and normals of a surface under the crush field; null when the surface is untouched. */
-export function crushSurface(field: CrushField, pos: Float32Array, nrm: Float32Array, height: number, rigid = 0): { delta: Float32Array; normal: Float32Array } | null {
-  const n = pos.length / 3;
-  const delta = new Float32Array(pos.length);
-  const normal = Float32Array.from(nrm);
-  const a: [number, number, number] = [0, 0, 0];
-  const b: [number, number, number] = [0, 0, 0];
-  const c: [number, number, number] = [0, 0, 0];
-  const e = 0.012;
-  let any = false;
-  for (let i = 0; i < n; i++) {
-    const [x, y, z] = [pos[3 * i], pos[3 * i + 1], pos[3 * i + 2]];
-    if (!crushAtPoint(field, x, y, z, height, a)) continue;
-    any = true;
-    delta.set(a, 3 * i);
-    // the normal follows the deformed tangent plane
-    const [nx, ny, nz] = [nrm[3 * i], nrm[3 * i + 1], nrm[3 * i + 2]];
-    let tx: number;
-    let ty: number;
-    let tz: number;
-    if (Math.abs(nz) < 0.9) {
-      const l = Math.hypot(nx, ny) || 1;
-      [tx, ty, tz] = [-ny / l, nx / l, 0];
-    } else {
-      const l = Math.hypot(nx, nz) || 1;
-      [tx, ty, tz] = [nz / l, 0, -nx / l];
-    }
-    const [ux, uy, uz] = [ny * tz - nz * ty, nz * tx - nx * tz, nx * ty - ny * tx];
-    crushAtPoint(field, x + e * tx, y + e * ty, z + e * tz, height, b);
-    crushAtPoint(field, x + e * ux, y + e * uy, z + e * uz, height, c);
-    const p = [e * tx + b[0] - a[0], e * ty + b[1] - a[1], e * tz + b[2] - a[2]];
-    const q = [e * ux + c[0] - a[0], e * uy + c[1] - a[1], e * uz + c[2] - a[2]];
-    const m = [p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]];
-    const l = Math.hypot(m[0], m[1], m[2]);
-    if (l > 1e-9) normal.set([m[0] / l, m[1] / l, m[2] / l], 3 * i);
-  }
-  // number plates: each block of `rigid` vertices moves as one, resting on the outermost point of the bent panel
-  for (let k = 0; rigid && k < n; k += rigid) {
-    let m = 0;
-    for (let i = k; i < k + rigid; i++) if (delta[3 * i] * field.outward.x + delta[3 * i + 1] * field.outward.y > delta[3 * (k + m)] * field.outward.x + delta[3 * (k + m) + 1] * field.outward.y) m = i - k;
-    const q = [0, 1, 2].map((c) => delta[3 * (k + m) + c]);
-    for (let i = k; i < k + rigid; i++) {
-      delta.set(q, 3 * i);
-      normal.set(nrm.subarray(3 * i, 3 * i + 3), 3 * i);
-    }
-  }
-  return any ? { delta, normal } : null;
+  return Math.max(0, Math.min(1, 0.5 + 0.8 * (vnoise(x * 2.4 + 17, y * 2.6, z * 3.4) + 0.35 * vnoise(x * 11, y * 11, z * 11) - 0.75 + 0.85 * q - 2 * edge)));
 }
 
 /**

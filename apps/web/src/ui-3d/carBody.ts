@@ -3,11 +3,13 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { type Design, designOf } from './carDesign';
 import { fillet, type Finish, type Line, lineDist, polyDist, type Pt, segDist } from './carLook';
+import { structure } from './carStructure';
 import { extract, type Field, grad, Mesh3, smax, type Soup, soup, walls } from './skin';
 
 export const MATS = [
   'paint', 'trim', 'gloss', 'seal', 'seam', 'glass', 'privacy', 'dark', 'chrome', 'lampBase', 'lens', 'projector', 'drl', 'beam', 'indicator', 'tailBase', 'tailLens', 'tailLed', 'slat',
   'interior', 'seat', 'mirror', 'plate', 'satin',
+  'steel', 'alloy', 'iron', 'cooler', 'spring', 'exhaust', 'tank',
 ] as const;
 export type MatName = (typeof MATS)[number];
 
@@ -604,6 +606,8 @@ function build(v: VehicleParams): CarBody {
   add('interior', new THREE.CylinderGeometry(0.035, 0.045, 0.3, 14), at(xw + 0.15, yS, zd + 0.02, 0, 0, Math.PI / 2 + 0.3));
   add('interior', blob(0.02, 0.11, 0.035), at(d.header[0] + 0.08, 0, d.top(d.header[0] + 0.08, 0) - 0.09));
   add('interior', new THREE.BoxGeometry(xd - 0.3, 2 * (hw - 0.12), 0.03), at(xd / 2 + 0.15, 0, d.clear + 0.12));
+
+  structure(d, v, add, zc);
 
   // ---- to three.js, body frame
   const dx = -cogToRear(v);
