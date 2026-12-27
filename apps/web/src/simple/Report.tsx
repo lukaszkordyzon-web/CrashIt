@@ -6,7 +6,8 @@ import { VEH_COLORS } from '../colors';
 import { Tabs } from '../components/fields';
 import { SafetyPanel } from '../components/Safety';
 import { useApp } from '../store';
-import { caseMu, CONTACT_EFFECT, gradeAlong, LIGHT, REST_ATTITUDE, SKY, skidBeforeOf, SURFACES, vehicleName } from './case';
+import { caseMu, CONTACT_EFFECT, gradeAlong, LIGHT, REST_ATTITUDE, SKY, skidBeforeOf, solveItem, SURFACES, vehicleName } from './case';
+import { solveAlerts } from './solve-check';
 import { CourtReport } from './CourtReport';
 import { TimeSpacePanel } from './TimeSpace';
 import { headingWord } from './Wizard';
@@ -26,6 +27,7 @@ export function Report() {
   const ratio = cost.J / Math.max(1, cost.nResiduals);
   const worst = [...cost.terms].sort((a, b) => b.contribution - a.contribution)[0];
   // degrees of freedom: measured residuals left over after fitting the unknowns
+  const alerts = post ? solveAlerts(caseData, sc, post.marginals, ratio) : [];
   const nu = cost.nResiduals - sc.unknowns.length;
   const thin = nu <= 2;
   const quality =
@@ -34,13 +36,15 @@ export function Report() {
       : ratio < 2
         ? thin
           ? { cls: 'status-warning', text: 'Symulacja zgadza się ze śladami, ale danych jest za mało, by to był mocny test — wynik zależy od przyjętych założeń.' }
+          : alerts.length
+            ? { cls: 'status-warning', text: 'Symulacja zgadza się ze śladami, ale coś w podanych danych do nich nie pasuje. Zobacz uwagi poniżej.' }
           : { cls: 'status-good', text: 'Dobre dopasowanie — symulacja zgadza się ze śladami.' }
         : ratio < 6
           ? { cls: 'status-warning', text: `Przybliżone dopasowanie — największa rozbieżność: ${worst?.label ?? '—'}.` }
           : { cls: 'status-serious', text: `Słabe dopasowanie — sprawdź dane (${worst?.label ?? '—'}).` };
   const mu = sc.values.muRoad;
   const peak = sc.muPeak ?? 1;
-  const warnings: Array<{ key: string; text: string }> = [];
+  const warnings: Array<{ key: string; text: string }> = [...alerts];
   if (thin)
     warnings.push({
       key: 'nu',
@@ -98,6 +102,8 @@ export function Report() {
                       <>
                         prawdopodobnie <b>{kmh(m.q05)}–{kmh(m.q95)} km/h</b>
                       </>
+                    ) : solveItem(caseData, i === 0 ? 'v1' : 'v2').mode === 'known' ? (
+                      'podana przez Ciebie, nie obliczona'
                     ) : (
                       'najlepsze dopasowanie (przelicz, aby zobaczyć przedział)'
                     )}

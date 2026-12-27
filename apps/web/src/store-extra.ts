@@ -7,6 +7,12 @@ import type { SkidMark } from './simple/case';
 
 type P = { x: number; y: number };
 /** One simulated variant shown in the live computation log. */
+export interface TraceTool {
+  /** Kerb height given to the new roads [m]: a photo does not show it. */
+  kerb: number;
+  busy: boolean;
+  msg: { ok: boolean; text: string } | null;
+}
 export interface LiveRow {
   iter: number;
   n: number;
@@ -37,6 +43,9 @@ export const useUi = create<{
   setPathDraw: (i: number | null) => void;
   /** Placing a road template / drawing a road (clicked points so far). */
   roadDraw: RoadDraw | null;
+  /** Outlining roads on the aerial photo by a click. */
+  trace: TraceTool | null;
+  setTrace: (t: TraceTool | null) => void;
   setRoadDraw: (d: RoadDraw | null) => void;
   /** Road selected for editing (index in the case's roads). */
   selRoad: number | null;
@@ -76,6 +85,8 @@ export const useUi = create<{
   pushLive: (rows) => set((st) => ({ live: [...st.live, ...rows].slice(-400) })),
   clearLive: () => set({ live: [] }),
   roadDraw: null,
+  trace: null,
+  setTrace: (trace) => set({ trace }),
   setRoadDraw: (roadDraw) => set({ roadDraw }),
   selRoad: null,
   setSelRoad: (selRoad) => set({ selRoad }),
@@ -95,5 +106,5 @@ export const useUi = create<{
 
 // another case: nothing selected or half-drawn from the previous one
 useApp.subscribe((s, p) => {
-  if (s.caseNo !== p.caseNo) useUi.setState({ car: 0, selRoad: null, roadDraw: null, curbDraw: null, objDraw: null, pathDraw: null, skidDraw: null, rollDraw: null });
+  if (s.caseNo !== p.caseNo) useUi.setState({ car: 0, selRoad: null, trace: null, roadDraw: null, curbDraw: null, objDraw: null, pathDraw: null, skidDraw: null, rollDraw: null });
 });

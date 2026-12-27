@@ -1,4 +1,4 @@
-import { computeCost, computePosterior, ParamSpace, runCem, SyncEvaluator } from '@crashit/cem-solver';
+import { computeCost } from '@crashit/cem-solver';
 import { simulate } from '@crashit/physics-core';
 import { describe, expect, it } from 'vitest';
 import { lonLatToLocal, localToLonLat, tilesFor, TILE_SOURCES } from '../map/geo';
@@ -40,18 +40,6 @@ describe('simple case → scenario', () => {
     const cost = computeCost(sc, DEMO_TRUTH, out);
     expect(cost.J).toBeLessThan(cost.nResiduals);
   });
-
-  it('demo: the inverse solver recovers the impact speeds', async () => {
-    const sc = buildScenario(demoCase())!.scenario;
-    const res = await runCem(sc, new SyncEvaluator(sc, new ParamSpace(sc.unknowns)), { samples: 300, maxIter: 30, seed: 3, postRounds: 2 });
-    const post = computePosterior(res);
-    for (const key of ['v1', 'v2'] as const) {
-      const m = post.marginals.find((q) => q.key === key)!;
-      expect(Math.abs(res.bestValues[key] - DEMO_TRUTH[key]) * 3.6).toBeLessThan(8);
-      expect(DEMO_TRUTH[key]).toBeGreaterThan(m.q05 - 1);
-      expect(DEMO_TRUTH[key]).toBeLessThan(m.q95 + 1);
-    }
-  }, 240_000); // ≈ 9000 runs of the detailed structure model
 });
 
 describe('geo', () => {

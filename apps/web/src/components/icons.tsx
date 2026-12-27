@@ -21,6 +21,7 @@ const P: Record<string, string> = {
   tee: 'M3 8h18M3 14h6v7M21 14h-6v7',
   roundabout: 'M12 17a5 5 0 1 0 0-10 5 5 0 0 0 0 10ZM12 2v5M12 17v5M2 12h5M17 12h5',
   free: 'M4 18c4-10 6 4 10-4 2-4 1-8 6-9M4 18h.01',
+  photo: 'M4 7h3l2-3h6l2 3h3v12H4V7ZM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z',
   kerb: 'M3 16h8v-5h10M3 20h18',
   object: 'M12 21v-8M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10ZM8 21h8',
   // crash

@@ -60,6 +60,7 @@ import {
 import { DamageDiagram, setMainFace } from './DamageDiagram';
 import { demoCase } from './demo';
 import { drivePath, driveOf, freeMissing, freeSummary, pathCheck, runFree, type VehicleDrive } from './freerun';
+import { SolveChoice } from './SolveChoice';
 import { RealPlace } from './RealPlace';
 import { Report } from './Report';
 import { VehiclePicker } from './VehiclePicker';
@@ -437,38 +438,7 @@ function StepCrash() {
       <Fold title="Uderzone obiekty" note={caseData.contacts?.length ? `${caseData.contacts.length}` : 'brak'} testId="fold-contacts">
         <Contacts />
       </Fold>
-      <Fold title="Jak pewne są te dane?" note={ACCURACY[caseData.accuracy ?? 'plan'].label} testId="fold-accuracy">
-      <div className="field">
-        <span>Jak pewne jest miejsce zderzenia?</span>
-        <Chips<number>
-          value={caseData.impactRadius}
-          onChange={(r) => updateCase((c) => void (c.impactRadius = r))}
-          options={[
-            [1, 'dokładnie (±1 m)'],
-            [3, 'mniej więcej (±3 m)'],
-            [6, 'tylko rejon (±6 m)'],
-          ]}
-        />
-      </div>
-        <div className="field">
-          <span>Kierunek jazdy P{i + 1}</span>
-          <Chips<HeadingCertainty>
-            value={cv.headingCertainty}
-            onChange={(h) => updateCase((c) => void (c.vehicles[i].headingCertainty = h))}
-            options={(Object.keys(HEADING_CERTAINTY) as HeadingCertainty[]).map((h) => [h, HEADING_CERTAINTY[h].label])}
-          />
-        </div>
-      <div className="field">
-        <span>Skąd są położenia wraków?</span>
-        <Chips<Accuracy>
-          testId="accuracy"
-          value={caseData.accuracy ?? 'plan'}
-          onChange={(a) => updateCase((c) => void (c.accuracy = a))}
-          options={(Object.keys(ACCURACY) as Accuracy[]).map((a) => [a, ACCURACY[a].label, ACCURACY[a].hint])}
-        />
-        <div className="muted small">{ACCURACY[caseData.accuracy ?? 'plan'].hint} — tyle program przyjmuje jako niepewność dopasowania.</div>
-      </div>
-      </Fold>
+      <SolveChoice />
       <SurveyForm />
     </div>
   );
@@ -1533,6 +1503,7 @@ function SolvePanel() {
           </button>
         </div>
       )}
+      {!solver.running && <SolveChoice />}
       {solver.running && <LiveLog />}
       {solver.running && (
         <div className="cta">

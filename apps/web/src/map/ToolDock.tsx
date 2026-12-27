@@ -6,6 +6,7 @@ import { CURB_HEIGHTS, schemaCurbs, SKID_KINDS, type SkidMark } from '../simple/
 import { ROAD_KINDS, type RoadKind, ROUNDABOUTS } from '../simple/roads';
 import { useApp } from '../store';
 import { useUi } from '../store-extra';
+import { fitAll, fittable } from './photo';
 
 const ROAD_WIDTHS: Array<[number, string, string]> = [
   [5.5, '5,5 m', 'droga lokalna, osiedlowa'],
@@ -41,6 +42,7 @@ function Tool({ icon, label, on, onClick, testId, title, disabled }: { icon: str
 /** Switch off every drawing tool. */
 const clearTools = () => {
   const u = useUi.getState();
+  u.setTrace(null);
   u.setRoadDraw(null);
   u.setCurbDraw(null);
   u.setObjDraw(null);
@@ -74,7 +76,7 @@ function Options({ hint, children }: { hint: string; children?: React.ReactNode 
 
 function PlaceTools() {
   const { caseData, updateCase } = useApp();
-  const { roadDraw, setRoadDraw, setSelRoad, curbDraw, setCurbDraw, objDraw, setObjDraw } = useUi();
+  const { trace, setTrace, roadDraw, setRoadDraw, setSelRoad, curbDraw, setCurbDraw, objDraw, setObjDraw } = useUi();
   const [opts, setOpts] = useState({ width: 7, kerb: 0.12, radius: 18 });
   const [curbH, setCurbH] = useState(0.12);
   const [ditch, setDitch] = useState(0.5);
@@ -99,6 +101,33 @@ function PlaceTools() {
         : 'Każde kliknięcie na mapie stawia jeden obiekt.';
   return (
     <div className="dock-wrap">
+      {trace && (
+        <Options hint={trace.busy ? 'Czytam zdjęcie…' : 'Kliknij asfalt. Każda ulica to osobne kliknięcie, skrzyżowania połączą się same.'}>
+          <div className="field">
+            <span>Krawężnik (ze zdjęcia nie widać wysokości)</span>
+            <Chips<number> value={trace.kerb} onChange={(kerb) => setTrace({ ...trace, kerb })} options={KERBS} />
+          </div>
+          {fittable(caseData.roads) > 0 && (
+            <button
+              disabled={trace.busy}
+              onClick={async () => {
+                setTrace({ ...trace, busy: true, msg: null });
+                const msg = await fitAll();
+                const t = useUi.getState().trace;
+                if (t) setTrace({ ...t, busy: false, msg });
+              }}
+              data-testid="trace-all"
+            >
+              Dopasuj do zdjęcia drogi z mapy ({fittable(caseData.roads)})
+            </button>
+          )}
+          {trace.msg && (
+            <div className={`status ${trace.msg.ok ? 'status-good' : 'status-warning'}`} data-testid="trace-msg">
+              {trace.msg.text}
+            </div>
+          )}
+        </Options>
+      )}
       {roadDraw && (
         <Options hint={ROAD_KINDS[roadDraw.kind].hint}>
           <div className="field">
@@ -159,6 +188,23 @@ function PlaceTools() {
         </Options>
       )}
       <div className="dock" role="toolbar" aria-label="narzędzia miejsca">
+        <Tool
+          icon="photo"
+          label="Ze zdjęcia"
+          title="Kliknij jezdnię na zdjęciu lotniczym, a program obrysuje jej krawędzie"
+          on={!!trace}
+          testId="trace"
+          onClick={() => {
+            const off = !!trace;
+            only(() => {
+              if (off) return;
+              setSelRoad(null);
+              if (caseData.basemap !== 'ortho') updateCase((c) => void (c.basemap = 'ortho'));
+              setTrace({ kerb: opts.kerb, busy: false, msg: null });
+            });
+          }}
+        />
+        <i className="dock-sep" />
         {(Object.keys(ROAD_KINDS) as RoadKind[]).map((k) => (
           <Tool
             key={k}

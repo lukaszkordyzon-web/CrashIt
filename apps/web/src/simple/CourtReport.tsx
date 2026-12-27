@@ -17,7 +17,7 @@ import {
   measuredProfile,
   SEVERITY,
   SKID_KINDS,
-  skidBeforeOf,
+  skidBeforeOf, solveKnown,
   SURFACES,
   type SimpleCase,
   vehicleName,
@@ -180,6 +180,12 @@ export function CourtReport({ onClose }: { onClose: () => void }) {
             </li>
             <li>
               Miejsce zderzenia (szacunek użytkownika): ({caseData.impact?.x.toFixed(1)}, {caseData.impact?.y.toFixed(1)}) m, promień niepewności {caseData.impactRadius} m.
+            </li>
+            {(caseData.roads ?? []).some((r) => r.photo) && (
+              <li>Położenie i szerokość części dróg odczytane ze zdjęcia lotniczego (Ortofotomapa: GUGiK), nie zmierzone na miejscu; wysokość krawężników przyjęta.</li>
+            )}
+            <li>
+              Wartości przyjęte jako znane (nie obliczane): {solveKnown(caseData).join('; ') || 'brak'}.
             </li>
             {(caseData.obstacles?.length ?? 0) > 0 && <li>Obiekty przy drodze: {caseData.obstacles!.map((o, k) => `#${k + 1} ${OBSTACLE_PROPS[o.kind].label}`).join(', ')}.</li>}
           </ul>

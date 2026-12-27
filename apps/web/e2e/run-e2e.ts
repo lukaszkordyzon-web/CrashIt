@@ -10,6 +10,7 @@
  */
 import { spawn } from 'node:child_process';
 import { createRequire } from 'node:module';
+import { crc32, deflateSync } from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 import { ParamSpace, runCem, SyncEvaluator } from '@crashit/cem-solver';
 import { presetSideImpact } from '@crashit/physics-core';
@@ -41,6 +42,24 @@ if (!part) {
   process.exit(codes.some(Boolean) ? 1 : 0);
 }
 const PORT = 5199 + PARTS.indexOf(part);
+
+/** Minimal PNG (RGB) painted by a function of the pixel. */
+function png(n: number, f: (i: number, j: number) => number[]): Buffer {
+  const raw = Buffer.alloc(n * (3 * n + 1));
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) raw.set(f(i, j), j * (3 * n + 1) + 1 + 3 * i);
+  const chunk = (type: string, d: Buffer) => {
+    const b = Buffer.concat([Buffer.from(type), d]);
+    const o = Buffer.alloc(8);
+    o.writeUInt32BE(d.length, 0);
+    o.writeUInt32BE(crc32(b), 4);
+    return Buffer.concat([o.subarray(0, 4), b, o.subarray(4)]);
+  };
+  const h = Buffer.alloc(13);
+  h.writeUInt32BE(n, 0);
+  h.writeUInt32BE(n, 4);
+  h.set([8, 2, 0, 0, 0], 8);
+  return Buffer.concat([Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]), chunk('IHDR', h), chunk('IDAT', deflateSync(raw)), chunk('IEND', Buffer.alloc(0))]);
+}
 
 const SETTINGS = { samples: 120, maxIter: 6, seed: 7 };
 const root = fileURLToPath(new URL('..', import.meta.url));
@@ -212,6 +231,18 @@ try {
   );
   check((st.caseData.vehicles[0].skids?.[0]?.pts.length ?? 0) === 2 && st.caseData.vehicles[0].skids[0].when === 'before', 'braking mark drawn on the plan');
   check(ev?.contacts?.length === 1 && ev.contacts[0].vehicle === 1 && ev.contacts[0].broken === true, 'struck object (lamp knocked down by P2) used as evidence');
+  // what the solver may change: P2's speed known, P1 within a range, then everything searched again
+  await page.click('[data-testid=fold-solve]');
+  await page.click('[data-testid=solve-v2] >> text=Znam');
+  await page.fill('[data-testid=solve-v2] input', '40');
+  await page.click('[data-testid=solve-v1] >> text=W zakresie');
+  st = await state();
+  const un = st.built.scenario.unknowns;
+  check(!un.some((u: any) => u.key === 'v2') && Math.abs(st.built.scenario.values.v2 * 3.6 - 40) < 1e-6 && Math.abs(un.find((u: any) => u.key === 'v1').hi * 3.6 - 70) < 1e-6, 'known speed held fixed, the other one searched within the given range');
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/solve.png` });
+  await page.click('[data-testid=solve-v2] >> text=Szukaj');
+  await page.click('[data-testid=solve-v1] >> text=Szukaj');
+  st = await state();
   await page.click('[data-testid=step-result]');
   check(await page.locator('[data-testid=solve]').isVisible(), 'complete case is ready to compute');
   check(st.built !== null && st.built.scenario.unknowns.length === 12, 'physics scenario built from the case (incl. braking after the impact)');
@@ -354,10 +385,48 @@ try {
   st = await state();
   check(st.caseData.roads.filter((r: any) => r.src === 'osm').length === 9, 'the same roads loaded from a saved Overpass file');
 
+  // a road outlined on the aerial photo by one click: painted here as 6 m of asphalt in grass, 4 % off the axis, 30 m north
+  const k = Math.cos((place.lat * Math.PI) / 180);
+  const merc = { x: (6378137 * place.lon * Math.PI) / 180, y: 6378137 * Math.log(Math.tan(Math.PI / 4 + (place.lat * Math.PI) / 360)) };
+  await page.route(/mapy\.geoportal\.gov\.pl/, (r: any) => {
+    const q = new URL(r.request().url()).searchParams;
+    const [x0, , x1, y1] = q.get('BBOX')!.split(',').map(Number);
+    const n = Number(q.get('WIDTH'));
+    const px = (x1 - x0) / n;
+    const body = png(n, (i, j) => {
+      const x = (x0 + (i + 0.5) * px - merc.x) * k;
+      const y = (y1 - (j + 0.5) * px - merc.y) * k;
+      const e = ((i * 7 + j * 13) % 11) - 5;
+      return Math.abs(y - 30 - 0.04 * x) < 3 ? [112 + e, 113 + e, 116 + e] : [92 + e, 114 + e, 68 + e];
+    });
+    return r.fulfill({ contentType: 'image/png', body, headers: cors });
+  });
+  await page.evaluate(() => (window as any).__crashit.getState().updateCase((c: any) => void (c.roads = [])));
+  await page.click('[data-testid=trace]');
+  const at = async (x: number, y: number) => {
+    const o = (await page.locator('[data-testid=plan2d]').boundingBox())!;
+    const [mm, kk] = await page.evaluate(() => {
+      const el = document.querySelector('[data-testid=plan2d]') as any;
+      return [JSON.parse(el.dataset.view), Number(el.dataset.scale)];
+    });
+    await page.mouse.click(o.x + o.width / 2 + (x - mm[0]) * kk, o.y + o.height / 2 - (y - mm[1]) * kk);
+  };
+  await at(3, 11); // grass
+  await page.waitForSelector('[data-testid=trace-msg]');
+  check(/nie wygląda na asfalt/.test(await page.locator('[data-testid=trace-msg]').innerText()), 'photo: a click on the grass is refused with an explanation');
+  for (let i = 0; i < 4; i++) await page.locator('button[title=Oddal]').click();
+  await at(3, 29);
+  await page.waitForFunction(() => /Nowa droga/.test(document.querySelector('[data-testid=trace-msg]')?.textContent ?? ''));
+  st = await state();
+  const pr = st.caseData.roads[0];
+  check(st.caseData.roads.length === 1 && pr.src === 'photo' && Math.abs(pr.strips[0].width - 6) < 0.35 && pr.ctrl.every((q: any) => Math.abs(q.y - 30 - 0.04 * q.x) < 0.35) && Math.abs(pr.ctrl[0].x - pr.ctrl.at(-1).x) > 100, `photo: road outlined from one click (width ${pr.strips[0].width} m, true 6)`);
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/trace.png` });
+  await page.click('[data-testid=tool-done]');
+
   // free run (no solver): straight paths ending at the impact point, both cars let go together
-  await page.click('[data-testid=osm-clear]');
   await page.evaluate(() =>
     (window as any).__crashit.getState().updateCase((c: any) => {
+      c.roads = [];
       const I = c.impact;
       c.vehicles.forEach((v: any) => {
         const ux = Math.cos(v.heading);

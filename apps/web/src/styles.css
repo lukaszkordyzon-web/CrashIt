@@ -164,6 +164,12 @@ hr { border: none; border-top: 1px solid var(--border); margin: 4px 0; width: 10
 .opt-num { margin: 0; }
 .opt-num .row { gap: 4px; align-items: center; }
 
+.solve-row { display: flex; flex-direction: column; gap: 8px; padding-top: 12px; border-top: 1px solid var(--border); }
+.solve-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px 10px; }
+.solve-row b { font-weight: 550; }
+.solve-row input[type='number'] { width: 72px; }
+.solve-head .chips { gap: 3px; }
+.solve-head .chip { padding: 5px 10px; }
 .car-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 3px; padding: 3px; background: var(--surface-2); border-radius: 12px; }
 .car-tabs button { border: none; background: transparent; border-radius: 9px; display: flex; align-items: center; gap: 7px; padding: 9px 11px; min-width: 0; color: var(--text-secondary); }
 .car-tabs button.on { background: var(--surface-1); color: var(--text-primary); box-shadow: 0 1px 3px #17181a26; }

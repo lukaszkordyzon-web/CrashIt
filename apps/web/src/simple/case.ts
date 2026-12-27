@@ -263,7 +263,41 @@ export interface SimpleCase {
   accuracy?: Accuracy;
   /** Survey reference for typing positions: point (local metres) and baseline direction [rad]. */
   survey?: { x0: number; y0: number; angle: number };
+  /** What the solver may change and what the user knows (missing = searched). */
+  solve?: Partial<Record<SolveKey, SolveItem>>;
 }
+
+export type SolveKey = 'v1' | 'v2' | 'psi1' | 'psi2' | 'impact' | 'mu' | 'contact';
+/** Speeds in km/h at the moment of the impact; the other quantities take their value from the case itself. */
+export interface SolveItem {
+  mode: 'search' | 'range' | 'known';
+  value: number;
+  lo: number;
+  hi: number;
+}
+/** Speeds searched when the user knows nothing [km/h]. */
+export const SPEED_RANGE = [2, 162] as const;
+export const solveItem = (c: SimpleCase, k: SolveKey): SolveItem => ({ mode: 'search', value: 50, lo: 30, hi: 70, ...c.solve?.[k] });
+/** What the user stated as known, in words. */
+export const solveKnown = (c: SimpleCase): string[] => {
+  const out: string[] = [];
+  (['v1', 'v2'] as const).forEach((k, i) => {
+    const it = solveItem(c, k);
+    if (c.vehicles[i].stationary) return;
+    if (it.mode === 'known') out.push(`prędkość P${i + 1} ${it.value} km/h`);
+    if (it.mode === 'range') out.push(`prędkość P${i + 1} w zakresie ${Math.min(it.lo, it.hi)}–${Math.max(it.lo, it.hi)} km/h`);
+  });
+  (['psi1', 'psi2'] as const).forEach((k, i) => !c.vehicles[i].stationary && solveItem(c, k).mode === 'known' && out.push(`kierunek jazdy P${i + 1}`));
+  if (solveItem(c, 'impact').mode === 'known') out.push('miejsce zderzenia');
+  if (solveItem(c, 'mu').mode === 'known') out.push(`przyczepność ${caseMu(c).mu.toFixed(2)}`);
+  if (solveItem(c, 'contact').mode === 'known') out.push('odbicie 0,10, tarcie karoserii 0,50');
+  return out;
+};
+/** One line for the closed section: how much is given. */
+export const solveSummary = (c: SimpleCase): string => {
+  const n = solveKnown(c).length;
+  return n ? `podane przez Ciebie: ${n}` : 'szuka wszystkiego';
+};
 
 export type Accuracy = 'measured' | 'plan' | 'estimate';
 export const ACCURACY: Record<Accuracy, { label: string; hint: string; pos: number; psiDeg: number }> = {
@@ -483,10 +517,16 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
   const fr = caseMu(c);
   const acc = ACCURACY[c.accuracy ?? 'plan'];
 
-  const vBounds = (v: CaseVehicle): [number, number] => (v.stationary ? [0, 1.5] : [0.5, 45]);
+  const vBounds = (v: CaseVehicle): [number, number] => {
+    if (v.stationary) return [0, 1.5];
+    const it = solveItem(c, v === c.vehicles[0] ? 'v1' : 'v2');
+    if (it.mode !== 'range') return [SPEED_RANGE[0] / 3.6, SPEED_RANGE[1] / 3.6];
+    const lo = Math.max(0.5, Math.min(it.lo, it.hi) / 3.6);
+    return [lo, Math.max(lo + 0.5, Math.max(it.lo, it.hi) / 3.6)];
+  };
   const hs = c.vehicles.map((v) => HEADING_CERTAINTY[v.headingCertainty].sigmaDeg * D2R);
   const r = Math.max(0.3, c.impactRadius);
-  const unknowns: ParamSpec[] = [
+  const searched: ParamSpec[] = [
     { key: 'v1', lo: vBounds(c.vehicles[0])[0], hi: vBounds(c.vehicles[0])[1] },
     { key: 'v2', lo: vBounds(c.vehicles[1])[0], hi: vBounds(c.vehicles[1])[1] },
     { key: 'impactDx', lo: -r, hi: r },
@@ -504,12 +544,27 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
     },
   ];
 
+  // quantities the user knows are taken out of the search and held at their value
+  const known: Partial<ParamValues> = {};
+  const hold = (k: SolveKey, vals: Partial<ParamValues>) => solveItem(c, k).mode === 'known' && Object.assign(known, vals);
+  (['v1', 'v2'] as const).forEach((k, i) => !c.vehicles[i].stationary && hold(k, { [k]: Math.max(0.5, solveItem(c, k).value / 3.6) }));
+  hold('psi1', { psi1Off: 0 });
+  hold('psi2', { psi2Off: 0 });
+  hold('impact', { impactDx: 0, impactDy: 0 });
+  hold('mu', { muRoad: fr.mu });
+  hold('contact', { contactAngle: 0, e: 0.1, muC: 0.5 });
+  const left = searched.filter((u) => !(u.key in known));
+  // with everything given there is still a fit to check: the contact details stay free
+  const unknowns = left.length ? left : searched.filter((u) => u.key === 'contactAngle' || u.key === 'e' || u.key === 'muC');
+  if (!left.length) (['contactAngle', 'e', 'muC'] as const).forEach((k) => delete known[k]);
+
   const pv: ParamValues = {
     ...NEUTRAL_VALUES,
     v1: c.vehicles[0].stationary ? 0 : 50 / 3.6,
     v2: c.vehicles[1].stationary ? 0 : 40 / 3.6,
     muRoad: fr.mu,
     ...values,
+    ...known,
   };
 
   const sc: Scenario = {

@@ -14,6 +14,7 @@ import { degStr, kmhStr } from '../units';
 import { BaseLayer, CurbLayer, ObstacleLayer, TileLayer, type ViewTx } from './BaseLayer';
 import { Icon } from '../components/icons';
 import { Layers } from './Layers';
+import { traceAt } from './photo';
 import { useBaseSource, useOverlay } from './useTiles';
 
 interface ViewBox {
@@ -52,6 +53,7 @@ export function MapPlan() {
   const objDraw = useUi((s) => s.objDraw);
   const setObjDraw = useUi((s) => s.setObjDraw);
   const setPathDraw = useUi((s) => s.setPathDraw);
+  const trace = useUi((s) => s.trace);
   const roadDraw = useUi((s) => s.roadDraw);
   const setRoadDraw = useUi((s) => s.setRoadDraw);
   const skidDraw = useUi((s) => s.skidDraw);
@@ -67,7 +69,7 @@ export function MapPlan() {
   /** Plan sytuacyjny as a line drawing on paper (the map is only a faint reference). */
   const sketch = simple && !replay && sketchOn && step !== 'place';
   const placing = step === 'crash' && !caseData.impact;
-  const drawing = !!(curbDraw || pathDraw !== null || objDraw || roadDraw || skidDraw || rollDraw !== null);
+  const drawing = !!(trace || curbDraw || pathDraw !== null || objDraw || roadDraw || skidDraw || rollDraw !== null);
   const [hover, setHover] = useState<{ x: number; y: number } | null>(null);
 
   const ref = useRef<SVGSVGElement>(null);
@@ -343,6 +345,10 @@ export function MapPlan() {
   const onUp = (e: React.PointerEvent) => {
     const d = drag.current;
     drag.current = null;
+    if (d?.kind === 'pan' && !d.moved && simple && trace) {
+      void traceAt(mouse(e));
+      return;
+    }
     if (d?.kind === 'pan' && !d.moved && simple && roadDraw) {
       const m = mouse(e);
       const q = { x: Math.round(m.x * 10) / 10, y: Math.round(m.y * 10) / 10 };
@@ -536,6 +542,8 @@ export function MapPlan() {
         onPointerMove={onMove}
         onPointerUp={onUp}
         data-testid="plan2d"
+        data-view={JSON.stringify([view.cx, view.cy])}
+        data-scale={view.k}
       >
         <defs>
           {VEH_COLORS.map((c, i) => (

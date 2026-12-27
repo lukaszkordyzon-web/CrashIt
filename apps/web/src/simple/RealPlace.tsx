@@ -6,6 +6,7 @@ import { useBaseSource, useOverlay } from '../map/useTiles';
 import { useApp } from '../store';
 import { useUi } from '../store-extra';
 import type { SimpleCase } from './case';
+import { fitAll, fittable } from '../map/photo';
 import { fetchOsm, osmToRoads } from './osm';
 import { fetchSurround, type Surround, surroundOffset, terrainSlope } from './surround';
 
@@ -77,6 +78,7 @@ export function RealPlace() {
     setBusy(false);
   };
 
+  const [fit, setFit] = useState({ busy: false, text: '' });
   const slope = s?.terrain && off ? terrainSlope(s.terrain) : null;
   const sameSlope = slope && caseData.slope && Math.abs(caseData.slope.grade - slope.grade) < 0.05 && Math.abs(caseData.slope.dir - slope.dir) < 0.01;
   const cand: Obstacle[] = [];
@@ -126,6 +128,22 @@ export function RealPlace() {
           {sameSlope && <span className="small muted">przyjęty do obliczeń</span>}
         </div>
       )}
+      {fittable(caseData.roads) > 0 && s && off && (
+        <div className="row wrap">
+          <span className="small">Drogi z mapy mają typową szerokość i bywają przesunięte.</span>
+          <button
+            disabled={fit.busy}
+            onClick={async () => {
+              setFit({ busy: true, text: '' });
+              setFit({ busy: false, text: (await fitAll()).text });
+            }}
+            data-testid="real-fit"
+          >
+            {fit.busy ? 'Czytam zdjęcie…' : 'Dopasuj drogi do zdjęcia'}
+          </button>
+        </div>
+      )}
+      {fit.text && <p className="small">{fit.text}</p>}
       {cand.length > 0 && (
         <div className="row wrap">
           <span className="small">Drzewa i latarnie do {NEAR} m od zdarzenia: {cand.length}. Na razie są tylko widoczne.</span>

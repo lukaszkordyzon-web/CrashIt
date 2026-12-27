@@ -84,7 +84,9 @@ export interface Road {
   ctrl: Vec2[];
   opts?: RoadOpts;
   /** Imported from OpenStreetMap (a draft to check). */
-  src?: 'osm';
+  src?: 'osm' | 'photo';
+  /** Position and width read from the aerial photo (not measured). */
+  photo?: boolean;
   /** Street name / number. */
   name?: string;
   /** OSM road class (highway=…). */
@@ -756,7 +758,7 @@ export function onRoad(roads: readonly Road[] | undefined, p: Vec2): boolean {
 
 /** Short description for lists. */
 export function roadLabel(r: Road): string {
-  const base = r.src === 'osm' ? `${r.name ? `${r.name} ` : ''}(OSM${r.osmClass ? `: ${r.osmClass}` : ''})` : ROAD_KINDS[r.kind].label;
+  const base = r.src === 'osm' ? `${r.name ? `${r.name} ` : ''}(OSM${r.osmClass ? `: ${r.osmClass}` : ''}${r.photo ? ', wg zdjęcia' : ''})` : r.src === 'photo' ? 'Ze zdjęcia' : ROAD_KINDS[r.kind].label;
   const o = r.opts;
   if (r.kind === 'roundabout' && o)
     return `${base} Ø ${2 * (o.radius ?? 18)} m · jezdnia ronda ${o.ring} m${o.apron ? ` · opaska ${o.apron} m` : ''} · ${o.arms?.length ?? 0} wloty`;
