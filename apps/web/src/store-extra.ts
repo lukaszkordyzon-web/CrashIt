@@ -88,6 +88,10 @@ export const useUi = create<{
   simMode: 'solve' | 'free';
   /** What the map and the 3D view keep in the middle: a car, the place of the impact, or nothing in particular. */
   focus: 0 | 1 | 'impact' | null;
+  /** Panel with the forces on the parts of a car. */
+  forces: boolean;
+  /** Speed of the replay (1 = real time). */
+  rate: number;
   setSimMode: (m: 'solve' | 'free') => void;
   /** Live view of the search: a sample of the simulations being run (newest last). */
   live: LiveRow[];
@@ -95,6 +99,8 @@ export const useUi = create<{
   clearLive: () => void;
 }>((set) => ({
   focus: null,
+  forces: false,
+  rate: 1,
   ask: null,
   seen: [],
   real: { busy: false, log: [] },

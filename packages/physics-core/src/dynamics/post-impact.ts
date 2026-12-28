@@ -155,6 +155,8 @@ export interface TrajectorySample {
   t: number;
   /** [x, y, ψ, u, v, r] for each vehicle. */
   s: [number[], number[]];
+  /** Tyre forces of each vehicle, wheel by wheel (FL, FR, RL, RR): forward and to the left in the car's axes, and the load [N]. */
+  w?: [number[], number[]];
 }
 
 export type PostImpactStatus = 'OK' | 'NOT_STOPPED';
@@ -224,6 +226,8 @@ interface VehCtx {
   /** Wheelbase and half track (Ackermann steering). */
   L: number;
   ht: number;
+  /** Where the tyre forces are written while a sample is recorded. */
+  tap: number[] | null;
 }
 
 /** CoG height used when the vehicle does not give one [m]. */
@@ -265,6 +269,7 @@ function makeCtx(v: VehicleParams, wheels: WheelConfig[], mu: number, g: number,
     peak,
     L,
     ht: v.track / 2,
+    tap: null,
   };
   for (let j = 0; j < 4; j++) {
     const w = wheels[j];
@@ -362,6 +367,7 @@ function vehicleRhs(c: VehCtx, s: Float64Array, o: number, out: Float64Array, ep
     }
     const fbx = c.tyre * (cd * fx - sd * fy);
     const fby = c.tyre * (sd * fx + cd * fy);
+    if (c.tap) c.tap.push(fbx, fby, nj);
     Fx += fbx;
     Fy += fby;
     M += aj * fby - bj * fbx;
@@ -467,9 +473,19 @@ export function simulatePostImpact(
     const Ic = (v.mass * (v.width * v.width + v.height * v.height)) / 12;
     return { g: g0, Ic, phi: 0, p: 0, active: false, max: 0, settled: true, start: null as Vec2 | null };
   });
+  const scrap = new Float64Array(dim);
+  const tyres = (i: number): number[] => {
+    if (frozen[i]) return ctx[i].N0.reduce<number[]>((a, n) => (a.push(0, 0, n), a), []);
+    ctx[i].tap = [];
+    vehicleRhs(ctx[i], s, i * STATE_DIM, scrap, eps, vEps);
+    const w = ctx[i].tap!;
+    ctx[i].tap = null;
+    return w;
+  };
   const record = (t: number): void => {
     traj?.push({
       t,
+      w: [tyres(0), tyres(1)],
       s: [[...Array.from(s.subarray(0, 6)), roll[0].phi], [...Array.from(s.subarray(STATE_DIM, STATE_DIM + 6)), roll[1].phi]],
     });
   };

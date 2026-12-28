@@ -120,6 +120,7 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
   const at = [0, 0];
   const approach = (run.trajectory ?? []).map((q) => ({
     t: q.t,
+    w: q.w,
     s: q.s.map((x, i) => {
       const h = steers[i];
       while (at[i] < h.length - 1 && h[at[i] + 1][0] <= q.t + 1e-9) at[i]++;
@@ -130,7 +131,7 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
   const logs = drivers.map((d) => d?.log ?? null) as [DriverLog | null, DriverLog | null];
   const fin = run.final;
   const speeds = [0, 1].map((i) => Math.hypot(fin[i][3], fin[i][4])) as [number, number];
-  const pre = approach.map((q) => ({ t: q.t - tEnd, s: q.s }));
+  const pre = approach.map((q) => ({ t: q.t - tEnd, s: q.s, w: q.w }));
   const rigid = (i: number): RigidState => {
     const c = Math.cos(fin[i][2]);
     const s = Math.sin(fin[i][2]);

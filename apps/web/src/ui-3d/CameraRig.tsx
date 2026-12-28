@@ -8,6 +8,8 @@ import { useUi } from '../store-extra';
 import { carBody } from './carBody';
 import { type CameraMode, useView3D } from './viewState';
 
+const p0psi = (act: NonNullable<ReturnType<typeof getActive>>, i: 0 | 1) => posesAt(act.scenario, act.outcome, useApp.getState().time)[i].psi;
+
 /** Camera positions other than the free orbit: from above, behind a car, from the driver's seat. */
 export function CameraRig({ home, distance }: { home: THREE.Vector3; distance: number }) {
   const mode = useView3D((s) => s.camera);
@@ -33,6 +35,14 @@ export function CameraRig({ home, distance }: { home: THREE.Vector3; distance: n
       orbit?.update();
     }
   }, [mode, cam, controls, home.x, home.y, distance]); // eslint-disable-line react-hooks/exhaustive-deps
+  // with the panel of forces open the picture moves aside, so that the car is not under it
+  const size = useThree((s) => s.size);
+  const aside = useUi((s) => s.forces) && size.width > 760;
+  useEffect(() => {
+    if (aside) cam.setViewOffset(size.width, size.height, 170, 0, size.width, size.height);
+    else cam.clearViewOffset();
+    return () => cam.clearViewOffset();
+  }, [aside, cam, size.width, size.height]);
   // the free camera looks at a chosen car (and goes along with it) or at the place of the impact
   const focus = useUi((s) => s.focus);
   useEffect(() => {
@@ -42,9 +52,17 @@ export function CameraRig({ home, distance }: { home: THREE.Vector3; distance: n
     if (mode !== 'orbit' && mode !== 'top') return;
     const p = focus === 'impact' ? act.outcome.contactPoint : posesAt(act.scenario, act.outcome, useApp.getState().time)[focus];
     const to = new THREE.Vector3(p.x, p.y, 0.6);
-    const far = focus === 'impact' ? 16 : 8.5;
+    const far = focus === 'impact' ? 16 : useUi.getState().forces ? 11 : 8.5;
     const dir = cam.position.clone().sub(orbit.target).normalize();
     if (mode === 'orbit') dir.set(dir.x, dir.y, Math.max(0.28, Math.min(0.5, dir.z))).normalize();
+    if (focus !== 'impact' && mode === 'orbit' && act.outcome.status !== 'NO_CONTACT') {
+      // from the side that was hit
+      const poi = posesAt(act.scenario, act.outcome, 0)[focus];
+      const c = act.outcome.contactPoint;
+      const az = Math.atan2(c.y - poi.y, c.x - poi.x) - poi.psi + p0psi(act, focus) + 0.75;
+      const flat = Math.hypot(dir.x, dir.y);
+      dir.set(flat * Math.cos(az), flat * Math.sin(az), dir.z);
+    }
     orbit.target.copy(to);
     cam.position.copy(to).addScaledVector(dir, far);
     orbit.update();
@@ -111,7 +129,7 @@ export function ViewControls({ replay }: { replay: boolean }) {
           </button>
         ))}
       </div>
-      <button className={`push ${xray ? 'on' : ''}`} aria-pressed={xray} title="Przezroczyste nadwozie: silnik, klatka, zawieszenie, chłodnica, wydech (układ typowy dla takiego auta)" onClick={() => setXray(!xray)} data-testid="xray">
+      <button className={`push ${xray ? 'on' : ''}`} aria-pressed={xray} title="Przezroczyste nadwozie: silnik, klatka, zawieszenie, chłodnica, wydech (układ typowy dla takiego auta)" onClick={() => (setXray(!xray), replay && useUi.setState({ forces: !xray }))} data-testid="xray">
         Konstrukcja
       </button>
       <button className={quality === 'high' ? 'on' : ''} title="Pełna jakość obrazu; wyłącz, jeśli obraz się zacina" onClick={() => setQuality(quality === 'high' ? 'eco' : 'high')} data-testid="quality3d">

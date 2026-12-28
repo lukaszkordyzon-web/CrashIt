@@ -1,9 +1,10 @@
-import { assessSafety, type ElementCrush, type ImpactKind, type IntrusionRating, type OccupantLoads, pdofToClock, type Scenario, type SimOutcome, type VehicleParams, type WheelDamage } from '@crashit/physics-core';
+import { assessSafety, type ImpactKind, type IntrusionRating, type OccupantLoads, pdofToClock, type Scenario, type SimOutcome, type WheelDamage } from '@crashit/physics-core';
 import { useMemo, useState } from 'react';
 import { VEH_COLORS } from '../colors';
+import { crushedParts } from '../forces';
 
 const G = 9.81;
-const WHEEL_NAME = ['przednie lewe', 'przednie prawe', 'tylne lewe', 'tylne prawe'];
+export const WHEEL_NAME = ['przednie lewe', 'przednie prawe', 'tylne lewe', 'tylne prawe'];
 const KIND: Record<ImpactKind, string> = {
   frontal: 'czołowe',
   'near-side': 'boczne od strony kierowcy',
@@ -21,51 +22,10 @@ const asiClass = (a: number) => (a <= 1 ? 'A' : a <= 1.4 ? 'B' : a <= 1.9 ? 'C' 
 const cm = (m: number) => `${Math.round(m * 100)} cm`;
 const deg = (r: number) => Math.round((Math.abs(r) * 180) / Math.PI);
 
-function wheelText(w: WheelDamage): string {
+export function wheelText(w: WheelDamage): string {
   if (w.state === 'jammed') return `zablokowane — wciśnięte o ${cm(w.intrusion)} (uszkodzone zawieszenie)`;
   const dir = w.toe > 0 ? 'w lewo' : 'w prawo';
   return `wygięte — skręcone o ok. ${deg(w.toe)}° ${dir}, trze i hamuje`;
-}
-
-const SIDE_M: Record<string, [string, string]> = { left: ['lewy', 'lewa'], right: ['prawy', 'prawa'] };
-
-/** Crushed structural parts of one vehicle (detailed model), deepest first. */
-export function crushedParts(v: VehicleParams, profile: ElementCrush[]): Array<{ name: string; depth: number }> {
-  const best = new Map<string, number>();
-  for (const e of profile) {
-    if (e.crush < 0.03) continue;
-    const lr = e.face === 'front' || e.face === 'rear' ? (e.s >= 0 ? 'left' : 'right') : e.face;
-    const [m, f] = SIDE_M[lr];
-    const where = e.face === 'front' ? 'przód' : e.face === 'rear' ? 'tył' : e.face === 'left' ? 'lewy bok' : 'prawy bok';
-    let name: string;
-    switch (e.part) {
-      case 'bumper':
-        name = `${where}: belka zderzaka`;
-        break;
-      case 'rail':
-        name = `${where}: podłużnica ${f}`;
-        break;
-      case 'fender':
-        name = `${where}: błotnik ${m}`;
-        break;
-      case 'corner':
-        name = `${where}: narożnik ${m}`;
-        break;
-      case 'pillar':
-        name = `${where}: słupek ${Math.abs(e.s - (v.lf - 0.5)) < 0.2 ? 'A' : Math.abs(e.s - (v.lf - 1.35)) < 0.2 ? 'B' : 'C'}`;
-        break;
-      case 'wheel':
-        name = `${where}: nadkole ${e.s > 0 ? 'przednie' : 'tylne'}`;
-        break;
-      case 'door':
-        name = `${where}: drzwi ${e.s > v.lf - 1.35 ? 'przednie' : 'tylne'}`;
-        break;
-      default:
-        name = `${where}: błotnik ${e.s > 0 ? 'przedni' : 'tylny'}`;
-    }
-    best.set(name, Math.max(best.get(name) ?? 0, e.crush));
-  }
-  return [...best.entries()].map(([name, depth]) => ({ name, depth })).sort((a, b) => b.depth - a.depth);
 }
 
 function OccupantRows({ o, kind }: { o: OccupantLoads; kind: ImpactKind }) {

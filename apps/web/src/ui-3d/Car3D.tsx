@@ -3,6 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { type Paint, VEH_COLORS } from '../colors';
+import { ForceArrows } from './ForceArrows';
 import { brakingAt, crushProgress, posesAt, steerAt, skidsBefore, rollAt, staticAttitude, suspensionTrack } from '../playback';
 import { caseCurbs } from '../simple/case';
 import { getActive, replayEnd, useActive, useApp } from '../store';
@@ -316,6 +317,7 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
           <group ref={beams}>{lights && !custom && <Beams spec={spec} />}</group>
         </group>
       </group>
+      {xray && !spec.staticPose && <ForceArrows index={index} />}
       {!hideTag && <CarTag index={index} z={spec.v.height + 0.6} />}
     </group>
   );

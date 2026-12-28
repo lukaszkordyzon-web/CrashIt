@@ -1,6 +1,7 @@
 import { PRESETS, type Scenario } from '@crashit/physics-core';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { VEH_COLORS } from './colors';
+import { ForcesPanel, SLOW } from './components/Forces';
 import { ConfirmButton, Tabs } from './components/fields';
 import { EvidenceEditor } from './editor/EvidenceEditor';
 import { GeometryEditor } from './editor/GeometryEditor';
@@ -250,6 +251,7 @@ function Views() {
         )}
         {mode === 'simple' && view === '2d' && <PlacePanel />}
         {showTimeline && <FocusBar />}
+        {showTimeline && <ForcesPanel />}
         {mode === 'simple' && view === '2d' && <ToolDock />}
         {mode === 'simple' && view === '2d' && <CarsHere />}
       </div>
@@ -261,6 +263,7 @@ function Views() {
 /** What to look at: a car (the view goes along with it) or the place of the impact. */
 function FocusBar() {
   const focus = useUi((s) => s.focus);
+  const forces = useUi((s) => s.forces);
   const ask = useAsk();
   const { view, setView } = useStill();
   const active = useActive();
@@ -285,11 +288,14 @@ function FocusBar() {
           Miejsce zderzenia
         </button>
       )}
+      <button className={`apart ${forces ? 'on' : ''}`} aria-pressed={forces} onClick={() => useUi.setState({ forces: !forces })} title="Siły na częściach auta i kołach, wykres i lista uszkodzeń" data-testid="forces-open">
+        Siły
+      </button>
     </div>
   );
 }
 
-const RATES: Record<number, string> = { 1: '1×', 0.5: '½×', 0.25: '¼×' };
+const RATES: Record<number, string> = { 1: '1×', 0.5: '½×', 0.25: '¼×', [SLOW]: '1/50×' };
 
 function Timeline() {
   // without a known impact the clock runs from the start
@@ -298,7 +304,8 @@ function Timeline() {
   const { time, setTime, playing, setPlaying } = useApp();
   const active = useActive();
   const raf = useRef(0);
-  const [rate, setRate] = useState(1);
+  const rate = useUi((s) => s.rate);
+  const setRate = (r: number) => useUi.setState({ rate: r });
   // a new result (or a newly drawn path): start the replay where the approach begins
   const startAt = active ? replayStart(active.scenario, active.outcome) : -PRE_IMPACT_T;
   useEffect(() => {
@@ -314,6 +321,9 @@ function Timeline() {
       const act = getActive();
       if (!act) return;
       const end = replayEnd(act.outcome);
+      // the slow motion of the impact ends with it
+      const len = act.outcome.detail?.duration ?? 0;
+      if (rate === SLOW && st.time > len + 0.01) useUi.setState({ rate: 1 });
       const t = st.time + (rate * Math.min(500, now - last)) / 1000;
       last = now;
       if (t >= end) {

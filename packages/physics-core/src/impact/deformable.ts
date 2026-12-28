@@ -51,6 +51,8 @@ export interface ContactSample {
   veh: [ContactVehicleSample, ContactVehicleSample];
   /** Kinetic energy lost so far [J]. */
   E: number;
+  /** Force carried by every outline element of each vehicle [N], in the order of `profile` (replay only). */
+  load?: [Float32Array, Float32Array];
 }
 
 export interface ElementCrush {
@@ -436,6 +438,7 @@ export function simulateDeformable(vehicles: [VehicleParams, VehicleParams], pre
         else w1 += c.own.el.w;
       }
     }
+    const load: [Float32Array, Float32Array] | undefined = recordDt > 0 && n % every === 0 ? [new Float32Array(A.st.elements.length), new Float32Array(B.st.elements.length)] : undefined;
     const wt = [w0 + w1 > 0 ? w0 / (w0 + w1) : 0, w0 + w1 > 0 ? w1 / (w0 + w1) : 0];
     A.fx = A.fy = A.mz = 0;
     B.fx = B.fy = B.mz = 0;
@@ -487,6 +490,10 @@ export function simulateDeformable(vehicles: [VehicleParams, VehicleParams], pre
       Y.mz -= (ax - Y.x) * fy - (ay - Y.y) * fx;
       const fm = Math.hypot(fx, fy);
       Fn += fm;
+      if (load) {
+        load[h.owner][h.idx] += fm;
+        load[1 - h.owner][c.partner] += fm;
+      }
       Px += ax * fm * dt;
       Py += ay * fm * dt;
       Fint += fm * dt;
@@ -510,6 +517,7 @@ export function simulateDeformable(vehicles: [VehicleParams, VehicleParams], pre
           door: door[i],
         })) as [ContactVehicleSample, ContactVehicleSample],
         E: ke0 - kinetic(A) - kinetic(B),
+        ...(load ? { load } : {}),
       });
     }
     if (recordDt > 0 && t >= nextRec - 1e-12) {

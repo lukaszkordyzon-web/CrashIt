@@ -303,6 +303,19 @@ try {
   check(await page.locator('[data-testid=hero0]').innerText().then((t: string) => /km\/h/.test(t)), 'report shows speeds');
   await page.click('[role=tab] >> text=Siły i osoby');
   check(await page.locator('[data-testid=safety]').isVisible(), 'report shows forces and occupant safety');
+  await page.evaluate(() => {
+    const g = (window as any).__crashit.getState();
+    g.setPlaying(false);
+    g.setTime(0.04);
+  });
+  await page.click('[data-testid=forces-open]');
+  check(
+    /Zderzenie, 40 ms: razem \d+ kN/.test(await page.locator('[data-testid=forces-now]').innerText()) && (await page.locator('[data-testid=forces-chart] path').count()) === 4 && (await page.locator('[data-testid=forces-damage] tbody tr').count()) > 1,
+    'forces: live on the parts during the impact, a chart and the damaged parts',
+  );
+  await page.click('[data-testid=forces-open]');
+  await page.evaluate(() => (window as any).__crashit.getState().setTime(-0.5));
+  await page.evaluate(() => (window as any).__crashit.getState().setPlaying(true));
   await page.click('[role=tab] >> text=Czas i droga');
   check(/zderzenie przestrzennie do uniknięcia/.test(await page.locator('[data-testid=ts-limit0]').innerText()), 'time–space: at 50 km/h P1 would have stopped before the collision point');
   await page.click('[data-testid=court-open]');
@@ -565,6 +578,10 @@ try {
     return Math.hypot(c.x + c.width / 2 - m.x - m.width / 2, c.y + c.height / 2 - m.y - m.height / 2);
   };
   check((await mid()) < 60, 'a click on "Pojazd P2" keeps the car in the middle of the map');
+  // forces on a car: on the wheels while it drives, on the parts and with a list of the damaged ones in the impact
+  await page.click('[data-testid=forces-open]');
+  check(/siły na kołach/.test(await page.locator('[data-testid=forces-now]').innerText()), 'forces: tyre forces while the car drives');
+  await page.click('[data-testid=forces-open]');
   await page.click('[data-testid=bends1] button >> nth=1');
   await page.waitForTimeout(500);
   check((await page.locator('[data-testid=drive-warn1]').count()) === 0 && !/P2: /.test(await page.locator('[data-testid=free-summary]').innerText()), 'told to slow down for the bend, the driver keeps the car on its path');
