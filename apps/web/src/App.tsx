@@ -11,14 +11,12 @@ import { replayStart, speedAt } from './playback';
 import { Icon } from './components/icons';
 import { Popover } from './components/ui';
 import { ToolDock } from './map/ToolDock';
-import { emptyCase, type SimpleCase, type StepId } from './simple/case';
+import { emptyCase, type SimpleCase } from './simple/case';
 import { demoCase } from './simple/demo';
 import { Welcome } from './simple/Welcome';
-import { missingIn, startFreeRun } from './simple/mode';
-import { STEPS, Wizard } from './simple/Wizard';
+import { StoryPanel } from './simple/Story';
 import { SolverPanel } from './solver/SolverPanel';
 import { getActive, hasSolution, PRE_IMPACT_T, replayEnd, useActive, useApp, useStill } from './store';
-import { useUi } from './store-extra';
 import { Telemetry } from './telemetry/Telemetry';
 import { SceneGuard } from './ui-3d/SceneGuard';
 
@@ -100,7 +98,6 @@ export function App() {
             </select>
           )}
         </div>
-        {simple && <StageNav />}
         <div className="top-actions">
           {simple && (
             <>
@@ -133,6 +130,7 @@ export function App() {
                         onConfirm={item(() => {
                           setCase(emptyCase());
                           app.setStep('place');
+                          app.setWelcome(true);
                         })}
                       />
                       <hr />
@@ -146,11 +144,9 @@ export function App() {
             }}
           </Popover>
           <input ref={fileRef} type="file" accept=".json,application/json" hidden onChange={(e) => e.target.files?.[0] && load(e.target.files[0])} />
-          {simple ? (
-            <ComputeButton />
-          ) : (
+          {!simple && (
             <button className="primary" onClick={() => setMode('simple')} data-testid="mode-simple">
-              Wróć do trybu prostego
+              Wróć do opisu
             </button>
           )}
         </div>
@@ -158,7 +154,7 @@ export function App() {
 
       {simple ? (
         <aside className="left">
-          <Wizard />
+          <StoryPanel />
         </aside>
       ) : (
         <ExpertLeft />
@@ -188,71 +184,6 @@ export function openDemo() {
   st.setStep('result');
   st.setAutoSolve(true);
   st.setWelcome(false);
-}
-
-function StageNav() {
-  const { step, setStep, caseData, caseValues, solver, freeRun } = useStill();
-  const mode = useUi((s) => s.simMode);
-  const missing = missingIn(caseData, mode);
-  const done = (id: StepId) => (id === 'result' ? (mode === 'free' ? !!freeRun : !!caseValues && !solver.stale) : id !== 'place' && !missing.some((m) => m.step === id));
-  return (
-    <nav className="stages" aria-label="etapy">
-      {STEPS.map((s) => (
-        <button key={s.id} className={step === s.id ? 'on' : ''} aria-current={step === s.id ? 'step' : undefined} onClick={() => setStep(s.id)} data-testid={`step-${s.id}`}>
-          {s.id === 'crash' && mode === 'free' ? 'Tory' : s.label}
-          {done(s.id) && <Icon name="check" size={15} />}
-        </button>
-      ))}
-    </nav>
-  );
-}
-
-/** Always in reach: computes when the description is complete, otherwise leads to what is missing. */
-function ComputeButton() {
-  const { caseData, solver, caseValues, setStep, setAutoSolve } = useStill();
-  const mode = useUi((s) => s.simMode);
-  const missing = missingIn(caseData, mode);
-  if (missing.length)
-    return (
-      <button
-        className="need"
-        title={missing.map((m) => m.text).join('\n')}
-        onClick={() => {
-          const m = missing[0];
-          if (m.car !== undefined) useUi.getState().setCar(m.car);
-          setStep(m.step);
-        }}
-        data-testid="compute"
-      >
-        Brakuje <b>{missing.length}</b>
-      </button>
-    );
-  if (mode === 'free')
-    return (
-      <button
-        className="primary"
-        onClick={() => {
-          setStep('result');
-          startFreeRun();
-        }}
-        data-testid="compute"
-      >
-        Puść auta
-      </button>
-    );
-  return (
-    <button
-      className="primary"
-      disabled={solver.running}
-      onClick={() => {
-        setStep('result');
-        setAutoSolve(true);
-      }}
-      data-testid="compute"
-    >
-      {solver.running ? 'Liczę…' : caseValues ? 'Przelicz' : 'Oblicz'}
-    </button>
-  );
 }
 
 function ExpertLeft() {

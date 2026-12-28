@@ -1,4 +1,4 @@
-import { OBSTACLE_PROPS, type ObstacleKind, type Pose } from '@crashit/physics-core';
+import { OBSTACLE_PROPS, type Pose } from '@crashit/physics-core';
 import { findModel } from '@crashit/vehicle-db';
 import { useEffect, useState } from 'react';
 import { PAINTS, paintOf, VEH_COLORS } from '../colors';
@@ -9,7 +9,7 @@ import { CarTabs, Chips, Fold } from '../components/ui';
 import { KERBS } from '../map/ToolDock';
 import { LiveLog } from './LiveLog';
 import { fetchOsm, type KerbMode, osmToRoads, overpassQuery, overpassUrl, parseOsm, shiftRoads, selectWays, skippedText } from './osm';
-import { type Arm, CORNER_R, rebuildRoad, type Road, ROAD_KINDS, type RoadKind, type RoadOpts, roadLabel, roundaboutDefaults, ROUNDABOUTS, polyLen } from './roads';
+import { type Arm, CORNER_R, rebuildRoad, type Road, ROAD_KINDS, type RoadOpts, roadLabel, roundaboutDefaults, ROUNDABOUTS, polyLen } from './roads';
 import { geocode, localToLonLat } from '../map/geo';
 import { defaultWorkers, useSolver } from '../solver/useSolver';
 import { useApp, useStill } from '../store';
@@ -17,7 +17,6 @@ import { useUi } from '../store-extra';
 import {
   AFTER_IMPACT,
   type AfterImpact,
-  type Basemap,
   BRAKING,
   CONTACT_EFFECT,
   type ContactEffect,
@@ -26,7 +25,6 @@ import {
   REST_ATTITUDE,
   type RestAttitude,
   SKID_KINDS,
-  type SkidMark,
   skidBeforeOf,
   SKY,
   type Sky,
@@ -35,181 +33,36 @@ import {
   caseVehicleParams,
   type DamageFace,
   ROOF_ZONES,
-  CURB_HEIGHTS,
   damageEes,
-  ACCURACY,
-  type Accuracy,
   caseStiffness,
   type Measured,
   measuredProfile,
-  schemaCurbs,
   emptyCase,
   FACE_LABEL,
-  HEADING_CERTAINTY,
-  type HeadingCertainty,
   type Missing,
   missingFor,
   SEVERITY,
   type Severity,
-  type StepId,
   type Surface,
   SURFACES,
   vehicleName,
   ZONE_LABELS,
 } from './case';
 import { DamageDiagram, setMainFace } from './DamageDiagram';
-import { demoCase } from './demo';
 import { drivePath, driveOf, freeMissing, freeSummary, pathCheck, type VehicleDrive } from './freerun';
-import { chooseMode, missingIn, startFreeRun } from './mode';
+import { go } from './story';
 import { SolveChoice } from './SolveChoice';
-import { bringFar, contents, coordLabel, defaultRest, dropFar, farThings, moveTo } from './place';
+import { bringFar, contents, coordLabel, dropFar, farThings, moveTo } from './place';
 import { placeAtView, RealPlace } from './RealPlace';
 import { Report } from './Report';
 import { VehiclePicker } from './VehiclePicker';
 
-export const STEPS: Array<{ id: StepId; label: string; title: string; lead: string }> = [
-  { id: 'place', label: 'Miejsce', title: 'Gdzie to było?', lead: 'Znajdź miejsce i wczytaj otoczenie. Brakujące drogi dorysujesz narzędziami pod mapą.' },
-  { id: 'cars', label: 'Auta', title: 'Co się zderzyło?', lead: 'Wybierz model i kliknij wgniecione strefy.' },
-  { id: 'crash', label: 'Zderzenie', title: 'Jak to wyglądało?', lead: 'Ustaw to na mapie. Resztę podaj, jeśli ją znasz.' },
-  { id: 'result', label: 'Wynik', title: 'Jak do tego doszło?', lead: '' },
-];
+const goTo = (m: Missing) => go(m.ask);
 
-/** The same stages without a solver: nothing about the impact is asked, it comes out of the run. */
-const FREE_TEXT: Partial<Record<StepId, { title: string; lead: string }>> = {
-  cars: { title: 'Które auta?', lead: 'Wybierz modele. Uszkodzeń nie trzeba zaznaczać, wyjdą z obliczeń.' },
-  crash: { title: 'Którędy jechały?', lead: 'Narysuj tor każdego auta. Nie trzeba wskazywać miejsca zderzenia: program sam sprawdzi, czy i gdzie się spotkają.' },
-  result: { title: 'Co się stanie?', lead: 'Ustaw prędkości i puść auta.' },
-};
+/* ------------------------------- questions ------------------------------- */
 
-/** Reconstruction (solver) or free run: decides what the stages ask for. */
-function ModeSwitch() {
-  const mode = useUi((s) => s.simMode);
-  return (
-    <Chips<'solve' | 'free'>
-      testId="sim-mode"
-      value={mode}
-      onChange={chooseMode}
-      options={[
-        ['solve', 'Rekonstrukcja (solwer)', 'program szuka prędkości i przebiegu pasujących do śladów'],
-        ['free', 'Jazda swobodna', 'bez solwera: pojazdy ruszają z ustawionymi prędkościami po swoich torach'],
-      ]}
-    />
-  );
-}
-
-/** Free run: only the paths; they are corrected directly on the map. */
-function StepPaths() {
-  const { caseData, updateCase } = useStill();
-  const { car: i, pathDraw, setPathDraw } = useUi();
-  const cv = caseData.vehicles[i];
-  const n = cv.path?.length ?? 0;
-  return (
-    <div className="stack">
-      <CarTabs testId="car" names={[vehicleName(caseData.vehicles[0], 0), vehicleName(caseData.vehicles[1], 1)]} done={[0, 1].map((k) => (caseData.vehicles[k].path?.length ?? 0) >= 2) as [boolean, boolean]} />
-      <section key={i} className="stack" data-testid={`paths${i}`}>
-        {n < 2 && pathDraw === null && (
-          <button className="primary big-btn" onClick={() => setPathDraw(i)} data-testid={`path-start${i}`}>
-            Narysuj tor P{i + 1}
-          </button>
-        )}
-        {pathDraw === i && <p className="muted">Klikaj na mapie kolejne punkty, zaczynając od miejsca, z którego auto rusza.</p>}
-        {n >= 2 && pathDraw === null && (
-          <>
-            <div className="hint-box">
-              Tor {polyLen(cv.path!).toFixed(0)} m. <b>Przeciągnij punkt</b>, żeby go przesunąć, albo <b>mały plus</b> na linii, żeby dodać nowy. Kliknij punkt, żeby go usunąć. Za końcem toru auto jedzie dalej prosto.
-            </div>
-            <div className="row wrap">
-              <button onClick={() => setPathDraw(i)} data-testid={`path-more${i}`}>
-                Przedłuż tor
-              </button>
-              <button onClick={() => updateCase((c) => void delete c.vehicles[i].path)} data-testid={`path-clear${i}`}>
-                Usuń tor
-              </button>
-            </div>
-          </>
-        )}
-      </section>
-    </div>
-  );
-}
-
-const VehHead = ({ i, cv }: { i: number; cv: CaseVehicle }) => (
-  <div className="veh-head">
-    <i className="sw" style={{ background: VEH_COLORS[i] }} />
-    <b>P{i + 1}</b> <span className="muted">{vehicleName(cv, i)}</span>
-  </div>
-);
-
-
-const goTo = (m: Missing) => {
-  if (m.car !== undefined) useUi.getState().setCar(m.car);
-  useApp.getState().setStep(m.step);
-};
-
-/** Panel of the current stage: the essentials on top, everything optional folded below. */
-export function Wizard() {
-  const { step, setStep, caseData, setAutoSolve } = useStill();
-  const { car, setCar, pathDraw, setPathDraw } = useUi();
-  const mode = useUi((s) => s.simMode);
-  const idx = STEPS.findIndex((s) => s.id === step);
-  const cur = { ...STEPS[idx], ...(mode === 'free' ? FREE_TEXT[step] : {}) };
-  const missing = missingIn(caseData, mode);
-  const here = missing.filter((m) => m.step === step);
-
-  // the one next thing to do
-  let next: { label: string; go: () => void } | null = null;
-  if (step === 'place') next = { label: 'Dalej: auta', go: () => (setCar(0), setStep('cars')) };
-  else if (step === 'cars')
-    next =
-      car === 0 && here.some((m) => m.car === 1)
-        ? { label: 'Dalej: drugie auto', go: () => setCar(1) }
-        : { label: mode === 'free' ? 'Dalej: tory jazdy' : 'Dalej: zderzenie', go: () => setStep('crash') };
-  else if (step === 'crash' && pathDraw !== null) next = { label: 'Gotowe', go: () => setPathDraw(null) };
-  else if (step === 'crash' && mode === 'free') next = missing.length ? { label: missing[0].text[0].toUpperCase() + missing[0].text.slice(1), go: () => (goTo(missing[0]), missing[0].step === 'crash' && setPathDraw(missing[0].car!)) } : { label: 'Dalej: prędkości i start', go: () => setStep('result') };
-  else if (step === 'crash')
-    next = missing.length
-      ? { label: here.length ? 'Zobacz, czego brakuje' : 'Uzupełnij auta', go: () => (here.length ? setStep('result') : goTo(missing[0])) }
-      : {
-          label: 'Oblicz przebieg',
-          go: () => {
-            setStep('result');
-            setAutoSolve(true);
-          },
-        };
-
-  return (
-    <div className="wizard">
-      <div className="scroll wizard-body" key={step}>
-        <h2>{cur.title}</h2>
-        {step !== 'place' && <ModeSwitch />}
-        {cur.lead && <p className="lead">{cur.lead}</p>}
-        {step === 'place' && <StepPlace />}
-        {step === 'cars' && <StepCars />}
-        {step === 'crash' && (mode === 'free' ? <StepPaths /> : <StepCrash />)}
-        {step === 'result' && <StepResult />}
-      </div>
-      {next && (
-        <div className="wizard-nav">
-          {idx > 0 && (
-            <button className="quiet" onClick={() => setStep(STEPS[idx - 1].id)}>
-              Wstecz
-            </button>
-          )}
-          <button className="primary grow" onClick={next.go} data-testid="next">
-            {next.label}
-            <Icon name="arrow" size={18} />
-          </button>
-        </div>
-      )}
-    </div>
-  );
-}
-
-/* ------------------------------- stages ------------------------------- */
-
-function StepPlace() {
-  const { caseData, updateCase, clearCase, caseNo } = useStill();
-  const { selRoad } = useUi();
+export function PlaceQuestion() {
+  const { caseData, updateCase, clearCase } = useStill();
   const [q, setQ] = useState('');
   const [res, setRes] = useState<Array<{ label: string; lat: number; lon: number }> | null>(null);
   const [busy, setBusy] = useState(false);
@@ -227,7 +80,7 @@ function StepPlace() {
       setBusy(false);
     }
   };
-  const goTo = (lat: number, lon: number, label: string) => {
+  const show = (lat: number, lon: number, label: string) => {
     const { mapView: v } = useUi.getState();
     // the map opens on the address, about 200 m across
     const k = (v.k * Math.min(v.x1 - v.x0, v.y1 - v.y0)) / 200;
@@ -245,9 +98,6 @@ function StepPlace() {
   const has = contents(caseData);
   const far = farThings(caseData);
 
-  const n = { roads: caseData.roads?.length ?? 0, curbs: caseData.curbs?.length ?? 0, objs: caseData.obstacles?.length ?? 0 };
-  const drawn = [n.roads && `drogi: ${n.roads}`, n.curbs && `krawężniki: ${n.curbs}`, n.objs && `obiekty: ${n.objs}`].filter(Boolean).join(' · ');
-  const w = caseData.weather;
   return (
     <div className="stack">
       <div className="search">
@@ -264,7 +114,7 @@ function StepPlace() {
             aria-label="Moja lokalizacja"
             onClick={() =>
               navigator.geolocation?.getCurrentPosition(
-                (p) => goTo(p.coords.latitude, p.coords.longitude, 'Moja lokalizacja'),
+                (p) => show(p.coords.latitude, p.coords.longitude, 'Moja lokalizacja'),
                 () => setErr('Nie udało się ustalić położenia.'),
               )
             }
@@ -278,7 +128,7 @@ function StepPlace() {
         <div className="results">
           {res.length === 0 && <div className="muted">Nic nie znaleziono.</div>}
           {res.map((r) => (
-            <button key={`${r.lat},${r.lon}`} className="result" onClick={() => (goTo(r.lat, r.lon, r.label.split(',').slice(0, 3).join(',')), setRes(null))}>
+            <button key={`${r.lat},${r.lon}`} className="result" onClick={() => (show(r.lat, r.lon, r.label.split(',').slice(0, 3).join(',')), setRes(null))}>
               {r.label}
             </button>
           ))}
@@ -311,46 +161,68 @@ function StepPlace() {
           </div>
         </div>
       )}
-      <RealPlace key={caseNo} />
-      <Fold title="Pogoda i nawierzchnia" note={`${SURFACES[caseData.surface].label}${w ? `, ${SKY[w.sky].label}, ${LIGHT[w.light]}` : ''}`} testId="fold-conditions">
-        <Conditions />
-      </Fold>
-      <Fold title="Drogi i obiekty" note={drawn || 'brak'} reveal={selRoad !== null} testId="fold-roads">
+    </div>
+  );
+}
+
+/** The plan of the place: what the map gave, and the corrections. */
+export function RoadsQuestion() {
+  const { caseData, caseNo } = useStill();
+  const selRoad = useUi((u) => u.selRoad);
+  const busy = useUi((u) => u.real.busy);
+  const n = { roads: caseData.roads?.length ?? 0, curbs: caseData.curbs?.length ?? 0, objs: caseData.obstacles?.length ?? 0 };
+  const drawn = [n.roads && `drogi: ${n.roads}`, n.curbs && `krawężniki: ${n.curbs}`, n.objs && `obiekty: ${n.objs}`].filter(Boolean).join(' · ');
+  return (
+    <div className="stack">
+      {!n.roads && !busy && (
+        <div className="hint-box">
+          Na planie nie ma jeszcze ulic. <b>Narysuj je</b> narzędziami pod mapą, np. „Skrzyżowanie”, albo przejdź dalej: obliczenia działają też bez nich.
+        </div>
+      )}
+      <Fold title="Drogi i obiekty na planie" note={drawn || 'brak'} reveal={selRoad !== null} testId="fold-roads">
         <RoadList />
         <CurbList />
         <ObjectList />
         <OsmImport />
       </Fold>
+      <RealPlace key={caseNo} />
     </div>
   );
 }
 
-/** One vehicle at a time: model, damage, and the optional details. */
-function StepCars() {
+/** Model of vehicle i, its load and looks. */
+export function CarQuestion({ i }: { i: 0 | 1 }) {
   const { caseData, updateCase } = useStill();
-  const i = useUi((s) => s.car);
   const cv = caseData.vehicles[i];
   const m = cv.modelId ? findModel(cv.modelId) : undefined;
-  const ees = damageEes(cv);
-  const free = useUi((s) => s.simMode === 'free');
-  const missing = missingIn(caseData, free ? 'free' : 'solve').filter((x) => x.step === 'cars');
-  const pick = (i: number, id: string) => {
-    const m = useUi.getState().mapCenter;
-    updateCase((c) => {
-      const v = c.vehicles[i];
-      v.modelId = id;
-      if (!v.rest) v.rest = defaultRest(i, m);
-    });
-  };
   return (
-    <div className="stack">
-      <CarTabs testId="car" names={[vehicleName(caseData.vehicles[0], 0), vehicleName(caseData.vehicles[1], 1)]} done={[!missing.some((x) => x.car === 0), !missing.some((x) => x.car === 1)]} />
-      <section key={i} className="stack" data-testid={`vehicle${i}`}>
-        <VehiclePicker value={cv.modelId} color={VEH_COLORS[i]} onPick={(id) => pick(i, id)} />
-        {m && (
-          <div className="stack" data-testid={`damage${i}`}>
-            {!free && <DamageDiagram cv={cv} color={VEH_COLORS[i]} onChange={(d) => updateCase((c) => void (c.vehicles[i].damage = d))} />}
-            {!free && cv.damage && cv.damage.zones.length > 0 && (
+    <section key={i} className="stack" data-testid={`vehicle${i}`}>
+      <VehiclePicker value={cv.modelId} color={VEH_COLORS[i]} onPick={(id) => updateCase((c) => void (c.vehicles[i].modelId = id))} />
+      {m && (
+        <>
+          <Fold title="Osoby i bagaż" note={`razem ${m.mass + cv.extraMass} kg`}>
+            <label className="field">
+              <span>Osoby i bagaż [kg]</span>
+              <input type="number" min={0} step={25} value={cv.extraMass} onChange={(e) => updateCase((c) => void (c.vehicles[i].extraMass = Math.max(0, Number(e.target.value))))} />
+            </label>
+          </Fold>
+          <Looks i={i} cv={cv} />
+        </>
+      )}
+    </section>
+  );
+}
+
+/** What is crushed in vehicle i. */
+export function DamageQuestion({ i }: { i: 0 | 1 }) {
+  const { caseData, updateCase } = useStill();
+  const cv = caseData.vehicles[i];
+  const ees = damageEes(cv);
+  if (!cv.modelId) return <NeedCar i={i} />;
+  return (
+    <div className="stack" data-testid={`damage${i}`}>
+      <DamageDiagram cv={cv} color={VEH_COLORS[i]} onChange={(d) => updateCase((c) => void (c.vehicles[i].damage = d))} />
+            {cv.damage && cv.damage.zones.length > 0 && (
               <>
                 <div className="muted small" data-testid={`damage-text${i}`}>
                   Główne uderzenie — {FACE_LABEL[cv.damage.face]}: {cv.damage.zones.map((z) => ZONE_LABELS[cv.damage!.face][z]).join(', ')}
@@ -385,63 +257,29 @@ function StepCars() {
                 )}
               </>
             )}
-            {!free && !cv.damage?.zones.length && <p className="muted small center-text">Kliknij strefy, które są wgniecione. Pierwsza strona to główne uderzenie.</p>}
-            <Fold title="Obciążenie i postój" note={`${m.mass + cv.extraMass} kg${cv.stationary ? ', stał' : ''}`}>
-              <div className="grid2">
-                <label className="field">
-                  <span>Osoby i bagaż [kg]</span>
-                  <input type="number" min={0} step={25} value={cv.extraMass} onChange={(e) => updateCase((c) => void (c.vehicles[i].extraMass = Math.max(0, Number(e.target.value))))} />
-                </label>
-                <div className="field">
-                  <span>Masa całkowita</span>
-                  <b className="big">{m.mass + cv.extraMass} kg</b>
-                </div>
-              </div>
-            <label className="check">
-              <input type="checkbox" checked={cv.stationary} onChange={(e) => updateCase((c) => void (c.vehicles[i].stationary = e.target.checked))} /> pojazd stał (np. czekał na skręt)
-            </label>
-            </Fold>
-            {!free && !!cv.damage?.zones.length && <MeasuredForm i={i} cv={cv} />}
-            <Looks i={i} cv={cv} />
-          </div>
-        )}
-      </section>
+            {!cv.damage?.zones.length && <p className="muted small center-text">Kliknij strefy, które są wgniecione. Pierwsza strona to główne uderzenie.</p>}
+      {!!cv.damage?.zones.length && <MeasuredForm i={i} cv={cv} />}
     </div>
   );
 }
 
-/** Where, from where, and where to: three things set on the map; then what is known about each vehicle. */
-function StepCrash() {
+/** A question that makes no sense before the vehicle is chosen. */
+export const NeedCar = ({ i }: { i: 0 | 1 }) => (
+  <div className="hint-box stack">
+    <span>Najpierw wybierz model auta P{i + 1}.</span>
+    <button className="primary" onClick={() => go(`car${i}`)}>
+      Wybierz model
+    </button>
+  </div>
+);
+
+/** Everything that is not necessary, but narrows the result down. */
+export function MoreQuestion() {
   const { caseData, updateCase } = useStill();
   const i = useUi((s) => s.car);
   const cv = caseData.vehicles[i];
-  const todo: Array<{ key: string; ok: boolean; title: string; text: string }> = [
-    { key: 'impact', ok: !!caseData.impact, title: 'Miejsce zderzenia', text: caseData.impact ? `dokładność ±${caseData.impactRadius} m, przeciągnij punkt` : 'kliknij na mapie' },
-    ...caseData.vehicles.map((v, k) => ({
-      key: `h${k}`,
-      ok: v.heading !== null,
-      title: `Skąd jechał P${k + 1}`,
-      text: v.heading !== null ? `jechał ${headingWord(v.heading)}` : caseData.impact ? 'przeciągnij kółko „?”' : 'najpierw miejsce zderzenia',
-    })),
-    ...caseData.vehicles.map((v, k) => ({ key: `r${k}`, ok: !!v.rest, title: `Gdzie stanął P${k + 1}`, text: v.rest ? 'przeciągnij auto, ↻ obraca' : 'najpierw wybierz model' })),
-  ];
   return (
     <div className="stack">
-      {todo.every((t) => t.ok) ? (
-        <div className="status status-good" data-testid="crash-todo">
-          Komplet na mapie. Przeciągnij punkt, strzałkę lub auto, żeby poprawić; ↻ obraca auto.
-        </div>
-      ) : (
-      <ul className="todo" data-testid="crash-todo">
-        {todo.map((t) => (
-          <li key={t.key} className={t.ok ? 'ok' : ''}>
-            <span className="todo-mark">{t.ok && <Icon name="check" size={14} />}</span>
-            <b>{t.title}</b>
-            <span>{t.text}</span>
-          </li>
-        ))}
-      </ul>
-      )}
       <CarTabs testId="car" names={[vehicleName(caseData.vehicles[0], 0), vehicleName(caseData.vehicles[1], 1)]} />
       <section key={i} className="stack" data-testid={`crash${i}`}>
           {!cv.stationary && (
@@ -641,7 +479,7 @@ function ObjectList() {
 }
 
 /** Weather, light, road surface; measured friction and gradient. */
-function Conditions() {
+export function Conditions() {
   const { caseData, updateCase } = useStill();
   const w = caseData.weather ?? { sky: 'clear' as Sky, light: 'day' as Light };
   const setW = (f: (w: NonNullable<typeof caseData.weather>) => void) =>
@@ -1340,7 +1178,7 @@ function Contacts() {
         <b>Uderzone obiekty</b> <span className="muted">{contacts.length ? `${contacts.length}` : 'brak'}</span>
       </div>
       {objs.length === 0 ? (
-        <p className="muted small">Na planie nie ma obiektów — dodasz je narzędziem „Obiekt” na etapie „Miejsce”.</p>
+        <p className="muted small">Na planie nie ma obiektów — dodasz je narzędziem „Obiekt” przy pytaniu o plan miejsca.</p>
       ) : (
         <>
           <div className="row wrap">
@@ -1390,13 +1228,13 @@ function Contacts() {
 
 
 
-function StepResult() {
+export function ResultQuestion() {
   return useUi((s) => s.simMode) === 'free' ? <FreeRunPanel /> : <SolvePanel />;
 }
 
 
 /** What the drawn path allows: the tightest curve and the highest speed on it (dry grip of the chosen surface). */
-function PathHint({ i }: { i: number }) {
+export function PathHint({ i }: { i: number }) {
   const { caseData, caseValues } = useStill();
   const v = caseData.vehicles[i];
   const mu = caseValues?.muRoad ?? SURFACES[caseData.surface].mu;
@@ -1418,8 +1256,7 @@ function PathHint({ i }: { i: number }) {
 }
 
 function FreeRunPanel() {
-  const { caseData, updateCase, freeRun, setFreeRun } = useStill();
-  const [busy, setBusy] = useState(false);
+  const { caseData, updateCase, freeRun } = useStill();
   const missing = freeMissing(caseData);
   const mu = SURFACES[caseData.surface].mu;
   if (missing.length)
@@ -1437,23 +1274,16 @@ function FreeRunPanel() {
         </ul>
       </div>
     );
-  const go = () => {
-    setBusy(true);
-    // let the button show the busy state before the (blocking) computation
-    setTimeout(() => {
-      try {
-        startFreeRun();
-      } finally {
-        setBusy(false);
-      }
-    }, 30);
-  };
   const setDrive = (i: number, d: Partial<VehicleDrive>) => updateCase((c) => void (c.vehicles[i].drive = { ...driveOf(c.vehicles[i], i), ...d }));
   return (
     <div className="stack">
-      <p className="muted small">
-        Każdy kierowca trzyma się swojego toru, w granicach skrętu kół i przyczepności opon. Zderzenie, jeśli do niego dojdzie, liczy pełny model. Prędkość 0 oznacza, że auto stoi na początku toru. Punkty toru możesz przeciągać na mapie także tutaj.
-      </p>
+      {freeRun && (
+        <div className={`status ${freeRun.result.contact ? 'status-serious' : 'status-good'}`} data-testid="free-summary">
+          {freeSummary(freeRun.result).map((l, k) => (
+            <div key={k}>{l}</div>
+          ))}
+        </div>
+      )}
       {caseData.vehicles.map((v, i) => {
         const pts = v.path!;
         const d = driveOf(v, i);
@@ -1491,29 +1321,13 @@ function FreeRunPanel() {
           </section>
         );
       })}
-      <div className="row wrap">
-        <button className="primary big-btn" onClick={go} disabled={busy} data-testid="free-run">
-          {busy ? 'Liczę…' : freeRun ? '▶ Puść ponownie' : '▶ Puść pojazdy'}
-        </button>
-        {freeRun && (
-          <button onClick={() => setFreeRun(null)} data-testid="free-clear">
-            Wyczyść
-          </button>
-        )}
-      </div>
-      {freeRun && (
-        <div className={`status ${freeRun.result.contact ? 'status-serious' : 'status-good'}`} data-testid="free-summary">
-          {freeSummary(freeRun.result).map((l, k) => (
-            <div key={k}>{l}</div>
-          ))}
-        </div>
-      )}
+      <p className="muted small">Prędkość 0 oznacza, że auto stoi na początku toru. Tory możesz przeciągać na mapie także tutaj. Każdy kierowca trzyma się swojego toru, dopóki pozwalają na to opony.</p>
     </div>
   );
 }
 
 function SolvePanel() {
-  const { caseData, setStep, solver, caseValues, autoSolve } = useStill();
+  const { caseData, solver, caseValues, autoSolve } = useStill();
   const { start, stop } = useSolver();
   const missing = missingFor(caseData);
   const maxIter = 30;
@@ -1535,7 +1349,7 @@ function SolvePanel() {
         <ul className="missing">
           {missing.map((m, k) => (
             <li key={k}>
-              <button className="link" onClick={() => (m.car !== undefined && useUi.getState().setCar(m.car), setStep(m.step))}>
+              <button className="link" onClick={() => goTo(m)}>
                 {m.text} →
               </button>
             </li>

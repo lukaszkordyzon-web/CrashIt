@@ -4,7 +4,7 @@ import { create } from 'zustand';
 import type { OverlayKind } from './map/geoportal';
 import type { MapView } from './simple/place';
 import type { RoadKind } from './simple/roads';
-import type { SkidMark } from './simple/case';
+import type { Ask, SkidMark } from './simple/case';
 
 type P = { x: number; y: number };
 /** One simulated variant shown in the live computation log. */
@@ -40,6 +40,11 @@ const savedMode = (): 'solve' | 'free' => {
 
 /** Small UI-only state (only the way of working is kept between visits). */
 export const useUi = create<{
+  /** Question chosen on the panel (null: the first open one of the stage) and those already seen. */
+  ask: Ask | null;
+  seen: Ask[];
+  /** Loading of the real surroundings. */
+  real: { busy: boolean; log: Array<{ ok: boolean; text: string }> };
   mapCenter: { x: number; y: number };
   /** What the map shows now. */
   mapView: MapView;
@@ -87,6 +92,9 @@ export const useUi = create<{
   pushLive: (rows: LiveRow[]) => void;
   clearLive: () => void;
 }>((set) => ({
+  ask: null,
+  seen: [],
+  real: { busy: false, log: [] },
   car: 0,
   setCar: (car) => set({ car }),
   sketch: false,
@@ -129,5 +137,5 @@ export const useUi = create<{
 
 // another case: nothing selected or half-drawn from the previous one
 useApp.subscribe((s, p) => {
-  if (s.caseNo !== p.caseNo) useUi.setState({ car: 0, selRoad: null, trace: null, roadDraw: null, curbDraw: null, objDraw: null, pathDraw: null, skidDraw: null, rollDraw: null });
+  if (s.caseNo !== p.caseNo) useUi.setState({ ask: null, seen: [], real: { busy: false, log: [] }, car: 0, selRoad: null, trace: null, roadDraw: null, curbDraw: null, objDraw: null, pathDraw: null, skidDraw: null, rollDraw: null });
 });

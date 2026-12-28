@@ -50,21 +50,31 @@ export function Welcome() {
             Crash<b>It</b>
           </span>
           <h1>Odtwórz przebieg wypadku</h1>
-          <p className="lead">Wskaż miejsce, wybierz auta i zaznacz, gdzie się zatrzymały. Prędkości i przebieg obliczy fizyka.</p>
+          <p className="lead">Czego chcesz się dowiedzieć?</p>
+          {(
+            [
+              ['solve', 'welcome-new', 'Jak szybko jechały?', 'Wiem, gdzie auta stanęły i co jest wgniecione.'],
+              ['free', 'welcome-free', 'Co by się stało, gdyby…?', 'Wybieram tory i prędkości, a program puszcza auta.'],
+            ] as const
+          ).map(([m, id, title, text]) => (
+            <button
+              key={m}
+              className="choice"
+              onClick={() => {
+                setCase(emptyCase());
+                chooseMode(m);
+                setStep('place');
+                setWelcome(false);
+              }}
+              data-testid={id}
+            >
+              <b>{title}</b>
+              <span>{text}</span>
+              <Icon name="arrow" size={18} />
+            </button>
+          ))}
           <button
-            className="primary big-btn"
-            onClick={() => {
-              setCase(emptyCase());
-              setStep('place');
-              setWelcome(false);
-            }}
-            data-testid="welcome-new"
-          >
-            Nowa sprawa
-            <Icon name="arrow" size={18} />
-          </button>
-          <button
-            className="big-btn"
+            className="link"
             onClick={() => {
               chooseMode('solve');
               setCase(demoCase());
@@ -74,7 +84,7 @@ export function Welcome() {
             }}
             data-testid="welcome-demo"
           >
-            Zobacz przykład
+            Najpierw pokaż mi gotowy przykład
           </button>
           <p className="muted small">Obliczenia odbywają się w Twojej przeglądarce. Na zewnątrz trafiają tylko zapytania o mapę i dane miejsca.</p>
         </div>

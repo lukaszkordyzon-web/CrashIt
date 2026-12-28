@@ -1,4 +1,4 @@
-import { bodyCorners, impactGeometry, layoutGeometry, NEUTRAL_VALUES, type Obstacle, OBSTACLE_PROPS, type Pose } from '@crashit/physics-core';
+import { bodyCorners, layoutGeometry, NEUTRAL_VALUES, type Obstacle, OBSTACLE_PROPS, type Pose } from '@crashit/physics-core';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { EVIDENCE_COLOR, VEH_COLORS } from '../colors';
 import { crushProgress, posesAt, smoothPath, toWorld, wheelPaths } from '../playback';
@@ -6,6 +6,7 @@ import { driveOf, pathCheck } from '../simple/freerun';
 import { caseRoadGeometry, caseVehicleParams, CONTACT_EFFECT, SURFACES, damageSpec, layoutPreview, REST_ATTITUDE, SKID_KINDS, vehicleName } from '../simple/case';
 import { type Corner, makeRoad, onStrip, polyLen, rebuildRoad, ROAD_KINDS } from '../simple/roads';
 import { FAR } from '../simple/place';
+import { carOfAsk, useAsk } from '../simple/story';
 import { RoadLayer } from './RoadLayer';
 import { hasSolution, useActive, useApp } from '../store';
 import { useUi } from '../store-extra';
@@ -39,13 +40,13 @@ type Drag =
   | { kind: 'ctrl'; road: number; k: number }
   | { kind: 'roadMove'; road: number; x0: number; y0: number; ctrl: Array<{ x: number; y: number }> };
 
-const DEFAULT_HEADING = [0, Math.PI / 2];
 const HANDLE_DIST = 11;
 
 export function MapPlan() {
   const app = useApp();
   const active = useActive();
   const { mode, caseData, step, caseValues } = app;
+  const ask = useAsk();
   const simple = mode === 'simple';
   const solved = hasSolution(app);
   const replay = !simple || (step === 'result' && solved);
@@ -73,8 +74,10 @@ export function MapPlan() {
   const sketch = simple && !replay && sketchOn && step !== 'place';
   /** No solver: the paths alone say where the cars go, there is no impact point and there are no wrecks to place. */
   const free = simple && simMode === 'free';
-  const placing = step === 'crash' && !caseData.impact && !free;
   const drawing = !!(trace || curbDraw || pathDraw !== null || objDraw || roadDraw || skidDraw || rollDraw !== null);
+  /** The question is answered by a click on the map. */
+  const askCar = carOfAsk(ask);
+  const tap = simple && !free && !drawing && (ask === 'impact' ? 'impact' : ask.startsWith('from') && caseData.impact ? 'from' : ask.startsWith('rest') && caseData.vehicles[askCar!].modelId ? 'rest' : null);
   const pathEdit = simple && !drawing && !app.playing && (step === 'crash' || (free && step === 'result'));
   /** Path point picked for removal. */
   const [pick, setPick] = useState<{ i: number; k: number } | null>(null);
@@ -433,7 +436,7 @@ export function MapPlan() {
       } else setRoadDraw({ ...roadDraw, pts: next });
       return;
     }
-    if (d?.kind === 'pan' && !d.moved && simple && step === 'place' && !drawing) {
+    if (d?.kind === 'pan' && !d.moved && simple && ask === 'roads' && !drawing) {
       // pick a road to edit (the topmost one under the click)
       const m = mouse(e);
       const roads = caseData.roads ?? [];
@@ -548,10 +551,25 @@ export function MapPlan() {
       return;
     }
     // a press on a wreck without a drag counts as a click on the map under it
-    if ((d?.kind === 'pan' || d?.kind === 'wreck') && !d.moved && simple && placing) {
-      // only the first click places it; later the point is dragged
+    if ((d?.kind === 'pan' || d?.kind === 'wreck') && !d.moved && tap) {
+      // a click is the answer, also a second one: it moves the thing there
       const m = mouse(e);
-      app.updateCase((c) => void (c.impact = { x: Math.round(m.x * 20) / 20, y: Math.round(m.y * 20) / 20 }));
+      const q = { x: Math.round(m.x * 20) / 20, y: Math.round(m.y * 20) / 20 };
+      const P = caseData.impact;
+      if (tap === 'impact') app.updateCase((c) => void (c.impact = q));
+      else if (tap === 'from') {
+        if (Math.hypot(P!.x - q.x, P!.y - q.y) < 1) return;
+        app.updateCase((c) => {
+          const v = c.vehicles[askCar!];
+          v.heading = Math.round(Math.atan2(P!.y - q.y, P!.x - q.x) / (Math.PI / 180)) * (Math.PI / 180);
+          // the drawn path led from somewhere else
+          delete v.path;
+        });
+      } else if (d.kind === 'pan')
+        app.updateCase((c) => {
+          const v = c.vehicles[askCar!];
+          v.rest = { ...q, psi: v.rest?.psi ?? v.heading ?? 0 };
+        });
     }
   };
   const onWheel = (e: React.WheelEvent) => {
@@ -591,7 +609,18 @@ export function MapPlan() {
     return [0, 1].map((i) => crushFieldFor(sc.vehicles[i], out.poi[i], out.contactPoint, i === 0 ? { x: -S.x, y: -S.y } : S, out.energy[i]));
   }, [simple, sc, out]);
   const cloud = app.solver.posterior && !app.solver.stale ? app.solver.posterior.restCloud : [];
-  const hint = !simple || drawing || step !== 'crash' || free ? null : placing ? 'Kliknij miejsce zderzenia' : caseData.vehicles.some((v) => v.heading === null) ? 'Przeciągnij kółka „?” tam, skąd jechały auta' : null;
+  const P = askCar === null ? '' : `P${askCar + 1}`;
+  const hint = !simple
+    ? null
+    : pathDraw !== null
+      ? `Klikaj kolejne punkty toru P${pathDraw + 1}${free ? '' : ', a na końcu miejsce zderzenia'}`
+      : tap === 'impact' && !caseData.impact
+        ? 'Kliknij miejsce zderzenia'
+        : tap === 'from' && caseData.vehicles[askCar!].heading === null
+          ? `Kliknij tam, skąd nadjechało auto ${P}`
+          : tap === 'rest' && !caseData.vehicles[askCar!].rest
+            ? `Kliknij tam, gdzie stanęło auto ${P}`
+            : null;
 
   // Scale bar
   const target = 110 / view.k;
@@ -601,7 +630,7 @@ export function MapPlan() {
     <div className="plan">
       <svg
         ref={ref}
-        className={`plan-svg ${simple && (placing || drawing) ? 'crosshair' : ''} ${sketch ? 'sketch' : ''}`}
+        className={`plan-svg ${simple && (tap || drawing) ? 'crosshair' : ''} ${sketch ? 'sketch' : ''}`}
         onWheel={onWheel}
         onPointerDown={(e) => start(e, { kind: 'pan', x0: e.clientX, y0: e.clientY, vb: view, moved: false })}
         onPointerMove={onMove}
@@ -622,14 +651,14 @@ export function MapPlan() {
           <RoadLayer
             roads={caseData.roads ?? []}
             radii={caseData.corners}
-            selected={step === 'place' ? selRoad : null}
+            selected={ask === 'roads' ? selRoad : null}
             tx={tx}
             sketch={sketch}
             photo={caseData.basemap === 'ortho'}
             draft={roadDraw && roadDraw.pts.length && hover ? makeRoad(roadDraw.kind, [...roadDraw.pts, hover], { width: roadDraw.width, kerb: roadDraw.kerb, radius: roadDraw.radius }) : null}
           />
         )}
-        {simple && step === 'place' && !drawing && roadHandles()}
+        {simple && ask === 'roads' && !drawing && roadHandles()}
         {simple && roadDraw?.pts.map((p, k) => <circle key={`rp${k}`} cx={sx(p.x)} cy={sy(p.y)} r={4} fill="#7aa7ff" stroke="#fff" strokeWidth={1.5} />)}
         {overlay.src && (
           <g opacity={0.9} pointerEvents="none" data-testid="overlay-layer">
@@ -890,24 +919,23 @@ export function MapPlan() {
             {step === 'crash' &&
               caseData.vehicles.map((v, i) => {
                 const P = caseData.impact!;
-                const h = v.heading ?? DEFAULT_HEADING[i];
+                if (v.heading === null) return null;
+                const h = v.heading;
                 const hx = P.x - HANDLE_DIST * Math.cos(h);
                 const hy = P.y - HANDLE_DIST * Math.sin(h);
-                const set = v.heading !== null;
                 return (
-                  <g key={`hd${i}`} opacity={set ? 1 : 0.6} data-testid={`heading${i}`}>
-                    <line x1={sx(hx)} y1={sy(hy)} x2={sx(P.x - 1.2 * Math.cos(h))} y2={sy(P.y - 1.2 * Math.sin(h))} stroke={VEH_COLORS[i]} strokeWidth={4} markerEnd={`url(#arr${i})`} strokeDasharray={set ? undefined : '8 6'} />
+                  <g key={`hd${i}`} data-testid={`heading${i}`}>
+                    <line x1={sx(hx)} y1={sy(hy)} x2={sx(P.x - 1.2 * Math.cos(h))} y2={sy(P.y - 1.2 * Math.sin(h))} stroke={VEH_COLORS[i]} strokeWidth={4} markerEnd={`url(#arr${i})`} />
                     <g
                       className="handle"
                       onPointerDown={(e) => {
                         if (drawing) return;
-                        if (!set) app.updateCase((c) => void (c.vehicles[i].heading = h));
                         start(e, { kind: 'heading', i });
                       }}
                     >
                       <circle cx={sx(hx)} cy={sy(hy)} r={13} fill={VEH_COLORS[i]} stroke="#fff" strokeWidth={2} />
                       <text x={sx(hx)} y={sy(hy) + 4} textAnchor="middle" className="handle-label">
-                        {set ? `P${i + 1}` : '?'}
+                        P{i + 1}
                       </text>
                       <title>{`Skąd jechał ${vehicleName(v, i)} — przeciągnij`}</title>
                     </g>

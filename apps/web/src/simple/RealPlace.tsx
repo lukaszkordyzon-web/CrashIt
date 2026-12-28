@@ -42,68 +42,69 @@ export async function placeAtView() {
   if (name && now.caseData.site.lat === site.lat && now.caseData.site.lon === site.lon) now.updateCaseMeta((c) => void (c.site.label = name));
 }
 
-/** Loads the real place: orthophoto and terrain from Geoportal, buildings / trees / lamps from OpenStreetMap. */
+/** Loads what is on the screen: orthophoto and terrain from Geoportal, roads / buildings / trees / lamps from OpenStreetMap. */
+export async function loadPlace() {
+  useUi.setState({ real: { busy: true, log: [] } });
+  const no = useApp.getState().caseNo;
+  const note = (ok: boolean, text: string) => useApp.getState().caseNo === no && useUi.setState((u) => ({ real: { ...u.real, log: [...u.real.log, { ok, text }] } }));
+  const { updateCase } = useApp.getState();
+  // what is on the screen is what gets loaded, wherever the case was before
+  const m = useUi.getState().mapCenter;
+  if (Math.hypot(m.x, m.y) > MOVED) void placeAtView();
+  const { caseData: cd, caseNo } = useApp.getState();
+  const { box, w, h } = areaOf(useUi.getState().mapView);
+  const site = { lat: cd.site.lat, lon: cd.site.lon };
+  const same = () => {
+    const now = useApp.getState();
+    return now.caseNo === caseNo && now.caseData.site.lat === site.lat && now.caseData.site.lon === site.lon;
+  };
+  // roads drawn by hand in this area stay as they are
+  const own = (cd.roads ?? []).filter((r) => r.src !== 'osm' && r.strips.some((s) => clipToBox(s.pts, box).length > 0)).length;
+  const jobs = await Promise.allSettled([
+    orthoKindAt(site).then((k) => {
+      if (same()) updateCase((q) => void (q.basemap = 'ortho'));
+      note(true, `Ortofotomapa ${k === 'HighResolution' ? 'wysokiej rozdzielczości' : 'standardowa'}`);
+    }),
+    fetchTerrain(site, sceneIn(cd, box), Math.max(w, h) / 2).then((t) => {
+      note(true, 'Ukształtowanie terenu');
+      return t;
+    }),
+    fetchSurround(site, box).then((r) => {
+      note(true, `Budynki: ${r.buildings.length}, drzewa: ${r.trees.length}, latarnie: ${r.lamps.length}`);
+      return r;
+    }),
+    own
+      ? Promise.resolve(void note(true, `Drogi: bez zmian (narysowane ręcznie: ${own})`))
+      : fetchOsmBox(site, box).then((ways) => {
+          const roads = osmToRoadsBox(ways, site, box);
+          if (same()) updateCase((q) => void (q.roads = [...(q.roads ?? []).filter((r) => r.src !== 'osm'), ...roads]));
+          note(true, `Drogi: ${roads.length}.${skippedText(selectWays(ways, site, centreOf(box)).skipped)}`);
+        }),
+  ]);
+  const [o, t, b, r] = jobs;
+  if (o.status === 'rejected') note(false, 'Ortofotomapa: brak odpowiedzi Geoportalu');
+  if (t.status === 'rejected') note(false, 'Teren: brak odpowiedzi usługi wysokości');
+  if (b.status === 'rejected') note(false, 'Budynki i drzewa: brak odpowiedzi OpenStreetMap');
+  if (r.status === 'rejected') note(false, 'Drogi: brak odpowiedzi OpenStreetMap');
+  if ((t.status === 'fulfilled' || b.status === 'fulfilled') && same())
+    updateCase((q) => {
+      const old = q.surround && surroundOffset(q.surround, site) && q.surround.site.lat === site.lat && q.surround.site.lon === site.lon ? q.surround : null;
+      const next: Surround = b.status === 'fulfilled' ? { ...b.value } : { site: { lat: site.lat, lon: site.lon }, buildings: [], trees: [], lamps: [], ...(old ?? {}) };
+      const terrain = t.status === 'fulfilled' ? t.value : old?.terrain;
+      if (terrain) next.terrain = terrain;
+      q.surround = tidySurround(next, q.roads);
+    });
+  if (useApp.getState().caseNo === no) useUi.setState((u) => ({ real: { ...u.real, busy: false } }));
+}
+
+/** What was loaded from the map, and what follows from it. */
 export function RealPlace() {
   const { caseData, updateCase } = useStill();
   const area = areaOf(useUi((u) => u.mapView));
-  const [busy, setBusy] = useState(false);
-  const [log, setLog] = useState<Array<{ ok: boolean; text: string }>>([]);
+  const { busy, log } = useUi((u) => u.real);
   const base = useBaseSource(caseData.basemap, caseData.site);
   const s = caseData.surround;
   const off = s ? surroundOffset(s, caseData.site) : null;
-
-  const load = async () => {
-    setBusy(true);
-    setLog([]);
-    const note = (ok: boolean, text: string) => setLog((l) => [...l, { ok, text }]);
-    // what is on the screen is what gets loaded, wherever the case was before
-    const m = useUi.getState().mapCenter;
-    if (Math.hypot(m.x, m.y) > MOVED) void placeAtView();
-    const { caseData: cd, caseNo } = useApp.getState();
-    const { box, w, h } = areaOf(useUi.getState().mapView);
-    const site = { lat: cd.site.lat, lon: cd.site.lon };
-    const same = () => {
-      const now = useApp.getState();
-      return now.caseNo === caseNo && now.caseData.site.lat === site.lat && now.caseData.site.lon === site.lon;
-    };
-    // roads drawn by hand in this area stay as they are
-    const own = (cd.roads ?? []).filter((r) => r.src !== 'osm' && r.strips.some((s) => clipToBox(s.pts, box).length > 0)).length;
-    const jobs = await Promise.allSettled([
-      orthoKindAt(site).then((k) => {
-        if (same()) updateCase((q) => void (q.basemap = 'ortho'));
-        note(true, `Ortofotomapa ${k === 'HighResolution' ? 'wysokiej rozdzielczości' : 'standardowa'}`);
-      }),
-      fetchTerrain(site, sceneIn(cd, box), Math.max(w, h) / 2).then((t) => {
-        note(true, 'Ukształtowanie terenu');
-        return t;
-      }),
-      fetchSurround(site, box).then((r) => {
-        note(true, `Budynki: ${r.buildings.length}, drzewa: ${r.trees.length}, latarnie: ${r.lamps.length}`);
-        return r;
-      }),
-      own
-        ? Promise.resolve(note(true, `Drogi: bez zmian (narysowane ręcznie: ${own})`))
-        : fetchOsmBox(site, box).then((ways) => {
-            const roads = osmToRoadsBox(ways, site, box);
-            if (same()) updateCase((q) => void (q.roads = [...(q.roads ?? []).filter((r) => r.src !== 'osm'), ...roads]));
-            note(true, `Drogi: ${roads.length}.${skippedText(selectWays(ways, site, centreOf(box)).skipped)}`);
-          }),
-    ]);
-    const [o, t, b, r] = jobs;
-    if (o.status === 'rejected') note(false, 'Ortofotomapa: brak odpowiedzi Geoportalu');
-    if (t.status === 'rejected') note(false, 'Teren: brak odpowiedzi usługi wysokości');
-    if (b.status === 'rejected') note(false, 'Budynki i drzewa: brak odpowiedzi OpenStreetMap');
-    if (r.status === 'rejected') note(false, 'Drogi: brak odpowiedzi OpenStreetMap');
-    if ((t.status === 'fulfilled' || b.status === 'fulfilled') && same())
-      updateCase((q) => {
-        const old = q.surround && surroundOffset(q.surround, site) && q.surround.site.lat === site.lat && q.surround.site.lon === site.lon ? q.surround : null;
-        const next: Surround = b.status === 'fulfilled' ? { ...b.value } : { site: { lat: site.lat, lon: site.lon }, buildings: [], trees: [], lamps: [], ...(old ?? {}) };
-        const terrain = t.status === 'fulfilled' ? t.value : old?.terrain;
-        if (terrain) next.terrain = terrain;
-        q.surround = tidySurround(next, q.roads);
-      });
-    setBusy(false);
-  };
 
   const [fit, setFit] = useState({ busy: false, text: '' });
   const slope = s?.terrain && off ? terrainSlope(s.terrain) : null;
@@ -122,15 +123,15 @@ export function RealPlace() {
   }
   return (
     <section className="card" data-testid="real-place">
-      <b className="card-title">Prawdziwe otoczenie</b>
+      <b className="card-title">Wczytywanie z mapy</b>
       <p className="muted small">Zdjęcie lotnicze, drogi, spadek terenu, budynki i drzewa z obszaru widocznego na mapie (Geoportal, OpenStreetMap; Polska).</p>
       <p className={`small ${area.tooBig ? 'warn' : ''}`} data-testid="real-area">
         {area.tooBig
           ? `Widać ${size(area.w, area.h)}. Przybliż mapę: naraz wczytuję najwyżej ${AREA_MAX} m.`
           : `Wczytam ${size(area.w, area.h)}${area.widened ? ' wokół środka mapy' : ', czyli to, co widać'}.`}
       </p>
-      <button className="primary" onClick={load} disabled={busy || area.tooBig} data-testid="real-load">
-        {busy ? 'Pobieram…' : 'Wczytaj widoczny obszar'}
+      <button onClick={() => void loadPlace()} disabled={busy || area.tooBig} data-testid="real-load">
+        {busy ? 'Pobieram…' : s ? 'Wczytaj ponownie widoczny obszar' : 'Wczytaj widoczny obszar'}
       </button>
       {log.length > 0 && (
         <ul className="small real-log" data-testid="real-log">

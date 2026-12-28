@@ -10,7 +10,7 @@ import { caseMu, CONTACT_EFFECT, gradeAlong, LIGHT, REST_ATTITUDE, SKY, skidBefo
 import { solveAlerts } from './solve-check';
 import { CourtReport } from './CourtReport';
 import { TimeSpacePanel } from './TimeSpace';
-import { headingWord } from './Wizard';
+import { headingWord } from './Questions';
 
 const kmh = (v: number) => Math.round(v * 3.6);
 

@@ -4,7 +4,8 @@ import { Icon } from '../components/icons';
 import { CarTabs, Chips } from '../components/ui';
 import { CURB_HEIGHTS, schemaCurbs, SKID_KINDS, type SkidMark } from '../simple/case';
 import { ROAD_KINDS, type RoadKind, ROUNDABOUTS } from '../simple/roads';
-import { useApp, useStill } from '../store';
+import { useAsk } from '../simple/story';
+import { useStill } from '../store';
 import { useUi } from '../store-extra';
 import { fitAll, fittable } from './photo';
 
@@ -40,7 +41,7 @@ function Tool({ icon, label, on, onClick, testId, title, disabled }: { icon: str
 }
 
 /** Switch off every drawing tool. */
-const clearTools = () => {
+export const clearTools = () => {
   const u = useUi.getState();
   u.setTrace(null);
   u.setRoadDraw(null);
@@ -51,12 +52,11 @@ const clearTools = () => {
   u.setRollDraw(null);
 };
 
-/** Drawing tools of the current stage, over the map; the options of the active tool open above them. */
+/** Drawing tools for the current question, over the map; the options of the active tool open above them. */
 export function ToolDock() {
-  const step = useApp((s) => s.step);
-  useEffect(() => clearTools, [step]);
-  if (step === 'place') return <PlaceTools />;
-  if (step === 'crash') return <CrashTools />;
+  const ask = useAsk();
+  if (ask === 'roads') return <PlaceTools />;
+  if (ask === 'more') return <CrashTools />;
   return null;
 }
 
@@ -231,12 +231,8 @@ function PlaceTools() {
 }
 
 function CrashTools() {
-  const { caseData, updateCase } = useStill();
-  const { car, pathDraw, setPathDraw, skidDraw, setSkidDraw, rollDraw, setRollDraw } = useUi();
+  const { car, skidDraw, setSkidDraw, rollDraw, setRollDraw } = useUi();
   const [kind, setKind] = useState<SkidMark['kind']>('skid');
-  const cv = caseData.vehicles[car];
-  const free = useUi((s) => s.simMode === 'free');
-  const drawn = cv.path?.length ?? 0;
   // a tool belongs to one vehicle: changing the vehicle puts it away
   useEffect(() => clearTools, [car]);
   const skid = (when: SkidMark['when']) => {
@@ -246,18 +242,6 @@ function CrashTools() {
   };
   return (
     <div className="dock-wrap">
-      {pathDraw !== null && (
-        <Options hint={free ? `Klikaj punkty toru P${car + 1}` : `Klikaj punkty drogi P${car + 1}, od miejsca skąd jechał. Zakończ kliknięciem w miejsce zderzenia.`}>
-          {drawn > 0 && (
-            <div className="row wrap">
-              <button onClick={() => updateCase((c) => void c.vehicles[car].path!.pop())} data-testid="path-undo">
-                Cofnij punkt
-              </button>
-              <button onClick={() => updateCase((c) => void (c.vehicles[car].path = []))}>Od nowa</button>
-            </div>
-          )}
-        </Options>
-      )}
       {rollDraw !== null && <Options hint={`Kliknij miejsce, w którym P${car + 1} zaczął dachować.`} />}
       {skidDraw && (
         <Options hint="Klikaj punkty wzdłuż śladu. Kliknij ostatni jeszcze raz albo Esc, żeby skończyć.">
@@ -277,21 +261,6 @@ function CrashTools() {
       <div className="dock" role="toolbar" aria-label="narzędzia zdarzenia">
         <CarTabs testId="dock-car" />
         <i className="dock-sep" />
-        <Tool
-          icon="path"
-          label="Tor jazdy"
-          on={pathDraw !== null}
-          testId={`path-draw${car}`}
-          disabled={cv.stationary && !free}
-          onClick={() => {
-            const off = pathDraw !== null;
-            clearTools();
-            if (off) return;
-            if (!cv.path) updateCase((c) => void (c.vehicles[car].path = []));
-            setPathDraw(car);
-          }}
-        />
-        {!free && <>
         <Tool icon="skid" label="Ślad przed" title="Ślad opon przed zderzeniem" on={skidDraw?.when === 'before'} testId={`skid-draw${car}-before`} onClick={() => skid('before')} />
         <Tool icon="skidAfter" label="Ślad po" title="Ślad opon lub rysy po zderzeniu" on={skidDraw?.when === 'after'} testId={`skid-draw${car}-after`} onClick={() => skid('after')} />
         <Tool
@@ -306,7 +275,6 @@ function CrashTools() {
             if (!off) setRollDraw(car);
           }}
         />
-        </>}
       </div>
     </div>
   );

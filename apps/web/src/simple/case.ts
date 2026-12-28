@@ -395,8 +395,13 @@ export const emptyCase = (): SimpleCase => ({
 /** Stages of describing an accident. */
 export type StepId = 'place' | 'cars' | 'crash' | 'result';
 
+/** Questions of the story (see story.ts); a digit at the end: the vehicle. */
+export type Ask = 'goal' | 'place' | 'roads' | 'weather' | 'car0' | 'car1' | 'impact' | 'from0' | 'from1' | 'rest0' | 'rest1' | 'damage0' | 'damage1' | 'path0' | 'path1' | 'more' | 'result';
+
 export interface Missing {
   step: StepId;
+  /** The question that asks for it. */
+  ask: Ask;
   text: string;
   /** Vehicle concerned. */
   car?: 0 | 1;
@@ -408,12 +413,12 @@ export function missingFor(c: SimpleCase): Missing[] {
   c.vehicles.forEach((v, k) => {
     const car = k as 0 | 1;
     const P = `P${k + 1}`;
-    if (!v.modelId) cars.push({ step: 'cars', car, text: `wybierz model pojazdu ${P}` });
-    if (!v.damage || v.damage.zones.length === 0) cars.push({ step: 'cars', car, text: `zaznacz uszkodzenia ${P}` });
-    if (v.heading === null) crash.push({ step: 'crash', car, text: `wskaż, skąd jechał ${P}` });
-    if (!v.rest) crash.push({ step: 'crash', car, text: `ustaw ${P} tam, gdzie się zatrzymał` });
+    if (!v.modelId) cars.push({ step: 'cars', ask: `car${car}`, car, text: `wybierz model pojazdu ${P}` });
+    if (!v.damage || v.damage.zones.length === 0) cars.push({ step: 'cars', ask: `damage${car}`, car, text: `zaznacz uszkodzenia ${P}` });
+    if (v.heading === null) crash.push({ step: 'crash', ask: `from${car}`, car, text: `wskaż, skąd jechał ${P}` });
+    if (!v.rest) crash.push({ step: 'crash', ask: `rest${car}`, car, text: `ustaw ${P} tam, gdzie się zatrzymał` });
   });
-  if (!c.impact) crash.unshift({ step: 'crash', text: 'wskaż miejsce zderzenia' });
+  if (!c.impact) crash.unshift({ step: 'crash', ask: 'impact', text: 'wskaż miejsce zderzenia' });
   return [...cars, ...crash];
 }
 

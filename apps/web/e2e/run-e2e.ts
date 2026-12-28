@@ -92,19 +92,53 @@ try {
   if (part === 'case') {
   // ---------- 1a. new case through the wizard ----------
   await page.click('[data-testid=welcome-new]');
-  await page.click('[data-testid=step-cars]');
+  const pic = async () => (await page.locator('[data-testid=plan2d]').boundingBox())!;
+  const tap = async (x: number, y: number) => {
+    const m = await pic();
+    await page.mouse.click(m.x + m.width * x, m.y + m.height * y);
+  };
+  const asked = (q: string) => page.waitForSelector(`[data-testid=q-${q}]`);
+  check((await page.locator('.story .word.blank').count()) >= 10, 'the story starts with blanks to fill in');
+  // the program leads: one question after another, each answered with one gesture
+  await asked('place');
+  await page.click('[data-testid=skip-load]');
+  await asked('roads');
+  await page.click('[data-testid=next]');
+  await asked('weather');
+  await page.click('[data-testid=next]');
   for (const [i, q, id] of [
     [0, 'octavia', 'skoda-octavia-3'],
     [1, 'yaris', 'toyota-yaris-4'],
   ] as const) {
-    await page.click(`[data-testid=car${i}]`);
+    await asked(`car${i}`);
+    check(await page.locator('[data-testid=next]').isDisabled(), `the way on opens after choosing car ${i + 1}`);
     await page.locator(`[data-testid=vehicle${i}] input[aria-label="szukaj modelu"]`).fill(q);
     await page.click(`[data-testid=vehicle${i}] [data-testid=model-${id}]`);
+    await page.click('[data-testid=next]');
   }
   st = await state();
-  check(st.caseData.vehicles.every((v: any) => v.modelId && v.rest), 'models picked from the database, wrecks placed on the map');
+  check(st.caseData.vehicles.every((v: any) => v.modelId && !v.rest), 'models picked from the database; nothing is placed by a guess');
+  await asked('impact');
+  await tap(0.45, 0.55);
+  await page.click('[data-testid=next]');
+  st = await state();
+  check(!!st.caseData.impact, 'impact point set by clicking the map');
+  await asked('from0');
+  await tap(0.15, 0.6);
+  await page.click('[data-testid=next]');
+  await asked('from1');
+  await tap(0.45, 0.85);
+  await page.click('[data-testid=next]');
+  st = await state();
+  check(Math.abs(st.caseData.vehicles[0].heading) < 0.4 && Math.abs(st.caseData.vehicles[1].heading - Math.PI / 2) < 0.1, 'directions of travel set by clicking where the cars came from');
+  await asked('rest0');
+  await tap(0.6, 0.35);
+  await page.click('[data-testid=next]');
+  await asked('rest1');
+  await tap(0.7, 0.5);
+  st = await state();
+  check(st.caseData.vehicles.every((v: any) => v.rest), 'both cars placed where they stopped');
   // drag wreck P2 by 3 m east
-  await page.click('[data-testid=step-crash]');
   const wb = (await page.locator('[data-testid=wreck1]').boundingBox())!;
   const x0 = st.caseData.vehicles[1].rest.x;
   await page.mouse.move(wb.x + wb.width / 2, wb.y + wb.height / 2);
@@ -119,8 +153,7 @@ try {
   const xu = (await state()).caseData.vehicles[1].rest.x;
   await page.click('[data-testid=redo]');
   check(Math.abs(xu - x0) < 1e-9 && (await state()).caseData.vehicles[1].rest.x === x1, 'undo and redo of a drag');
-  await page.click('[data-testid=step-cars]');
-  await page.click('[data-testid=car0]');
+  await page.click('[data-testid=next]');
   await page.click('[data-testid=damage0] [data-testid=zone-front-1]');
   await page.click('[data-testid=damage0] [data-testid=zone-left-0]');
   await page.click('[data-testid=next]'); // leads to the second car
@@ -130,29 +163,20 @@ try {
   check(st.caseData.vehicles[1].damage?.face === 'left' && st.caseData.vehicles[1].damage.zones.length === 2, 'damage zones marked');
   check(st.caseData.vehicles[0].damage?.face === 'front' && st.caseData.vehicles[0].damage.other?.left?.[0] === 0, 'damage on two sides: front (main impact) and front of the left side');
   await page.click('[data-testid=next]');
-  await page.click('[data-testid=car0]');
-  const pb = (await page.locator('[data-testid=plan2d]').boundingBox())!;
-  await page.mouse.click(pb.x + pb.width * 0.45, pb.y + pb.height * 0.55);
-  st = await state();
-  check(!!st.caseData.impact, 'impact point set by clicking the map');
-  for (const i of [0, 1]) {
-    const hb = (await page.locator(`[data-testid=heading${i}] circle`).boundingBox())!;
-    await page.mouse.move(hb.x + hb.width / 2, hb.y + hb.height / 2);
-    await page.mouse.down();
-    await page.mouse.move(hb.x + hb.width / 2 - 10, hb.y + hb.height / 2 + 5, { steps: 3 });
-    await page.mouse.up();
-  }
-  st = await state();
-  check(st.caseData.vehicles.every((v: any) => v.heading !== null), 'directions of travel set with the map handles');
+  await asked('more');
+  check(/Oblicz/.test(await page.locator('[data-testid=next]').innerText()) && (await page.locator('.story .word.blank').count()) <= 2, 'the story is complete and the program offers to compute');
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/story.png` });
+  const pb = await pic();
   // path of travel drawn on the map: two points, finished by clicking the impact point
-  await page.click('[data-testid=path-draw0]');
+  await page.click('[data-testid=ask-from0]');
+  await page.click('[data-testid=path-start0]');
   await page.mouse.click(pb.x + pb.width * 0.1, pb.y + pb.height * 0.75);
   await page.mouse.click(pb.x + pb.width * 0.2, pb.y + pb.height * 0.6);
   await page.mouse.click(pb.x + pb.width * 0.45, pb.y + pb.height * 0.55);
   st = await state();
   check(st.caseData.vehicles[0].path?.length === 2 && st.built?.scenario.approach?.[0]?.length === 2 && st.caseData.impact && Math.abs(st.caseData.impact.x - st.caseData.vehicles[0].path[1].x) > 1, 'path of travel drawn on the map, used by the replay');
   // kerb drawn on the map (conditions step) becomes part of the physics scenario
-  await page.click('[data-testid=step-place]');
+  await page.click('[data-testid=ask-roads]');
   // road from a template: crossroads (centre + direction), its kerbs join the physics
   await page.click('[data-testid=road-cross]');
   const rb = (await page.locator('[data-testid=plan2d]').boundingBox())!;
@@ -204,12 +228,12 @@ try {
   const ob = st.caseData.obstacles ?? [];
   check(ob.length === 2 && ob[0].kind === 'lamp' && ob[1].kind === 'guardrail' && !!ob[1].b && st.built?.scenario.obstacles?.length === 2, 'lamp post and steel barrier placed on the map, used by the physics');
   // weather
-  await page.click('[data-testid=fold-conditions]');
+  await page.click('[data-testid=ask-weather]');
   await page.click('[data-testid=sky] >> text=deszcz');
   st = await state();
   check(st.caseData.weather?.sky === 'rain' && st.caseData.surface === 'wet', 'weather set; rain switches the dry road to wet');
   // plan: wreck on its roof, start of the roll-over, braking marks, struck object
-  await page.click('[data-testid=step-crash]');
+  await page.click('[data-testid=ask-more]');
   await page.click('[data-testid=car1]');
   await page.click('[data-testid=attitude-chips1] >> text=na dachu');
   await page.click('[data-testid=roll-start1]');
@@ -243,7 +267,7 @@ try {
   await page.click('[data-testid=solve-v2] >> text=Szukaj');
   await page.click('[data-testid=solve-v1] >> text=Szukaj');
   st = await state();
-  await page.click('[data-testid=step-result]');
+  await page.click('[data-testid=ask-result]');
   check(await page.locator('[data-testid=solve]').isVisible(), 'complete case is ready to compute');
   check(st.built !== null && st.built.scenario.unknowns.length === 12, 'physics scenario built from the case (incl. braking after the impact)');
 
@@ -346,7 +370,7 @@ try {
   await page.route(/overpass/, (r: any) => r.fulfill({ contentType: 'application/json', body: surroundBody, headers: cors }));
   if (await page.locator('[data-testid=mode-simple]').count()) await page.click('[data-testid=mode-simple]');
   await page.locator('.view-head button').first().click();
-  await page.click('[data-testid=step-place]');
+  await page.click('[data-testid=ask-roads]');
   await page.click('[data-testid=real-load]');
   await page.waitForFunction(() => document.querySelectorAll('[data-testid=real-log] li').length === 4);
   await page.click('[data-testid=real-slope]');
@@ -368,7 +392,7 @@ try {
   await page.route(/overpass/, (r: any) => r.fulfill({ contentType: 'application/json', body: osmBody, headers: { 'access-control-allow-origin': '*' } }));
   if (await page.locator('[data-testid=mode-simple]').count()) await page.click('[data-testid=mode-simple]');
   await page.locator('.view-head button').first().click();
-  await page.click('[data-testid=step-place]');
+  await page.click('[data-testid=ask-roads]');
   await page.click('[data-testid=fold-roads]');
   await page.click('[data-testid=osm-load]');
   await page.waitForSelector('[data-testid=osm-msg]');
@@ -437,8 +461,9 @@ try {
       });
     }),
   );
-  await page.click('[data-testid=step-result]');
-  await page.locator('[data-testid=sim-mode] button', { hasText: 'Jazda swobodna' }).click();
+  await page.click('[data-testid=ask-goal]');
+  await page.click('[data-testid=goal-free]');
+  await page.click('[data-testid=ask-result]');
   await page.click('[data-testid=free-run]');
   await page.waitForSelector('[data-testid=free-summary]', { timeout: 30000 });
   st = await page.evaluate(() => {
@@ -455,7 +480,7 @@ try {
   // the drawn paths are corrected on the map: a point dragged, one added, one removed; no impact point in this mode
   const paths = () => page.evaluate(() => (window as any).__crashit.getState().caseData.vehicles.map((v: any) => v.path));
   await page.evaluate(() => (window as any).__crashit.getState().setPlaying(false));
-  await page.click('[data-testid=step-crash]');
+  await page.click('[data-testid=ask-path0]');
   check((await page.locator('[data-testid=impact]').count()) === 0 && (await page.locator('[data-testid=wreck0]').count()) === 0, 'free run: no impact point and no wrecks to place');
   const was = await paths();
   const pt = (await page.locator('[data-testid=path-pt0-1] circle').nth(1).boundingBox())!;
@@ -471,7 +496,7 @@ try {
   if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/paths.png` });
   await page.click('[data-testid=path-del]');
   check((await paths())[0].length === was[0].length, 'picked point removed');
-  await page.click('[data-testid=step-result]');
+  await page.click('[data-testid=ask-result]');
   // the structure under a transparent skin
   await page.locator('button', { hasText: /^3D$/ }).click();
   await page.click('[data-testid=xray]');
@@ -534,6 +559,7 @@ try {
       await p3.mouse.up();
     }
     if (process.env.SHOT) await p3.screenshot({ path: `${process.env.SHOT}/place.png` });
+    await p3.click('[data-testid=ask-roads]');
     await p3.click('[data-testid=real-load]');
     await p3.waitForFunction(() => document.querySelectorAll('[data-testid=real-log] li').length === 4);
     await p3.waitForFunction(() => (window as any).__crashit.getState().caseData.site.label.includes('Długa'));
@@ -543,6 +569,7 @@ try {
       boxes.length === 2 && boxes.every(([s, w, n, e]) => s < now.site.lat && now.site.lat < n && Math.abs((s + n) / 2 - 50.0617) < 1e-4 && (w + e) / 2 > 19.9385 && Math.abs((w + e) / 2 - now.site.lon) < 2e-5 && e - w < 0.01),
       'surroundings loaded for exactly the area on the screen, the address follows the map',
     );
+    await p3.click('[data-testid=ask-place]');
     await p3.click('[data-testid=clear-all]');
     await p3.click('[data-testid=clear-all]');
     const c = await get();

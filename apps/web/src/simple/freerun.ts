@@ -33,8 +33,8 @@ export function freeMissing(c: SimpleCase): Missing[] {
   const paths: Missing[] = [];
   c.vehicles.forEach((v, i) => {
     const car = i as 0 | 1;
-    if (!v.modelId) cars.push({ step: 'cars', car, text: `wybierz model pojazdu P${i + 1}` });
-    if ((v.path?.length ?? 0) < 2) paths.push({ step: 'crash', car, text: `narysuj tor jazdy P${i + 1}` });
+    if (!v.modelId) cars.push({ step: 'cars', ask: `car${car}`, car, text: `wybierz model pojazdu P${i + 1}` });
+    if ((v.path?.length ?? 0) < 2) paths.push({ step: 'crash', ask: `path${car}`, car, text: `narysuj tor jazdy P${i + 1}` });
   });
   return [...cars, ...paths];
 }

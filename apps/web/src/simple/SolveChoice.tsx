@@ -101,7 +101,7 @@ export function SolveChoice() {
           w pobliżu {mu.mu.toFixed(2)} ({mu.measured ? 'zmierzona' : 'typowa dla nawierzchni'}, ±{mu.sigma.toFixed(2)})
         </span>,
         <span className="muted small">
-          stała {mu.mu.toFixed(2)}; zmierzoną wartość wpiszesz na etapie „Miejsce”
+          stała {mu.mu.toFixed(2)}; zmierzoną wartość wpiszesz przy pytaniu o pogodę i jezdnię
         </span>,
       )}
       {row(

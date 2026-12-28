@@ -68,7 +68,7 @@ describe('moving to another place', () => {
     expect(gone.impact).toBeNull();
     expect(gone.roads).toEqual([fresh]);
     expect(gone.vehicles[0].modelId).toBe(d0.vehicles[0].modelId);
-    expect(gone.vehicles[0].rest).toMatchObject({ x: -4, y: -2 });
+    expect(gone.vehicles[0].rest).toBeNull();
   });
   it('an empty case has nothing to clear', () => {
     expect(contents(emptyCase())).toBe('');

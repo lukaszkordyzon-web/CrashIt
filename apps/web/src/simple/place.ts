@@ -110,8 +110,6 @@ export function bringFar(c: SimpleCase) {
   if (f) shiftCase(c, { x: -Math.round(f.centre.x), y: -Math.round(f.centre.y) }, away);
 }
 
-/** Where a car is put before the user moves it. */
-export const defaultRest = (i: number, m: Vec2) => ({ x: m.x + (i === 0 ? -4 : 4), y: m.y + (i === 0 ? -2 : 2), psi: i === 0 ? 0 : Math.PI / 2 });
 
 /** Removes what lies at another place; the chosen models and their damage stay, the cars wait at the new place. */
 export function dropFar(c: SimpleCase) {
@@ -120,7 +118,7 @@ export function dropFar(c: SimpleCase) {
     c.vehicles.forEach((v) => (v.heading = null));
   }
   c.vehicles.forEach((v, i) => {
-    if (v.rest && away(v.rest)) v.rest = v.modelId ? defaultRest(i, { x: 0, y: 0 }) : null;
+    if (v.rest && away(v.rest)) v.rest = null;
     if (v.path?.some(away)) delete v.path;
     if (v.rollStart && away(v.rollStart)) delete v.rollStart;
     if (v.skids) v.skids = v.skids.filter((k) => !k.pts.some(away));
