@@ -238,7 +238,7 @@ hr { border: none; border-top: 1px solid var(--border); margin: 4px 0; width: 10
 .warn-text { color: var(--warning); }
 
 /* ============================ tools over the map ============================ */
-.dock-wrap { position: absolute; z-index: 5; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: calc(100% - 24px); pointer-events: none; }
+.dock-wrap { position: absolute; z-index: 8; left: 50%; bottom: 16px; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 10px; max-width: calc(100% - 24px); pointer-events: none; }
 .dock-wrap > * { pointer-events: auto; }
 .dock { display: flex; align-items: center; gap: 2px; padding: 6px; background: var(--surface-1); border-radius: 18px; box-shadow: var(--shadow); max-width: 100%; overflow-x: auto; scrollbar-width: none; }
 .tool { flex: none; border: none; background: transparent; border-radius: 12px; padding: 7px 10px 6px; min-width: 66px; display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 12px; white-space: nowrap; color: #3d3f44; }
@@ -551,3 +551,21 @@ ul.parts li b { font-weight: 600; }
   .free-foot { position: sticky; bottom: 0; z-index: 3; }
 }
 .menu .menu-note { max-width: 250px; padding: 6px 10px; margin: 0; }
+
+/* the place over the map, and what to look at */
+.place-pill { position: absolute; z-index: 6; top: 12px; left: 146px; display: flex; align-items: center; gap: 8px; max-width: min(260px, calc(100% - 220px)); border: none; border-radius: 11px; padding: 10px 12px; background: var(--surface-1); box-shadow: var(--shadow); font-weight: 500; }
+.place-pill span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.place-pill.on { background: var(--accent); color: #fff; }
+.place-panel { position: absolute; z-index: 7; top: 62px; left: 12px; width: min(350px, calc(100% - 80px)); max-height: calc(100% - 180px); display: flex; flex-direction: column; background: var(--surface-1); border-radius: 16px; box-shadow: var(--shadow); overflow: hidden; }
+.place-panel header { display: flex; justify-content: space-between; align-items: center; padding: 10px 10px 8px 16px; border-bottom: 1px solid var(--border); }
+.place-panel .brief-edit { margin: 0; border: none; border-radius: 0; overflow: auto; min-height: 0; scrollbar-width: thin; }
+.simple .map-hint { top: 62px; }
+.focus-bar { position: absolute; z-index: 5; bottom: 14px; left: 50%; transform: translateX(-50%); display: flex; gap: 2px; padding: 3px; border-radius: 12px; background: var(--surface-1); box-shadow: var(--shadow); }
+.focus-bar button { border: none; border-radius: 9px; background: transparent; padding: 8px 12px; font-size: 13.5px; font-weight: 500; white-space: nowrap; }
+.focus-bar button:hover { background: var(--surface-2); }
+.focus-bar button.on { background: var(--accent); color: #fff; }
+@media (max-width: 900px) {
+  .place-panel { max-height: 56%; }
+  .focus-bar { bottom: 8px; }
+  .focus-bar button { padding: 7px 9px; font-size: 12.5px; }
+}

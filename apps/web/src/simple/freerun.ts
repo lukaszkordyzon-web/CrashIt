@@ -1,5 +1,6 @@
 import {
   bendSpeeds,
+  type DriverLog,
   type DrivePlan,
   gripAccel,
   minTurnRadius,
@@ -26,8 +27,10 @@ export interface VehicleDrive {
   brake: 'abs' | 'locked';
   /** Reaches the start of its path this much later than the other vehicle [s] (it comes from further away, at its speed). */
   delay?: number;
-  /** Holds the speed even through bends that are too tight for it (default: slows down for them). */
-  flatOut?: boolean;
+  /** Slows down for the bends (default: holds the set speed, and slides when it is too much). */
+  ease?: boolean;
+  /** What the driver does in a skid (default: lifts off). */
+  inSkid?: 'lift' | 'brake' | 'gas';
 }
 
 export const defaultDrive = (i: number): VehicleDrive => ({ speed: i === 0 ? 50 : 40, brakeAt: null, brake: 'abs' });
@@ -70,7 +73,7 @@ export function meetingLag(c: SimpleCase): number | null {
     // it stands there from the beginning
     if (v0 < 0.3) return way < 3 ? 0 : null;
     // time to a place on the path, with the slowing down for bends
-    const w = d.flatOut ? null : bendSpeeds(cs[i], v0, s.mu);
+    const w = d.ease ? bendSpeeds(cs[i], v0, s.mu) : null;
     const reach = (to: number) => {
       if (!w) return { t: to / v0, v: v0 };
       let t = 0;
@@ -144,7 +147,7 @@ export function runFree(c: SimpleCase): FreeRunView | null {
   const plans = c.vehicles.map((v, i): DrivePlan | null => {
     const d = driveOf(v, i);
     const from = leadIn(v, i);
-    return { path: from ? [from, ...v.path!] : v.path!, speed: Math.max(0, d.speed) / 3.6, brakeAt: d.brakeAt === null ? null : d.brakeAt + lead[i], brake: 1, easeBends: !d.flatOut, lockBrake: d.brake === 'locked' };
+    return { path: from ? [from, ...v.path!] : v.path!, speed: Math.max(0, d.speed) / 3.6, brakeAt: d.brakeAt === null ? null : d.brakeAt + lead[i], brake: 1, easeBends: !!d.ease, inSkid: d.inSkid, lockBrake: d.brake === 'locked' };
   }) as [DrivePlan | null, DrivePlan | null];
   const result = freeRun(sc, plans, parked, { recordDt: 0.02 });
   // distances are told from the start of the drawn path
@@ -203,6 +206,14 @@ export function pathCheck(pts: readonly P2[], v: number, mu: number, veh: Vehicl
 
 const kmh = (v: number) => `${(v * 3.6).toFixed(0)} km/h`;
 
+/** What the skid was, in a word or two; null: none. */
+export function skidWord(l: DriverLog): string | null {
+  if (!l.skids.length) return null;
+  const w = l.skids.map((k) => (k.kind === 'under' ? 'podsterowność' : 'nadsterowność'));
+  return `${w.join(', potem ')}${l.spun ? ', auto się obróciło' : ''}`;
+}
+const SKID_TEXT = { under: 'przód się ślizga i auto wyjeżdża na zewnątrz mimo skręconych kół (podsterowność)', over: 'tył traci przyczepność i wyprzedza przód (nadsterowność)' } as const;
+
 /** Plain-language lines describing the run. */
 export function freeSummary(r: FreeRunResult): string[] {
   const out: string[] = [];
@@ -211,7 +222,9 @@ export function freeSummary(r: FreeRunResult): string[] {
   r.logs.forEach((l, i) => {
     if (!l) return;
     const P = `P${i + 1}`;
-    if (l.lost)
+    if (l.skids.length) {
+      out.push(`${P} wpadł w poślizg: ${l.skids.map((k) => `${k.s.toFixed(0)} m od startu przy ${kmh(k.speed)} ${SKID_TEXT[k.kind]}`).join('; ')}${l.spun ? '; auto się obróciło' : ''}. ${l.lost ? 'Nie utrzymał toru' : 'Utrzymał się na torze'} (odjechał do ${l.maxOff.toFixed(1)} m).`);
+    } else if (l.lost)
       out.push(
         `${P} nie utrzymał toru: ${l.lostAt.toFixed(0)} m od startu przy ${kmh(l.lostSpeed)} ${
           l.lostWhy === 'slide'

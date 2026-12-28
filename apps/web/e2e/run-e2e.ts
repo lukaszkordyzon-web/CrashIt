@@ -553,13 +553,21 @@ try {
     }),
   );
   await page.waitForTimeout(300);
-  check((await page.locator('[data-testid=drive-warn1]').count()) === 0 && /zwalnia do ok\. \d+ km\/h/.test(await page.locator('[data-testid=bends1]').innerText()), 'the driver slows down for the bend unless told otherwise');
-  await page.click('[data-testid=bends1] button >> nth=1');
-  await page.waitForTimeout(300);
   check((await page.locator('[data-testid=drive-warn1]').count()) === 1 && (await page.locator('[data-testid=path-bad1]').count()) > 0, 'too sharp a bend for the set speed flagged in the panel and in red on the map');
   await page.click('[data-testid=free-run]');
   await page.waitForSelector('[data-testid=free-summary]', { timeout: 30000 });
-  check(/nie utrzymał toru/.test(await page.locator('[data-testid=free-summary]').innerText()), 'free run: at 90 km/h P2 cannot hold the bend (tyres / steering at the limit)');
+  check(/P2: podsterowność/.test(await page.locator('[data-testid=free-summary]').innerText()) && (await page.locator('[data-testid=skid-word1]').count()) > 0 && (await page.locator('[data-testid=slid1]').count()) >= 2, 'free run: at 90 km/h P2 skids in the bend, named and drawn on the map');
+  await page.click('[data-testid=focus-1]');
+  await page.waitForTimeout(400);
+  const mid = async () => {
+    const m = (await page.locator('[data-testid=plan2d]').boundingBox())!;
+    const c = (await page.locator('[data-testid=car1]').boundingBox())!;
+    return Math.hypot(c.x + c.width / 2 - m.x - m.width / 2, c.y + c.height / 2 - m.y - m.height / 2);
+  };
+  check((await mid()) < 60, 'a click on "Pojazd P2" keeps the car in the middle of the map');
+  await page.click('[data-testid=bends1] button >> nth=1');
+  await page.waitForTimeout(500);
+  check((await page.locator('[data-testid=drive-warn1]').count()) === 0 && !/P2: /.test(await page.locator('[data-testid=free-summary]').innerText()), 'told to slow down for the bend, the driver keeps the car on its path');
   }
   if (part === 'place') {
     // ---------- the area on the screen is what gets loaded; leftovers of another place; clearing ----------

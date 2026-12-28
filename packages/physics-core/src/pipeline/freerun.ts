@@ -96,8 +96,9 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
     if (pen.depth > 0) met = true;
     return met;
   };
-  // steering angle of the front wheels, kept for the replay (sample index 7, after the roll angle)
-  const steers: [number, number][][] = [[], []];
+  // steering angle of the front wheels, kept for the replay (sample index 7, after the roll angle) and the sliding axles
+  // (index 8: 1 = front, 2 = rear, 3 = both, locked wheels included)
+  const steers: [number, number, number][][] = [[], []];
   // before the impact the wheels roll (the configured wheel modes describe the car after it)
   const run = simulatePostImpact(sc.vehicles, [allWheels('rolling'), allWheels('rolling')], init, {
     dt: sc.sim.dt,
@@ -110,7 +111,8 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
     obstacles: sc.obstacles,
     control: (t, i, st) => {
       const cmd = drivers[i]?.control(t, st) ?? null;
-      if (cmd) steers[i].push([t, cmd.steer]);
+      const l = drivers[i]?.log;
+      if (cmd && l) steers[i].push([t, cmd.steer, cmd.lock ? 3 : (l.slidingFront ? 1 : 0) + (l.slidingRear ? 2 : 0)]);
       return cmd;
     },
     stopWhen,
@@ -121,7 +123,7 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
     s: q.s.map((x, i) => {
       const h = steers[i];
       while (at[i] < h.length - 1 && h[at[i] + 1][0] <= q.t + 1e-9) at[i]++;
-      return [...x.slice(0, 6), x[6] ?? 0, h[at[i]]?.[1] ?? 0];
+      return [...x.slice(0, 6), x[6] ?? 0, h[at[i]]?.[1] ?? 0, h[at[i]]?.[2] ?? 0];
     }) as TrajectorySample['s'],
   }));
   const tEnd = approach.length ? approach[approach.length - 1].t : 0;

@@ -1,7 +1,7 @@
 import { bodyCorners, layoutGeometry, NEUTRAL_VALUES, type Obstacle, OBSTACLE_PROPS, type Pose } from '@crashit/physics-core';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { EVIDENCE_COLOR, VEH_COLORS } from '../colors';
-import { crushProgress, posesAt, steerAt, smoothPath, toWorld, wheelPaths } from '../playback';
+import { crushProgress, posesAt, skidMarks, steerAt, smoothPath, toWorld, wheelPaths } from '../playback';
 import { driveOf, leadIn, pathCheck } from '../simple/freerun';
 import { caseRoadGeometry, caseVehicleParams, CONTACT_EFFECT, SURFACES, damageSpec, layoutPreview, REST_ATTITUDE, SKID_KINDS, vehicleName, onRails } from '../simple/case';
 import { type Corner, makeRoad, onStrip, polyLen, rebuildRoad, ROAD_KINDS } from '../simple/roads';
@@ -207,7 +207,16 @@ export function MapPlan() {
     if (sd.pts.length >= 2) app.updateCase((c) => void (c.vehicles[sd.vehicle].skids = [...(c.vehicles[sd.vehicle].skids ?? []), { pts: sd.pts, when: sd.when, kind: sd.kind }]));
     setSkidDraw({ ...sd, pts: [] });
   };
-  const view = vb ?? fit;
+  const focus = useUi((s) => s.focus);
+  const following = replay && active && (focus === 0 || focus === 1) ? posesAt(active.scenario, active.outcome, app.time)[focus] : null;
+  const view = following ? { cx: following.x, cy: following.y, k: (vb ?? fit).k } : (vb ?? fit);
+  // a click on "P1", "P2" or the place of the impact brings the map there, near enough to see the cars
+  useEffect(() => {
+    if (focus === null || !active) return;
+    const p = focus === 'impact' ? active.outcome.contactPoint : posesAt(active.scenario, active.outcome, app.time)[focus];
+    setVb({ cx: p.x, cy: p.y, k: Math.max((vb ?? fit).k, focus === 'impact' ? 12 : 26) });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus]);
 
   const sx = (x: number) => size.w / 2 + (x - view.cx) * view.k;
   const sy = (y: number) => size.h / 2 - (y - view.cy) * view.k;
@@ -332,6 +341,7 @@ export function MapPlan() {
       const dx = (e.clientX - d.x0) / d.vb.k;
       const dy = (e.clientY - d.y0) / d.vb.k;
       if (Math.abs(e.clientX - d.x0) + Math.abs(e.clientY - d.y0) > 4) d.moved = true;
+      if (focus !== null) useUi.setState({ focus: null });
       setVb({ ...d.vb, cx: d.vb.cx - dx, cy: d.vb.cy + dy });
       return;
     }
@@ -605,6 +615,7 @@ export function MapPlan() {
   const out = active?.outcome;
   const poses = replay && sc && out ? posesAt(sc, out, t) : null;
   const tracks = useMemo(() => (replay && sc && out ? [0, 1].map((i) => wheelPaths(sc.vehicles[i], out, i)) : null), [replay, sc, out]);
+  const slid = useMemo(() => (replay && sc && out ? [0, 1].map((i) => skidMarks(sc.vehicles[i], out, i)) : null), [replay, sc, out]);
   const replayFields = useMemo(() => {
     if (!sc || !out) return [null, null];
     if (out.damage?.[0].profile) return out.damage.map((d, i) => fieldFromProfile(sc.vehicles[i], d));
@@ -680,6 +691,10 @@ export function MapPlan() {
             </g>
           ))}
 
+        {/* skids of the driven cars, with what they were */}
+        {replay &&
+          free &&
+          slid?.map((ms, i) => ms.map((m, j) => <path key={`sl${i}-${j}`} d={path(m.path)} fill="none" stroke="#0c0d0f" strokeOpacity={0.6} strokeWidth={Math.max(1.5, 0.18 * view.k)} strokeLinecap="round" data-testid={`slid${i}`} />))}
         {/* tyre marks + CoG paths */}
         {replay &&
           tracks &&
@@ -785,7 +800,7 @@ export function MapPlan() {
             const from = free && !editing ? leadIn(v, i) : null;
             // stretches the car cannot drive at the speed in play (free run: the set speed; solved: the found one)
             const cv = caseValues;
-            const speed = free ? (driveOf(v, i).flatOut ? driveOf(v, i).speed / 3.6 : 0) : cv ? (i === 0 ? cv.v1 : cv.v2) : 0;
+            const speed = free ? (driveOf(v, i).ease ? 0 : driveOf(v, i).speed / 3.6) : cv ? (i === 0 ? cv.v1 : cv.v2) : 0;
             const chk = pathDraw === i ? null : pathCheck(all, speed, cv?.muRoad ?? SURFACES[caseData.surface].mu, vparams[i], SURFACES[caseData.surface].peak);
             return (
               <g key={`path${i}`} opacity={replay ? 0.45 : 0.9} data-testid={`path${i}`}>
@@ -1009,6 +1024,21 @@ export function MapPlan() {
                 />
               </g>
             )}
+            {free &&
+              app.freeRun?.result.logs.flatMap((l, i) =>
+                (l?.skids ?? []).map((k) => {
+                  const text = k.kind === 'under' ? 'podsterowność' : 'nadsterowność';
+                  return (
+                    <g key={`skw${i}${k.kind}`} transform={`translate(${sx(k.x)},${sy(k.y)})`} pointerEvents="none" data-testid={`skid-word${i}`}>
+                      <circle r={4} fill={VEH_COLORS[i]} stroke="#fff" strokeWidth={1.5} />
+                      <rect x={9} y={-11} width={text.length * 6.9 + 14} height={22} rx={7} fill="#fff" stroke={VEH_COLORS[i]} strokeWidth={1.5} />
+                      <text x={16} y={4} fontSize={12.5} fontWeight={600} fill="#17181a">
+                        {text}
+                      </text>
+                    </g>
+                  );
+                }),
+              )}
             {app.freeRun?.result.contact !== false && (
               <circle cx={sx(out.contactPoint.x)} cy={sy(out.contactPoint.y)} r={5} fill="#ffd54a" stroke="#000">
                 <title>Obliczony punkt zderzenia</title>
@@ -1021,7 +1051,7 @@ export function MapPlan() {
       {/* overlays */}
       <div className="map-overlay top-right">
         {simple && <Layers />}
-        <button className="icon-btn" title="Dopasuj widok" onClick={() => (setFitNo(fitNo + 1), setVb(null))}>
+        <button className="icon-btn" title="Dopasuj widok" onClick={() => (useUi.setState({ focus: null }), setFitNo(fitNo + 1), setVb(null))}>
           <Icon name="fit" />
         </button>
         <button className="icon-btn" title="Przybliż" onClick={() => setVb({ ...view, k: view.k * 1.4 })}>

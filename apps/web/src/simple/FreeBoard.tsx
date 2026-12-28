@@ -6,10 +6,10 @@ import { Chips, Fold } from '../components/ui';
 import { useApp, useStill } from '../store';
 import { useUi } from '../store-extra';
 import { caseVehicleParams, SURFACES } from './case';
-import { driveOf, freeMissing, freeSummary, lagOf, meetingLag, pathCheck, setLag, type VehicleDrive } from './freerun';
+import { driveOf, freeMissing, freeSummary, lagOf, meetingLag, pathCheck, setLag, skidWord, type VehicleDrive } from './freerun';
 import { refreshFreeRun, startFreeRun } from './mode';
 import { pathsTo } from './place';
-import { Conditions, Num, PlaceQuestion, RoadsQuestion } from './Questions';
+import { Conditions, Num } from './Questions';
 import { polyLen } from './roads';
 import { go, useAsk } from './story';
 import { VehiclePicker } from './VehiclePicker';
@@ -41,7 +41,7 @@ export function FreeBoard() {
     // on a phone the map may be scrolled away
     document.querySelector('.center')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   };
-  const lost = (freeRun?.result.logs ?? []).flatMap((l, i) => (l?.lost ? [`P${i + 1} nie utrzymał toru.`] : []));
+  const lost = (freeRun?.result.logs ?? []).flatMap((l, i) => (l && (l.lost || l.skids.length) ? [`P${i + 1}: ${skidWord(l) ?? 'nie utrzymał toru'}.`] : []));
   const lines = freeRun ? freeSummary(freeRun.result) : [];
   return (
     <>
@@ -49,10 +49,6 @@ export function FreeBoard() {
         <CarCard i={0} />
         <CarCard i={1} />
         <WhoFirst />
-        <Section ask="roads" title="Miejsce i drogi" note={caseData.site.label}>
-          <PlaceQuestion />
-          <RoadsQuestion />
-        </Section>
         <Section ask="weather" title="Jezdnia i pogoda" note={SURFACES[caseData.surface].label}>
           <Conditions />
         </Section>
@@ -78,7 +74,7 @@ export function FreeBoard() {
 }
 
 /** Settings of the place: open while in use, the drawing tools over the map come and go with them. */
-function Section({ ask, title, note, children }: { ask: 'roads' | 'weather'; title: string; note: string; children: React.ReactNode }) {
+function Section({ ask, title, note, children }: { ask: 'weather'; title: string; note: string; children: React.ReactNode }) {
   const open = useAsk() === ask;
   const ref = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -126,7 +122,7 @@ function WhoFirst() {
 }
 
 function CarCard({ i }: { i: 0 | 1 }) {
-  const { caseData, updateCase } = useStill();
+  const { caseData, updateCase, freeRun } = useStill();
   const { pathDraw, setPathDraw } = useUi();
   const v = caseData.vehicles[i];
   const pts = v.path ?? [];
@@ -134,7 +130,7 @@ function CarCard({ i }: { i: 0 | 1 }) {
   const L = polyLen(pts);
   const s = SURFACES[caseData.surface];
   const setDrive = (x: Partial<VehicleDrive>) => updateCase((c) => void (c.vehicles[i].drive = { ...driveOf(c.vehicles[i], i), ...x }));
-  const chk = pts.length > 1 ? pathCheck(pts, d.flatOut ? d.speed / 3.6 : 0, s.mu, caseVehicleParams(v), s.peak) : null;
+  const chk = pts.length > 1 ? pathCheck(pts, d.ease ? 0 : d.speed / 3.6, s.mu, caseVehicleParams(v), s.peak) : null;
   // the slowest bend, as the driver takes it
   const ease = pts.length > 2 ? Math.round(Math.min(...bendSpeeds(pathCurve(pts), d.speed / 3.6, s.mu)) * 3.6) : d.speed;
   const slow = ease < d.speed - 1 ? ease : 0;
@@ -204,11 +200,25 @@ function CarCard({ i }: { i: 0 | 1 }) {
         <div className="free-field" data-testid={`bends${i}`}>
           <span>Zakręty</span>
           <Chips<'ease' | 'flat'>
-            value={d.flatOut ? 'flat' : 'ease'}
-            onChange={(m) => setDrive({ flatOut: m === 'flat' })}
+            value={d.ease ? 'ease' : 'flat'}
+            onChange={(m) => setDrive({ ease: m === 'ease' })}
             options={[
+              ['flat', `jedzie ${d.speed} km/h`],
               ['ease', `zwalnia do ok. ${slow} km/h`],
-              ['flat', `jedzie dalej ${d.speed} km/h`],
+            ]}
+          />
+        </div>
+      )}
+      {!!freeRun?.result.logs[i]?.skids.length && (
+        <div className="free-field" data-testid={`skid-do${i}`}>
+          <span>W poślizgu</span>
+          <Chips<'lift' | 'brake' | 'gas'>
+            value={d.inSkid ?? 'lift'}
+            onChange={(m) => setDrive({ inSkid: m })}
+            options={[
+              ['lift', 'puszcza gaz'],
+              ['brake', 'hamuje'],
+              ['gas', 'trzyma gaz'],
             ]}
           />
         </div>

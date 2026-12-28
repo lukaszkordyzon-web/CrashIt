@@ -4,6 +4,7 @@ import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { posesAt } from '../playback';
 import { getActive, useApp } from '../store';
+import { useUi } from '../store-extra';
 import { carBody } from './carBody';
 import { type CameraMode, useView3D } from './viewState';
 
@@ -32,8 +33,37 @@ export function CameraRig({ home, distance }: { home: THREE.Vector3; distance: n
       orbit?.update();
     }
   }, [mode, cam, controls, home.x, home.y, distance]); // eslint-disable-line react-hooks/exhaustive-deps
+  // the free camera looks at a chosen car (and goes along with it) or at the place of the impact
+  const focus = useUi((s) => s.focus);
+  useEffect(() => {
+    const act = getActive();
+    const orbit = controls as unknown as { target: THREE.Vector3; update(): void } | null;
+    if (focus === null || !act || !orbit) return;
+    if (mode !== 'orbit' && mode !== 'top') return;
+    const p = focus === 'impact' ? act.outcome.contactPoint : posesAt(act.scenario, act.outcome, useApp.getState().time)[focus];
+    const to = new THREE.Vector3(p.x, p.y, 0.6);
+    const far = focus === 'impact' ? 16 : 8.5;
+    const dir = cam.position.clone().sub(orbit.target).normalize();
+    if (mode === 'orbit') dir.set(dir.x, dir.y, Math.max(0.28, Math.min(0.5, dir.z))).normalize();
+    orbit.target.copy(to);
+    cam.position.copy(to).addScaledVector(dir, far);
+    orbit.update();
+  }, [focus, mode, controls, cam]);
   useFrame((_, dt) => {
-    if (mode === 'orbit' || mode === 'top') return;
+    if (mode === 'orbit' || mode === 'top') {
+      const act = getActive();
+      const orbit = controls as unknown as { target: THREE.Vector3; update(): void } | null;
+      if (!act || !orbit || (focus !== 0 && focus !== 1)) return;
+      const p = posesAt(act.scenario, act.outcome, useApp.getState().time)[focus];
+      const [dx, dy] = [p.x - orbit.target.x, p.y - orbit.target.y];
+      if (dx * dx + dy * dy < 1e-8) return;
+      orbit.target.x += dx;
+      orbit.target.y += dy;
+      cam.position.x += dx;
+      cam.position.y += dy;
+      orbit.update();
+      return;
+    }
     const i = Number(mode.slice(-1));
     const act = getActive();
     const st = useApp.getState();

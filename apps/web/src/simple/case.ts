@@ -229,7 +229,7 @@ export interface CaseVehicle {
   /** Free run (no solver): speed at the start of the path and braking along it. */
   /** Solving along the paths: how well the path is known (default: this lane). */
   pathWidth?: PathWidth;
-  drive?: { speed: number; brakeAt: number | null; brake: 'abs' | 'locked'; delay?: number; flatOut?: boolean };
+  drive?: { speed: number; brakeAt: number | null; brake: 'abs' | 'locked'; delay?: number; ease?: boolean; inSkid?: 'lift' | 'brake' | 'gas' };
   /** How the wreck lies at rest (default on its wheels). */
   restAttitude?: RestAttitude;
   /** Where the roll-over most likely began (marks on the road, scraped kerb). */

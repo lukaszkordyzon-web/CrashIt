@@ -101,7 +101,7 @@ function Brief() {
   const rails = onRails(c);
   const stood = c.vehicles.some((v) => v.stationary);
   /** The editor of the opened fact, under the row it belongs to. */
-  const edit = (...asks: Ask[]) => asks.includes(cur) && <Editor ask={cur} />;
+  const edit = (...asks: Ask[]) => asks.includes(cur) && cur !== 'place' && cur !== 'roads' && <Editor ask={cur} />;
   const row = (label: string, a: Ask, blank: string, value: ReactNode) => (
     <>
       <div className="brief-row wide">
@@ -423,7 +423,13 @@ function Editor({ ask }: { ask: Ask }) {
           )}
         </>
       );
-    if (ask === 'roads') return <RoadsQuestion />;
+    if (ask === 'roads')
+      return (
+        <>
+          <PlaceQuestion />
+          <RoadsQuestion />
+        </>
+      );
     if (ask === 'weather') return <Conditions />;
     if (ask === 'impact') return <ImpactQuestion />;
     if (ask === 'more') return <MoreQuestion />;
@@ -443,6 +449,37 @@ function Editor({ ask }: { ask: Ask }) {
       {LEAD[ask] && <p className="lead">{LEAD[ask]}</p>}
       {body()}
     </div>
+  );
+}
+
+/** The place and its roads: opened over the map they are about, closed when done. */
+export function PlacePanel() {
+  const { caseData } = useStill();
+  const mode = useUi((s) => s.simMode);
+  const ask = useAsk();
+  const open = ask === 'place' || ask === 'roads';
+  // out of the way while something is being drawn on the map
+  const drawing = useUi((s) => !!(s.trace || s.roadDraw || s.curbDraw || s.objDraw));
+  const close = () => go(mode === 'free' ? 'result' : (nextBlank(ask, caseData, 'solve') ?? 'result'));
+  return (
+    <>
+      <button className={`place-pill ${open ? 'on' : ''}`} aria-expanded={open} onClick={() => (open ? close() : go('roads'))} title="Miejsce i drogi" data-testid="place-open">
+        <Icon name="locate" size={16} />
+        <span>{caseData.site.label || 'Miejsce i drogi'}</span>
+        <i className={`chev ${open ? 'up' : ''}`} />
+      </button>
+      {open && !drawing && (
+        <section className="place-panel" aria-label="miejsce i drogi" data-testid="place-panel">
+          <header>
+            <b>Miejsce i drogi</b>
+            <button className="quiet" onClick={close} data-testid="place-close">
+              Gotowe
+            </button>
+          </header>
+          <Editor ask={ask} />
+        </section>
+      )}
+    </>
   );
 }
 

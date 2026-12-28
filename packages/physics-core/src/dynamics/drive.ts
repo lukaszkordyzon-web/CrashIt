@@ -147,6 +147,8 @@ export interface DrivePlan {
   brake?: number;
   /** Braking with locked wheels (no ABS): the car slides at μ_slide and does not steer. */
   lockBrake?: boolean;
+  /** What the driver does once the car slides: lifts off (default), stamps on the brake, or keeps his foot down. */
+  inSkid?: 'lift' | 'brake' | 'gas';
   /** Driver's steering: road-wheel steering rate [rad/s] (≈ 0.4 normal, 0.8 evasive). */
   steerRate?: number;
   /** Driven axle; the vehicle's own when absent (front by default). */
@@ -203,6 +205,14 @@ function pointAt(c: PathCurve, s: number): Vec2 {
   return { x: c.p[lo].x + (c.p[hi].x - c.p[lo].x) * f, y: c.p[lo].y + (c.p[hi].y - c.p[lo].y) * f };
 }
 
+/** Which axle let go: the front one (understeer: runs wide) or the rear one (oversteer: the tail comes round). */
+export type SkidKind = 'under' | 'over';
+
+/** Time until an ordinary driver reacts to a skid with the pedals [s]. */
+const SKID_REACTION = 0.5;
+/** So far off the line nobody tries to get back onto it any more [m]. */
+const GIVE_UP = 4;
+
 export interface DriverLog {
   /** Largest distance of the car from the path while it was on it [m] and where (arc length). */
   maxOff: number;
@@ -221,6 +231,12 @@ export interface DriverLog {
   lostWhy: 'off' | 'slide' | 'lock' | null;
   /** Largest body slip angle reached [rad]. */
   maxBeta: number;
+  /** Skids in the order they began (each kind once): which axle let go, where and how fast; and the axles sliding now. */
+  skids: Array<{ kind: SkidKind; t: number; s: number; speed: number; x: number; y: number }>;
+  slidingFront: boolean;
+  slidingRear: boolean;
+  /** The rear came right round: the largest angle between the nose and the way of travel was over 60°. */
+  spun: boolean;
   /** Steering angle (single-track) at the last step [rad] — handed to the impact. */
   steer: number;
 }
@@ -254,7 +270,15 @@ export function pathDriver(veh: VehicleParams, plan: DrivePlan, mu: number, g = 
   let tPrev = 0;
   let sat = 0;
   let slid = 0;
-  const log: DriverLog = { maxOff: 0, maxOffAt: 0, s: 0, lost: false, lostAt: 0, lostSpeed: 0, lostWhy: null, maxBeta: 0, steer: 0 };
+  const log: DriverLog = { maxOff: 0, maxOffAt: 0, s: 0, lost: false, lostAt: 0, lostSpeed: 0, lostWhy: null, maxBeta: 0, skids: [], slidingFront: false, slidingRear: false, spun: false, steer: 0 };
+  // slip angle at which an axle has no more to give (static load)
+  const peakSlip = (rear: boolean) => (mu * peak * veh.mass * g * (rear ? veh.lf : veh.lr)) / (2 * L) / ((rear ? veh.cAlphaRear : veh.cAlphaFront) ?? veh.cAlpha);
+  const peakF = peakSlip(false);
+  const peakR = peakSlip(true);
+  let under = 0;
+  let over_ = 0;
+  let skidT: number | null = null;
+  let gaveUp = false;
   const control = (t: number, st: DriveState): DriveCommand => {
     const dt = Math.max(0, t - tPrev);
     tPrev = t;
@@ -295,6 +319,17 @@ export function pathDriver(veh: VehicleParams, plan: DrivePlan, mu: number, g = 
     const step = rate * dt;
     delta += Math.max(-step, Math.min(step, want - delta));
     log.steer = delta;
+    // which axle slides: its slip angle is well past the peak of the grip
+    const af = speed > 3 ? Math.abs(Math.atan2(st.v + veh.lf * st.r, Math.abs(st.u)) - (st.u >= 0 ? delta : -delta)) : 0;
+    const ar = speed > 3 ? Math.abs(Math.atan2(st.v - veh.lr * st.r, Math.abs(st.u))) : 0;
+    log.slidingFront = af > 1.3 * peakF;
+    log.slidingRear = ar > 1.3 * peakR;
+    if (beta > Math.PI / 3 || st.u < -3) log.spun = true;
+    under = log.slidingFront && !log.slidingRear ? under + dt : 0;
+    over_ = log.slidingRear && beta > 0.09 ? over_ + dt : 0;
+    const kind: SkidKind | null = over_ > 0.15 ? 'over' : under > 0.15 ? 'under' : null;
+    if (kind && !log.skids.some((k) => k.kind === kind)) log.skids.push({ kind, t, s: sNow, speed, x: st.x, y: st.y });
+    if (kind && skidT === null) skidT = t;
     // lost: ran off the path by more than half a lane, slid, or held at full lock
     if (Math.abs(delta) > 0.97 * dMax && speed > 1.5) sat += dt;
     else sat = Math.max(0, sat - dt);
@@ -315,21 +350,29 @@ export function pathDriver(veh: VehicleParams, plan: DrivePlan, mu: number, g = 
       if (plan.lockBrake) return { steer: delta, fx, hold: speed > 0.3, lock: true };
       return { steer: delta, fx, hold: speed > 0.3, brake: Math.max(0, Math.min(1, plan.brake ?? 1)) };
     }
-    // lost: he stamps on the brake
-    if (log.lost) return { steer: delta, fx, hold: speed > 0.3, brake: 1 };
+    // far off the line, or turned round: all that is left is the brake
+    if (log.lost && (pr.d > GIVE_UP || log.spun)) gaveUp = true;
+    const reacting = skidT !== null && t - skidT > SKID_REACTION;
+    if (gaveUp || (reacting && plan.inSkid === 'brake')) return { steer: delta, fx, hold: speed > 0.3, brake: 1 };
     if (over > 0) return { steer: delta, fx, hold: speed > 0.3, brake: 3 / (mu * peak * g) };
     // cruise: hold the set speed (engine up to aEngine and its power, engine braking about 1 m/s²);
     // a sliding car gets no throttle
     const vWant = vb ? vb[Math.min(vb.length - 1, idx)] : plan.speed;
     const err = vWant - st.u;
     let a = Math.max(vb ? -4 : -1, Math.min(aEngine, 1.5 * err, power / (veh.mass * Math.max(1, speed))));
-    if (slide > 0.05 && a > 0) a = 0;
+    // the foot comes off the pedal once he feels the slide
+    if (reacting && plan.inSkid === 'gas') a = Math.min(4.5, power / (veh.mass * Math.max(1, speed)));
+    else if (reacting && (log.slidingFront || log.slidingRear || pr.d > OFF_LIMIT)) a = -1.2;
     if (a >= 0) {
       const F = veh.mass * a;
       for (const j of driven) fx[j] = F / driven.length;
       return { steer: delta, fx, hold: true };
     }
-    // engine braking: a light brake on the wheels
+    // engine braking acts on the driven wheels alone (that is what unsettles the rear of a rear-wheel drive car)
+    if (a >= -1.2) {
+      for (const j of driven) fx[j] = (veh.mass * a) / driven.length;
+      return { steer: delta, fx, hold: true };
+    }
     return { steer: delta, fx, hold: true, brake: -a / (mu * peak * g) };
   };
   return { control, curve: c, log, v0 };

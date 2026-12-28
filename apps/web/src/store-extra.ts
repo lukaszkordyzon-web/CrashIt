@@ -86,12 +86,15 @@ export const useUi = create<{
   setOverlay: (o: OverlayKind | null) => void;
   /** Way of working: reconstruction by the solver or a free run of the vehicles (no solver, no impact point). */
   simMode: 'solve' | 'free';
+  /** What the map and the 3D view keep in the middle: a car, the place of the impact, or nothing in particular. */
+  focus: 0 | 1 | 'impact' | null;
   setSimMode: (m: 'solve' | 'free') => void;
   /** Live view of the search: a sample of the simulations being run (newest last). */
   live: LiveRow[];
   pushLive: (rows: LiveRow[]) => void;
   clearLive: () => void;
 }>((set) => ({
+  focus: null,
   ask: null,
   seen: [],
   real: { busy: false, log: [] },

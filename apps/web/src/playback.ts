@@ -137,6 +137,26 @@ export function wheelPaths(v: VehicleParams, o: SimOutcome, i: number): Array<Ar
   );
 }
 
+/** Tyre marks of the skids before the impact (or of the whole run): stretches where an axle slid, per wheel. */
+export function skidMarks(v: VehicleParams, o: SimOutcome, i: number): Array<{ path: Array<{ x: number; y: number }>; times: number[] }> {
+  const pre = o.pre ?? [];
+  const out: Array<{ path: Array<{ x: number; y: number }>; times: number[] }> = [];
+  wheelPositions(v).forEach((w, j) => {
+    let run: (typeof out)[number] | null = null;
+    for (const q of pre) {
+      const s = q.s[i];
+      if ((((s[8] ?? 0) >> (j < 2 ? 0 : 1)) & 1) === 0) {
+        run = null;
+        continue;
+      }
+      if (!run) out.push((run = { path: [], times: [] }));
+      run.path.push(toWorld({ x: s[0], y: s[1], psi: s[2] }, w.a, w.b));
+      run.times.push(q.t);
+    }
+  });
+  return out.filter((r) => r.path.length > 2);
+}
+
 export const toWorld = (p: Pose, lx: number, ly: number) => {
   const c = Math.cos(p.psi);
   const s = Math.sin(p.psi);

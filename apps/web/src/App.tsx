@@ -16,7 +16,9 @@ import { demoCase } from './simple/demo';
 import { CarsHere } from './simple/FreeBoard';
 import { chooseMode, startNew } from './simple/mode';
 import { useUi } from './store-extra';
-import { StoryPanel } from './simple/Story';
+import { PlacePanel, StoryPanel } from './simple/Story';
+import { useAsk } from './simple/story';
+import { useView3D } from './ui-3d/viewState';
 import { SolverPanel } from './solver/SolverPanel';
 import { getActive, hasSolution, PRE_IMPACT_T, replayEnd, useActive, useApp, useStill } from './store';
 import { Telemetry } from './telemetry/Telemetry';
@@ -246,11 +248,44 @@ function Views() {
             </Suspense>
           </SceneGuard>
         )}
+        {mode === 'simple' && view === '2d' && <PlacePanel />}
+        {showTimeline && <FocusBar />}
         {mode === 'simple' && view === '2d' && <ToolDock />}
         {mode === 'simple' && view === '2d' && <CarsHere />}
       </div>
       {showTimeline && <Timeline />}
     </>
+  );
+}
+
+/** What to look at: a car (the view goes along with it) or the place of the impact. */
+function FocusBar() {
+  const focus = useUi((s) => s.focus);
+  const ask = useAsk();
+  const { view, setView } = useStill();
+  const active = useActive();
+  const camera = useView3D((s) => s.camera);
+  if (!active || (view === '2d' && (ask === 'roads' || ask === 'more'))) return null;
+  const hit = active.outcome.status !== 'NO_CONTACT';
+  const seen = view === '3d' && camera !== 'orbit' && camera !== 'top' ? null : focus;
+  const look = (f: 0 | 1 | 'impact') => {
+    if (view === '3d' && camera !== 'orbit' && camera !== 'top') useView3D.getState().setCamera('orbit');
+    useUi.setState({ focus: seen === f ? null : f });
+    if (view !== '3d') setView('2d');
+  };
+  return (
+    <div className="focus-bar" role="group" aria-label="na co patrzeć" data-testid="focus-bar">
+      {([0, 1] as const).map((i) => (
+        <button key={i} className={seen === i ? 'on' : ''} aria-pressed={seen === i} onClick={() => look(i)} title="Widok podąża za tym autem" data-testid={`focus-${i}`}>
+          <i className="sw" style={{ background: VEH_COLORS[i] }} /> Pojazd P{i + 1}
+        </button>
+      ))}
+      {hit && (
+        <button className={seen === 'impact' ? 'on' : ''} aria-pressed={seen === 'impact'} onClick={() => look('impact')} data-testid="focus-impact">
+          Miejsce zderzenia
+        </button>
+      )}
+    </div>
   );
 }
 

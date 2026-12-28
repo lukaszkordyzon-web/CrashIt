@@ -9,7 +9,7 @@ import { EVIDENCE_COLOR, paintOf } from '../colors';
 import { TILE_SOURCES, tilesFor } from '../map/geo';
 import { useBaseSource } from '../map/useTiles';
 import { relief, surroundOffset } from '../simple/surround';
-import { posesAt, replayStart, skidStart, toWorld, wheelPaths } from '../playback';
+import { posesAt, replayStart, skidMarks, skidStart, toWorld, wheelPaths } from '../playback';
 import { caseCurbs, caseVehicleParams, damageSpec, type SimpleCase } from '../simple/case';
 import { hasSolution, PRE_IMPACT_T, useActive, useApp, useStill } from '../store';
 import { useUi } from '../store-extra';
@@ -49,7 +49,8 @@ function Marks({ sc, out }: { sc: Scenario; out: SimOutcome }) {
         const times = Array.from({ length: n + 1 }, (_, k) => t0 * (1 - k / n));
         return { path: times.map((t) => toWorld(posesAt(sc, out, t)[i], w.a, w.b)), times, locked: true };
       }) : [];
-      [...after, ...before].forEach(({ path, times, locked }, j) => {
+      const slid = skidMarks(sc.vehicles[i], out, i).map((m) => ({ ...m, locked: true }));
+      [...after, ...before, ...slid].forEach(({ path, times, locked }, j) => {
         if (path.length < 2) return;
         const pos: number[] = [];
         const uv: number[] = [];
