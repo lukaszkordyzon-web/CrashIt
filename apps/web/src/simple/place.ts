@@ -150,3 +150,12 @@ export function contents(c: SimpleCase): string {
     .filter(Boolean)
     .join(', ');
 }
+
+/** Brings the drawn paths to `to` in the same arrangement. */
+export function pathsTo(c: SimpleCase, to: Vec2) {
+  const pts = c.vehicles.flatMap((v) => v.path ?? []);
+  if (!pts.length) return;
+  const mid = (k: 'x' | 'y') => (Math.min(...pts.map((p) => p[k])) + Math.max(...pts.map((p) => p[k]))) / 2;
+  const d = { x: Math.round(to.x - mid('x')), y: Math.round(to.y - mid('y')) };
+  c.vehicles.forEach((v) => (v.path = v.path?.map((p) => ({ x: p.x + d.x, y: p.y + d.y }))));
+}

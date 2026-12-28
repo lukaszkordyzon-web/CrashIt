@@ -1,38 +1,43 @@
 import { describe, expect, it } from 'vitest';
-import { type Ask, emptyCase } from './case';
+import { emptyCase } from './case';
 import { demoCase } from './demo';
-import { answered, askFor, ASKS, nextAsk } from './story';
+import { runFree } from './freerun';
+import { sampleCars } from './mode';
+import { pathsTo } from './place';
+import { answered, askFor, ASKS, nextBlank, nextOnMap, required } from './story';
 
-describe('the story asks one question at a time', () => {
-  it('leads through an empty case in order', () => {
+describe('the description can be filled in any order', () => {
+  it('points at the nearest missing fact and never at an optional one', () => {
     const c = emptyCase();
-    const seen: Ask[] = [];
     expect(askFor(null, 'place', 'solve', c)).toBe('place');
-    let a: Ask = 'place';
-    const way: Ask[] = [a];
-    while (a !== 'result') {
-      seen.push(a);
-      a = nextAsk(a, c, 'solve', seen);
-      way.push(a);
-      if (way.length > 20) break;
-    }
-    // nothing was answered: every question comes up once, then it returns to the first one skipped
-    expect(way.slice(0, 13)).toEqual(ASKS.solve.slice(0, 13));
-    expect(way[13]).toBe('car0');
+    expect(nextBlank('place', c, 'solve')).toBe('car0');
+    expect(nextBlank('rest0', c, 'solve')).toBe('rest1');
+    const d = demoCase();
+    expect(ASKS.solve.filter((a) => required(a) && !answered(a, d, []))).toEqual([]);
+    expect(nextBlank('place', d, 'solve')).toBeNull();
+    d.vehicles[1].rest = null;
+    // looks on from the present place, then from the beginning
+    expect(nextBlank('damage1', d, 'solve')).toBe('rest1');
   });
-  it('a complete case goes back to the result after one phrase was changed', () => {
-    const c = demoCase();
-    expect(ASKS.solve.filter((a) => !answered(a, c, []))).toEqual(['more', 'result']);
-    expect(nextAsk('car1', c, 'solve', ['more'])).toBe('result');
-    c.vehicles[1].rest = null;
-    expect(nextAsk('damage1', c, 'solve', ['more'])).toBe('rest1');
-    expect(askFor(null, 'crash', 'solve', c)).toBe('rest1');
-  });
-  it('the other way of working asks for paths, not for the impact or damage', () => {
+  it('one click on the map after another: only what a click can place', () => {
     const c = emptyCase();
-    expect(nextAsk('weather', c, 'free', ['place', 'roads'])).toBe('car0');
-    c.vehicles.forEach((v) => (v.modelId = 'vw-golf-7'));
-    expect(nextAsk('car1', c, 'free', ['place'])).toBe('path0');
-    expect(askFor('impact', 'crash', 'free', c)).toBe('path0');
+    expect(nextOnMap('impact', c)).toBe('from0');
+    // a car without a model cannot be placed where it stopped
+    expect(nextOnMap('from1', c)).toBeNull();
+    c.vehicles[1].modelId = 'vw-golf-7';
+    expect(nextOnMap('from1', c)).toBe('rest1');
+  });
+});
+
+describe('the free run has no steps', () => {
+  it('opens with two cars that can be let go at once, and hit each other', () => {
+    const c = emptyCase();
+    sampleCars(c, { x: 100, y: 20 });
+    expect(runFree(c)!.result.contact).toBe(true);
+    expect(c.vehicles[0].path![1]).toEqual({ x: 100, y: 20 });
+    pathsTo(c, { x: 0, y: 0 });
+    const xs = c.vehicles.flatMap((v) => v.path!.map((p) => p.x));
+    expect(Math.min(...xs) + Math.max(...xs)).toBe(0);
+    for (const step of ['place', 'cars', 'crash', 'result'] as const) expect(askFor('impact', step, 'free', c)).toBe('result');
   });
 });

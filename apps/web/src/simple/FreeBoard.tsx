@@ -1,0 +1,189 @@
+import { useEffect, useRef } from 'react';
+import { VEH_COLORS } from '../colors';
+import { Icon } from '../components/icons';
+import { Chips, Fold } from '../components/ui';
+import { useApp, useStill } from '../store';
+import { useUi } from '../store-extra';
+import { caseVehicleParams, SURFACES } from './case';
+import { driveOf, freeMissing, freeSummary, pathCheck, type VehicleDrive } from './freerun';
+import { refreshFreeRun, startFreeRun } from './mode';
+import { pathsTo } from './place';
+import { Conditions, Num, PlaceQuestion, RoadsQuestion } from './Questions';
+import { polyLen } from './roads';
+import { go, useAsk } from './story';
+import { VehiclePicker } from './VehiclePicker';
+
+/**
+ * "What would happen if": no steps. Both cars, their speeds and paths are in reach all the time and the result follows
+ * every change by itself.
+ */
+export function FreeBoard() {
+  const { caseData, freeRun, playing } = useStill();
+  const { pathDraw } = useUi();
+  const ask = useAsk();
+  const missing = freeMissing(caseData);
+
+  // computed anew shortly after the last change (not while a path is being drawn)
+  const failed = useRef<unknown>(null);
+  useEffect(() => {
+    if (freeRun || pathDraw !== null || missing.length || failed.current === caseData) return;
+    const id = setTimeout(() => {
+      if (!refreshFreeRun()) failed.current = caseData;
+    }, 80);
+    return () => clearTimeout(id);
+  }, [caseData, freeRun, pathDraw, missing.length]);
+
+  const letGo = () => {
+    if (ask !== 'result') go('result');
+    if (playing) return useApp.getState().setPlaying(false);
+    startFreeRun();
+    // on a phone the map may be scrolled away
+    document.querySelector('.center')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+  };
+  const lost = (freeRun?.result.logs ?? []).flatMap((l, i) => (l?.lost ? [`P${i + 1} nie utrzymał toru.`] : []));
+  const lines = freeRun ? freeSummary(freeRun.result) : [];
+  return (
+    <>
+      <div className="scroll free-board" data-testid="free-board">
+        <CarCard i={0} />
+        <CarCard i={1} />
+        <Section ask="roads" title="Miejsce i drogi" note={caseData.site.label}>
+          <PlaceQuestion />
+          <RoadsQuestion />
+        </Section>
+        <Section ask="weather" title="Jezdnia i pogoda" note={SURFACES[caseData.surface].label}>
+          <Conditions />
+        </Section>
+        {lines.length > 1 && (
+          <Fold title="Jak auta trzymały się toru" note={lines.slice(1).some((l) => /nie utrzymał|z trudem/.test(l)) ? 'zobacz uwagi' : 'bez uwag'} testId="fold-track">
+            {lines.slice(1).map((l) => (
+              <p key={l}>{l}</p>
+            ))}
+          </Fold>
+        )}
+      </div>
+      <div className="free-foot">
+        <div className={`free-result ${freeRun?.result.contact ? 'hit' : ''}`} aria-live="polite" data-testid={freeRun ? 'free-summary' : undefined}>
+          {missing.length ? `Jeszcze: ${missing.map((m) => m.text).join(', ')}.` : pathDraw !== null ? 'Rysujesz tor. Wynik pojawi się, gdy skończysz.' : lines[0] ? [lines[0], ...lost].join(' ') : 'Liczę…'}
+        </div>
+        <button className="primary big-btn" disabled={!!missing.length || pathDraw !== null} onClick={letGo} data-testid="free-run">
+          {playing ? 'Zatrzymaj' : 'Puść auta'}
+          <Icon name={playing ? 'pause' : 'play'} size={18} />
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** Settings of the place: open while in use, the drawing tools over the map come and go with them. */
+function Section({ ask, title, note, children }: { ask: 'roads' | 'weather'; title: string; note: string; children: React.ReactNode }) {
+  const open = useAsk() === ask;
+  const ref = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (open && window.matchMedia('(min-width: 901px)').matches) ref.current?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+  }, [open]);
+  return (
+    <section className="fold-like" ref={ref}>
+      <button className="fold-head" aria-expanded={open} onClick={() => go(open ? 'result' : ask)} data-testid={`ask-${ask}`}>
+        <span className="fold-title">{title}</span>
+        <span className="fold-note">{note}</span>
+        <i className={`chev ${open ? 'up' : ''}`} />
+      </button>
+      {open && <div className="stack">{children}</div>}
+    </section>
+  );
+}
+
+function CarCard({ i }: { i: 0 | 1 }) {
+  const { caseData, updateCase } = useStill();
+  const { pathDraw, setPathDraw } = useUi();
+  const v = caseData.vehicles[i];
+  const pts = v.path ?? [];
+  const d = driveOf(v, i);
+  const L = polyLen(pts);
+  const s = SURFACES[caseData.surface];
+  const setDrive = (x: Partial<VehicleDrive>) => updateCase((c) => void (c.vehicles[i].drive = { ...driveOf(c.vehicles[i], i), ...x }));
+  const chk = pts.length > 1 ? pathCheck(pts, d.speed / 3.6, s.mu, caseVehicleParams(v), s.peak) : null;
+  const drawing = pathDraw === i;
+  return (
+    <section className="free-car" style={{ borderColor: VEH_COLORS[i] }} data-testid={`drive${i}`}>
+      <div data-testid={`vehicle${i}`}>
+        <VehiclePicker value={v.modelId} color={VEH_COLORS[i]} onPick={(id) => updateCase((c) => void (c.vehicles[i].modelId = id))} />
+      </div>
+      <div className="speed-row">
+        <span className="brief-label">
+          <i className="tag-car" style={{ background: VEH_COLORS[i] }}>
+            P{i + 1}
+          </i>
+        </span>
+        <input type="range" min={0} max={160} step={5} value={Math.min(160, d.speed)} onChange={(e) => setDrive({ speed: Number(e.target.value) })} aria-label={`prędkość auta P${i + 1}`} style={{ accentColor: VEH_COLORS[i] }} />
+        <Num value={d.speed} step={5} min={0} max={250} unit="km/h" testId={`drive-speed${i}`} onChange={(x) => setDrive({ speed: x })} />
+      </div>
+      <div className="speed-row">
+        <span className="brief-label">Hamuje</span>
+        <Chips<'no' | 'abs' | 'locked'>
+          testId={`drive-brake${i}`}
+          value={d.brakeAt === null ? 'no' : d.brake}
+          onChange={(b) => setDrive(b === 'no' ? { brakeAt: null } : { brake: b, brakeAt: d.brakeAt ?? Math.round(Math.max(0, L / 3)) })}
+          options={[
+            ['no', 'nie'],
+            ['abs', 'tak'],
+            ['locked', 'z blokadą kół'],
+          ]}
+        />
+      </div>
+      {d.brakeAt !== null && (
+        <div className="speed-row">
+          <span className="brief-label">od</span>
+          <input type="range" min={0} max={Math.max(1, Math.ceil(L))} step={1} value={d.brakeAt} onChange={(e) => setDrive({ brakeAt: Number(e.target.value) })} aria-label={`auto P${i + 1} hamuje od metra`} style={{ accentColor: VEH_COLORS[i] }} />
+          <Num value={d.brakeAt} step={1} min={0} max={Math.ceil(L)} unit="m toru" testId={`drive-brakeat${i}`} onChange={(x) => setDrive({ brakeAt: x })} />
+        </div>
+      )}
+      <div className="speed-row path">
+        <span className="brief-label">Tor</span>
+        {drawing ? (
+          <>
+            <span className="grow" />
+            <button disabled={!pts.length} onClick={() => updateCase((c) => void c.vehicles[i].path!.pop())} data-testid="path-undo">
+              Cofnij punkt
+            </button>
+            <button className="primary" onClick={() => setPathDraw(null)} data-testid="path-done">
+              Gotowe
+            </button>
+          </>
+        ) : (
+          <>
+            <span className="grow">{pts.length > 1 ? `${L.toFixed(0)} m` : 'brak'}</span>
+            <button
+              onClick={() => {
+                if (pts.length) updateCase((c) => void delete c.vehicles[i].path);
+                setPathDraw(i);
+              }}
+              data-testid={`path-start${i}`}
+            >
+              {pts.length ? 'Rysuj od nowa' : 'Narysuj'}
+            </button>
+          </>
+        )}
+      </div>
+      {chk && (chk.tooTight || chk.runs.length > 0) && (
+        <div className="status status-warning" data-testid={`drive-warn${i}`}>
+          {chk.tooTight ? 'Jeden z łuków jest ciaśniejszy, niż pozwala skręt kół. Auto go nie pokona.' : `Przy ${d.speed} km/h auto nie utrzyma się na łuku (najwyżej ok. ${(chk.vmax * 3.6).toFixed(0)} km/h). To miejsce jest na mapie czerwone.`}
+        </div>
+      )}
+    </section>
+  );
+}
+
+/** Cars left somewhere else: one click brings them to the part of the map on the screen. */
+export function CarsHere() {
+  const { caseData, updateCase } = useStill();
+  const { simMode, mapView: b, mapCenter } = useUi();
+  const pts = caseData.vehicles.flatMap((v) => v.path ?? []);
+  if (simMode !== 'free' || !pts.length || pts.some((p) => p.x > b.x0 && p.x < b.x1 && p.y > b.y0 && p.y < b.y1)) return null;
+  return (
+    <button className="primary cars-here" onClick={() => updateCase((c) => pathsTo(c, mapCenter))} data-testid="cars-here">
+      Postaw auta tutaj
+    </button>
+  );
+}

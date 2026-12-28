@@ -14,6 +14,9 @@ import { ToolDock } from './map/ToolDock';
 import { emptyCase, type SimpleCase } from './simple/case';
 import { demoCase } from './simple/demo';
 import { Welcome } from './simple/Welcome';
+import { CarsHere } from './simple/FreeBoard';
+import { chooseMode } from './simple/mode';
+import { useUi } from './store-extra';
 import { StoryPanel } from './simple/Story';
 import { SolverPanel } from './solver/SolverPanel';
 import { getActive, hasSolution, PRE_IMPACT_T, replayEnd, useActive, useApp, useStill } from './store';
@@ -180,6 +183,7 @@ export function App() {
 /** The example case: opens on the result and computes it. */
 export function openDemo() {
   const st = useApp.getState();
+  chooseMode('solve');
   st.setCase(demoCase());
   st.setStep('result');
   st.setAutoSolve(true);
@@ -216,7 +220,8 @@ function Views() {
   const app = useStill();
   const { view, setView, mode } = app;
   const solved = hasSolution(app);
-  const showTimeline = mode === 'expert' || (solved && app.step === 'result');
+  const free = useUi((s) => s.simMode === 'free');
+  const showTimeline = mode === 'expert' || (solved && app.step === 'result') || free;
   return (
     <>
       <div className="view-head">
@@ -240,6 +245,7 @@ function Views() {
           </SceneGuard>
         )}
         {mode === 'simple' && view === '2d' && <ToolDock />}
+        {mode === 'simple' && view === '2d' && <CarsHere />}
       </div>
       {showTimeline && <Timeline />}
     </>
@@ -249,6 +255,9 @@ function Views() {
 const RATES: Record<number, string> = { 1: '1×', 0.5: '½×', 0.25: '¼×' };
 
 function Timeline() {
+  // without a known impact the clock runs from the start
+  const simple = useStill().mode === 'simple';
+  const free = useUi((s) => s.simMode === 'free') && simple;
   const { time, setTime, playing, setPlaying } = useApp();
   const active = useActive();
   const raf = useRef(0);
@@ -282,7 +291,8 @@ function Timeline() {
     return () => cancelAnimationFrame(raf.current);
   }, [playing, rate]);
 
-  if (!active) return null;
+  // a free run being computed anew keeps its place
+  if (!active) return <div className="timeline" aria-busy="true"><button className="play" disabled aria-label="Odtwórz"><Icon name="play" /></button><span className="muted">…</span></div>;
   const { scenario, outcome } = active;
   const end = replayEnd(outcome);
   const start = replayStart(scenario, outcome);
@@ -310,7 +320,7 @@ function Timeline() {
         {RATES[rate]}
       </button>
       <input type="range" min={start} max={end} step={0.01} value={time} onChange={(e) => setTime(Number(e.target.value))} aria-label="czas" />
-      <span className="time">t = {time.toFixed(2)} s</span>
+      <span className="time">{free ? `${Math.max(0, time - start).toFixed(1).replace('.', ',')} s` : `t = ${time.toFixed(2)} s`}</span>
       {[0, 1].map((i) => (
         <span key={i} className="speed">
           <i className="sw" style={{ background: VEH_COLORS[i] }} /> {(speedAt(scenario, outcome, time, i) * 3.6).toFixed(0)} km/h

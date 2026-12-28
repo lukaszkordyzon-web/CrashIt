@@ -54,7 +54,7 @@ export function Welcome() {
           {(
             [
               ['solve', 'welcome-new', 'Jak szybko jechały?', 'Wiem, gdzie auta stanęły i co jest wgniecione.'],
-              ['free', 'welcome-free', 'Co by się stało, gdyby…?', 'Wybieram tory i prędkości, a program puszcza auta.'],
+              ['free', 'welcome-free', 'Co by się stało, gdyby…?', 'Ustawiam tory i prędkości, a skutek widzę od razu.'],
             ] as const
           ).map(([m, id, title, text]) => (
             <button
@@ -62,8 +62,8 @@ export function Welcome() {
               className="choice"
               onClick={() => {
                 setCase(emptyCase());
+                if (m === 'solve') setStep('place');
                 chooseMode(m);
-                setStep('place');
                 setWelcome(false);
               }}
               data-testid={id}

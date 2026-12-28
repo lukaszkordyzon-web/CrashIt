@@ -5,8 +5,8 @@ import { freeMissing } from './freerun';
 import { missingFor } from './case';
 
 /**
- * The description of an accident as a story: the program asks one plain question at a time and every answer becomes a
- * phrase of the story, which can be clicked to change it. `StepId` stays the stage the map and the saved case know.
+ * The description of an accident as a list of plain facts: any of them can be opened and set in any order; the program
+ * only points at what is still missing. `StepId` stays the stage the map and the saved case know.
  */
 type Mode = 'solve' | 'free';
 
@@ -17,13 +17,13 @@ export const ASKS: Record<Mode, Ask[]> = {
 };
 
 export const stepOfAsk = (a: Ask): StepId =>
-  a === 'result' ? 'result' : a === 'place' || a === 'roads' || a === 'weather' || a === 'goal' ? 'place' : a.startsWith('car') || a.startsWith('damage') ? 'cars' : 'crash';
+  a === 'result' ? 'result' : a === 'place' || a === 'roads' || a === 'weather' ? 'place' : a.startsWith('car') || a.startsWith('damage') ? 'cars' : 'crash';
 
 /** Vehicle a question is about. */
 export const carOfAsk = (a: Ask): 0 | 1 | null => (/[01]$/.test(a) ? (Number(a.at(-1)) as 0 | 1) : null);
 
 /** Questions without which nothing can be computed. */
-const required = (a: Ask) => !['goal', 'place', 'roads', 'weather', 'more', 'result'].includes(a);
+export const required = (a: Ask) => !['place', 'roads', 'weather', 'more', 'result'].includes(a);
 
 /** Is the question settled? The optional ones are once they were seen (or the case was described further before). */
 export function answered(a: Ask, c: SimpleCase, seen: readonly Ask[]): boolean {
@@ -35,17 +35,24 @@ export function answered(a: Ask, c: SimpleCase, seen: readonly Ask[]): boolean {
   return a !== 'more' && begun;
 }
 
-/** Where to go after the question `cur`: on to the next open one, then to those skipped before, at last to the result. */
-export function nextAsk(cur: Ask, c: SimpleCase, mode: Mode, seen: readonly Ask[]): Ask {
+/** The nearest thing still missing, looking on from `cur` and then from the beginning. */
+export function nextBlank(cur: Ask, c: SimpleCase, mode: Mode): Ask | null {
   const list = ASKS[mode];
   const i = list.indexOf(cur);
-  const open = (a: Ask) => a !== cur && a !== 'result' && !answered(a, c, seen);
-  return list.slice(i + 1).find(open) ?? list.slice(0, Math.max(0, i)).find((a) => required(a) && open(a)) ?? 'result';
+  return [...list.slice(i + 1), ...list.slice(0, Math.max(0, i))].find((a) => required(a) && !answered(a, c, [])) ?? null;
 }
 
-/** The question on the screen: the chosen one, or (after opening a case) the first open one of the stage. */
+/** After a thing was placed on the map: the next one that a click on the map can place. */
+export function nextOnMap(cur: Ask, c: SimpleCase): Ask | null {
+  const list: Ask[] = ['impact', 'from0', 'from1', 'rest0', 'rest1'];
+  return list.slice(list.indexOf(cur) + 1).find((a) => !answered(a, c, []) && (!a.startsWith('rest') || c.vehicles[carOfAsk(a)!].modelId)) ?? null;
+}
+
+/** What is open for editing: the chosen thing, or (after opening a case) the first open one of the stage. */
 export function askFor(ask: Ask | null, step: StepId, mode: Mode, c: SimpleCase): Ask {
-  if (ask && stepOfAsk(ask) === step && (ask === 'goal' || ASKS[mode].includes(ask))) return ask;
+  // the free run has no stages: everything lies on one board
+  if (mode === 'free') return ask && ['roads', 'weather'].includes(ask) ? ask : 'result';
+  if (ask && stepOfAsk(ask) === step) return ask;
   const here = ASKS[mode].filter((a) => stepOfAsk(a) === step);
   return here.find((a) => !answered(a, c, [])) ?? here[0];
 }
@@ -65,5 +72,8 @@ export function go(a: Ask): void {
   const from = askFor(u.ask, app.step, u.simMode, app.caseData);
   const car = carOfAsk(a);
   useUi.setState({ ask: a, seen: [...new Set([...u.seen, from])], ...(car !== null ? { car } : {}), ...(a === 'roads' ? {} : { selRoad: null }) });
-  app.setStep(stepOfAsk(a));
+  if (u.simMode === 'free') {
+    if (a === 'roads') app.setView('2d');
+    if (app.step !== 'result') app.setStep('result');
+  } else app.setStep(stepOfAsk(a));
 }

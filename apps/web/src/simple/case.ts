@@ -396,7 +396,7 @@ export const emptyCase = (): SimpleCase => ({
 export type StepId = 'place' | 'cars' | 'crash' | 'result';
 
 /** Questions of the story (see story.ts); a digit at the end: the vehicle. */
-export type Ask = 'goal' | 'place' | 'roads' | 'weather' | 'car0' | 'car1' | 'impact' | 'from0' | 'from1' | 'rest0' | 'rest1' | 'damage0' | 'damage1' | 'path0' | 'path1' | 'more' | 'result';
+export type Ask = 'place' | 'roads' | 'weather' | 'car0' | 'car1' | 'impact' | 'from0' | 'from1' | 'rest0' | 'rest1' | 'damage0' | 'damage1' | 'path0' | 'path1' | 'more' | 'result';
 
 export interface Missing {
   step: StepId;

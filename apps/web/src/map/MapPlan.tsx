@@ -6,7 +6,7 @@ import { driveOf, pathCheck } from '../simple/freerun';
 import { caseRoadGeometry, caseVehicleParams, CONTACT_EFFECT, SURFACES, damageSpec, layoutPreview, REST_ATTITUDE, SKID_KINDS, vehicleName } from '../simple/case';
 import { type Corner, makeRoad, onStrip, polyLen, rebuildRoad, ROAD_KINDS } from '../simple/roads';
 import { FAR } from '../simple/place';
-import { carOfAsk, useAsk } from '../simple/story';
+import { answered, carOfAsk, go, nextOnMap, useAsk } from '../simple/story';
 import { RoadLayer } from './RoadLayer';
 import { hasSolution, useActive, useApp } from '../store';
 import { useUi } from '../store-extra';
@@ -78,7 +78,7 @@ export function MapPlan() {
   /** The question is answered by a click on the map. */
   const askCar = carOfAsk(ask);
   const tap = simple && !free && !drawing && (ask === 'impact' ? 'impact' : ask.startsWith('from') && caseData.impact ? 'from' : ask.startsWith('rest') && caseData.vehicles[askCar!].modelId ? 'rest' : null);
-  const pathEdit = simple && !drawing && !app.playing && (step === 'crash' || (free && step === 'result'));
+  const pathEdit = simple && !drawing && !app.playing && (step === 'crash' || free);
   /** Path point picked for removal. */
   const [pick, setPick] = useState<{ i: number; k: number } | null>(null);
   const [fitNo, setFitNo] = useState(0);
@@ -556,6 +556,7 @@ export function MapPlan() {
       const m = mouse(e);
       const q = { x: Math.round(m.x * 20) / 20, y: Math.round(m.y * 20) / 20 };
       const P = caseData.impact;
+      const blank = !answered(ask, caseData, []);
       if (tap === 'impact') app.updateCase((c) => void (c.impact = q));
       else if (tap === 'from') {
         if (Math.hypot(P!.x - q.x, P!.y - q.y) < 1) return;
@@ -570,6 +571,9 @@ export function MapPlan() {
           const v = c.vehicles[askCar!];
           v.rest = { ...q, psi: v.rest?.psi ?? v.heading ?? 0 };
         });
+      // the first click fills in, and the map goes on to the next thing to mark
+      const on = blank && nextOnMap(ask, useApp.getState().caseData);
+      if (on) go(on);
     }
   };
   const onWheel = (e: React.WheelEvent) => {
@@ -1002,9 +1006,11 @@ export function MapPlan() {
                 />
               </g>
             )}
-            <circle cx={sx(out.contactPoint.x)} cy={sy(out.contactPoint.y)} r={5} fill="#ffd54a" stroke="#000">
-              <title>Obliczony punkt zderzenia</title>
-            </circle>
+            {app.freeRun?.result.contact !== false && (
+              <circle cx={sx(out.contactPoint.x)} cy={sy(out.contactPoint.y)} r={5} fill="#ffd54a" stroke="#000">
+                <title>Obliczony punkt zderzenia</title>
+              </circle>
+            )}
           </>
         )}
       </svg>

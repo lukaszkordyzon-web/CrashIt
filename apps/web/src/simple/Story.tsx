@@ -6,13 +6,13 @@ import { clearTools } from '../map/ToolDock';
 import { useApp, useStill } from '../store';
 import { useUi } from '../store-extra';
 import { BRAKING, type Ask, FACE_LABEL, LIGHT, SEVERITY, type SimpleCase, SKY, SURFACES, vehicleName } from './case';
-import { freeSummary } from './freerun';
-import { chooseMode, missingIn, startFreeRun } from './mode';
+import { FreeBoard } from './FreeBoard';
+import { chooseMode, missingIn } from './mode';
 import { areaOf } from './place';
-import { CarQuestion, Conditions, DamageQuestion, headingWord, MoreQuestion, NeedCar, PathHint, PlaceQuestion, ResultQuestion, RoadsQuestion } from './Questions';
+import { CarQuestion, Conditions, DamageQuestion, headingWord, MoreQuestion, NeedCar, PathHint, PlaceQuestion, RoadsQuestion, SolvePanel } from './Questions';
 import { loadPlace } from './RealPlace';
 import { polyLen } from './roads';
-import { answered, ASKS, carOfAsk, go, nextAsk, useAsk } from './story';
+import { answered, carOfAsk, go, nextBlank, useAsk } from './story';
 
 const kmh = (v: number) => `${Math.round(v * 3.6)} km/h`;
 
@@ -24,14 +24,14 @@ function Word({ ask, blank, children, car }: { ask: Ask; blank: string; children
   const ref = useRef<HTMLButtonElement>(null);
   // the phrase being filled in stays in sight
   useEffect(() => {
-    const [b, box] = [ref.current, ref.current?.closest('.brief')];
+    const [b, box] = [ref.current, ref.current?.closest('.scroll')];
     if (cur !== ask || !b || !box) return;
     const [r, q] = [b.getBoundingClientRect(), box.getBoundingClientRect()];
     if (r.bottom > q.bottom - 12) box.scrollTop += r.bottom - q.bottom + 16;
     else if (r.top < q.top + 12) box.scrollTop -= q.top - r.top + 16;
   }, [cur, ask]);
   return (
-    <button ref={ref} className={`word ${children ? '' : 'blank'} ${cur === ask ? 'on' : ''}`} aria-current={cur === ask ? 'step' : undefined} onClick={() => go(ask)} data-testid={`ask-${ask}`}>
+    <button ref={ref} className={`word ${children ? '' : 'blank'} ${cur === ask ? 'on' : ''}`} aria-expanded={cur === ask} onClick={() => go(cur === ask ? 'result' : ask)} data-testid={`ask-${ask}`}>
       {car !== undefined && <i className="tag-car" style={{ background: VEH_COLORS[car] }}>P{car + 1}</i>}
       {children || blank}
     </button>
@@ -64,166 +64,117 @@ function moreText(c: SimpleCase): string {
   return out.join(', ');
 }
 
-function Story() {
-  const { caseData: c, caseValues, solver, freeRun } = useStill();
-  const { simMode: mode, seen } = useUi();
-  const free = mode === 'free';
+/** Which way round the program works; can be changed at any time. */
+function ModeTabs() {
+  const mode = useUi((s) => s.simMode);
+  return (
+    <div className="tabs mode-tabs" data-testid="sim-mode">
+      {(
+        [
+          ['solve', 'Jak szybko jechały?', 'Znasz skutki, program odtworzy prędkości'],
+          ['free', 'Co by się stało?', 'Wybierasz tory i prędkości, program pokaże skutek'],
+        ] as const
+      ).map(([m, label, title]) => (
+        <button key={m} className={`tab ${mode === m ? 'active' : ''}`} aria-pressed={mode === m} title={title} onClick={() => mode !== m && chooseMode(m)} data-testid={`goal-${m}`}>
+          {label}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** The facts as a table; the opened one is edited right under its row. */
+function Brief() {
+  const { caseData: c, caseValues, solver } = useStill();
+  const { seen } = useUi();
   const cur = useAsk();
   const known = (a: Ask) => answered(a, c, seen);
   const n = c.roads?.length ?? 0;
   const w = c.weather;
-  const all = ASKS[mode].filter((a) => a !== 'result' && a !== 'more');
-  const done = all.filter(known).length;
-  const solved = !free && caseValues && !solver.running;
+  const solved = caseValues && !solver.running;
   // the same numbers as on the result cards: the median with the likely range, before that the best fit
   const speed = (k: 'v1' | 'v2') => {
     const m = solver.stale ? undefined : solver.posterior?.marginals.find((x) => x.key === k);
     return `P${k[1]} ${m ? `${Math.round(m.q50 * 3.6)} km/h (${Math.round(m.q05 * 3.6)}–${Math.round(m.q95 * 3.6)})` : kmh(caseValues![k])}`;
   };
-  /** One line of the comparison of the two vehicles. */
-  const both = (label: string, cell: (i: 0 | 1) => ReactNode) => (
-    <div className="brief-row">
-      <span className="brief-label">{label}</span>
-      {cell(0)}
-      {cell(1)}
-    </div>
+  /** The editor of the opened fact, under the row it belongs to. */
+  const edit = (...asks: Ask[]) => asks.includes(cur) && <Editor ask={cur} />;
+  const row = (label: string, a: Ask, blank: string, value: ReactNode) => (
+    <>
+      <div className="brief-row wide">
+        <span className="brief-label">{label}</span>
+        <Word ask={a} blank={blank}>
+          {value}
+        </Word>
+      </div>
+      {edit(a)}
+    </>
   );
-  const more = moreText(c);
+  /** One line of the comparison of the two vehicles. */
+  const both = (label: string, kind: 'car' | 'from' | 'rest' | 'damage', blank: string, value: (i: 0 | 1) => ReactNode) => (
+    <>
+      <div className="brief-row">
+        <span className="brief-label">{label}</span>
+        {([0, 1] as const).map((i) => (
+          <Word key={i} ask={`${kind}${i}`} blank={blank} car={kind === 'car' ? i : undefined}>
+            {value(i)}
+          </Word>
+        ))}
+      </div>
+      {edit(`${kind}0`, `${kind}1`)}
+    </>
+  );
   return (
     <section className="brief" data-testid="story" aria-label="opis zdarzenia">
-      <div className="brief-top">
-        <Word ask="goal" blank="">
-          {free ? 'Co by się stało, gdyby…?' : 'Jak szybko jechały?'}
-        </Word>
-        <span className="brief-count" role="progressbar" aria-valuemin={0} aria-valuemax={all.length} aria-valuenow={done}>
-          {done < all.length ? `${done} z ${all.length}` : 'opis gotowy'}
-          <span className="story-bar">
-            <i style={{ width: `${(100 * done) / all.length}%` }} />
-          </span>
-        </span>
-      </div>
-      <div className="brief-row wide">
-        <span className="brief-label">Miejsce</span>
-        <Word ask="place" blank="gdzie to było?">
-          {known('place') && (c.site.label || 'wskazane na mapie')}
-        </Word>
-      </div>
+      {row('Miejsce', 'place', 'gdzie to było?', known('place') && (c.site.label || 'wskazane na mapie'))}
       <div className="brief-row">
         <span className="brief-label">Droga</span>
         <Word ask="roads" blank="jakie ulice?">
-          {(n > 0 || known('roads')) && (n ? 'plan gotowy' : 'bez planu')}
+          {n ? 'plan gotowy' : 'bez planu'}
         </Word>
         <Word ask="weather" blank="jaka jezdnia?">
-          {known('weather') && `${SURFACES[c.surface].label}${w && w.sky !== 'clear' ? `, ${SKY[w.sky].label}` : ''}${w && w.light !== 'day' ? `, ${LIGHT[w.light]}` : ''}`}
+          {`${SURFACES[c.surface].label}${w && w.sky !== 'clear' ? `, ${SKY[w.sky].label}` : ''}${w && w.light !== 'day' ? `, ${LIGHT[w.light]}` : ''}`}
         </Word>
       </div>
-      {!free && (
-        <div className="brief-row wide">
-          <span className="brief-label">Zderzenie</span>
-          <Word ask="impact" blank="w którym punkcie?">
-            {c.impact && 'zaznaczone na mapie'}
-          </Word>
-        </div>
-      )}
+      {edit('roads', 'weather')}
+      {row('Zderzenie', 'impact', 'w którym punkcie?', c.impact && 'zaznaczone na mapie')}
       <div className="brief-cars">
-        {both('Auto', (i) => (
-          <Word ask={`car${i}`} blank="jaki model?" car={i}>
-            {c.vehicles[i].modelId && vehicleName(c.vehicles[i], i)}
-          </Word>
-        ))}
-        {free
-          ? both('Tor', (i) => (
-              <Word ask={`path${i}`} blank="którędy?">
-                {known(`path${i}`) && `${polyLen(c.vehicles[i].path!).toFixed(0)} m`}
-              </Word>
-            ))
-          : (
-              <>
-                {both('Jechało', (i) => (
-                  <Word ask={`from${i}`} blank="w którą stronę?">
-                    {c.vehicles[i].stationary ? c.vehicles[i].heading !== null && 'stało' : c.vehicles[i].heading !== null && headingWord(c.vehicles[i].heading!)}
-                  </Word>
-                ))}
-                {both('Stanęło', (i) => {
-                  const r = c.vehicles[i].rest;
-                  return (
-                    <Word ask={`rest${i}`} blank="gdzie?">
-                      {r && (c.impact ? `${Math.hypot(r.x - c.impact.x, r.y - c.impact.y).toFixed(0)} m dalej` : 'zaznaczone')}
-                    </Word>
-                  );
-                })}
-                {both('Wgniecione', (i) => (
-                  <Word ask={`damage${i}`} blank="co?">
-                    {damageText(c, i)}
-                  </Word>
-                ))}
-              </>
-            )}
+        {both('Auto', 'car', 'jaki model?', (i) => c.vehicles[i].modelId && vehicleName(c.vehicles[i], i))}
+        {both('Jechało', 'from', 'w którą stronę?', (i) => c.vehicles[i].heading !== null && (c.vehicles[i].stationary ? 'stało' : headingWord(c.vehicles[i].heading!)))}
+        {both('Stanęło', 'rest', 'gdzie?', (i) => {
+          const r = c.vehicles[i].rest;
+          return r && (c.impact ? `${Math.hypot(r.x - c.impact.x, r.y - c.impact.y).toFixed(0)} m dalej` : 'zaznaczone');
+        })}
+        {both('Wgniecione', 'damage', 'co?', (i) => damageText(c, i))}
       </div>
-      {!free && (
-        <div className="brief-row wide">
-          <span className="brief-label">Założenia</span>
-          <Word ask="more" blank="wiesz coś jeszcze?">
-            {more || (known('more') && 'brak')}
-          </Word>
-        </div>
-      )}
-      {cur !== 'result' && (
-        <div className="brief-row wide">
-          <span className="brief-label">Wynik</span>
-          <Word ask="result" blank={free ? 'puść auta' : 'do obliczenia'}>
-            {free ? freeRun && freeSummary(freeRun.result)[0].replace(/\.$/, '') : solved && `${speed('v1')}, ${speed('v2')}${solver.stale ? ' (opis się zmienił, przelicz)' : ''}`}
-          </Word>
-        </div>
-      )}
+      {row('Założenia', 'more', 'wiesz coś jeszcze?', moreText(c) || 'brak')}
+      <div className="brief-row wide">
+        <span className="brief-label">Wynik</span>
+        <Word ask="result" blank="do obliczenia">
+          {solved && `${speed('v1')}, ${speed('v2')}${solver.stale ? ' (opis się zmienił, przelicz)' : ''}`}
+        </Word>
+      </div>
     </section>
   );
 }
 
 /* --------------------------------- questions --------------------------------- */
 
-const TEXT: Record<string, { title: string; lead?: string }> = {
-  goal: { title: 'Czego chcesz się dowiedzieć?' },
-  place: { title: 'Gdzie to było?', lead: 'Wpisz adres albo przesuń mapę tak, żeby było widać miejsce wypadku.' },
-  roads: { title: 'Czy plan się zgadza?', lead: 'Porównaj ulice z tym, co wiesz o miejscu. Kliknij drogę, żeby ją zmienić.' },
-  weather: { title: 'Jaka była pogoda i jezdnia?', lead: 'Od tego zależy, jak daleko auta się ślizgały.' },
-  car0: { title: 'Jakie było pierwsze auto?' },
-  car1: { title: 'Jakie było drugie auto?' },
-  impact: { title: 'Gdzie auta się zderzyły?', lead: 'Kliknij to miejsce na mapie. Kolejne kliknięcie je przesunie.' },
-  from0: { title: 'Skąd nadjechało auto P1?', lead: 'Kliknij na mapie drogę, którą przyjechało.' },
-  from1: { title: 'Skąd nadjechało auto P2?', lead: 'Kliknij na mapie drogę, którą przyjechało.' },
-  rest0: { title: 'Gdzie stanęło auto P1?', lead: 'Kliknij na mapie miejsce, w którym zatrzymało się po zderzeniu.' },
-  rest1: { title: 'Gdzie stanęło auto P2?', lead: 'Kliknij na mapie miejsce, w którym zatrzymało się po zderzeniu.' },
-  damage0: { title: 'Co jest wgniecione w aucie P1?', lead: 'Kliknij uszkodzone miejsca na rysunku auta.' },
-  damage1: { title: 'Co jest wgniecione w aucie P2?', lead: 'Kliknij uszkodzone miejsca na rysunku auta.' },
-  path0: { title: 'Którędy jechało auto P1?', lead: 'Klikaj na mapie kolejne punkty, od miejsca startu. Program sam sprawdzi, czy auta się spotkają.' },
-  path1: { title: 'Którędy jechało auto P2?', lead: 'Klikaj na mapie kolejne punkty, od miejsca startu. Program sam sprawdzi, czy auta się spotkają.' },
-  more: { title: 'Wiesz coś jeszcze?', lead: 'Nic tu nie jest wymagane, ale każda pewna informacja zawęża wynik. Dopóki tego nie zmienisz, program zakłada, że obaj kierowcy hamowali przed zderzeniem.' },
-  result: { title: 'Jak do tego doszło?' },
-  resultFree: { title: 'Jak szybko jechały?', lead: 'Ustaw prędkości i puść auta.' },
+const LEAD: Partial<Record<Ask, string>> = {
+  place: 'Wpisz adres albo przesuń mapę tak, żeby było widać miejsce wypadku.',
+  roads: 'Porównaj ulice z tym, co wiesz o miejscu. Kliknij drogę na mapie, żeby ją zmienić.',
+  impact: 'Kliknij na mapie miejsce zderzenia. Kolejne kliknięcie je przesunie.',
+  from0: 'Kliknij na mapie drogę, którą przyjechało auto P1.',
+  from1: 'Kliknij na mapie drogę, którą przyjechało auto P2.',
+  rest0: 'Kliknij na mapie miejsce, w którym auto P1 zatrzymało się po zderzeniu.',
+  rest1: 'Kliknij na mapie miejsce, w którym auto P2 zatrzymało się po zderzeniu.',
+  damage0: 'Kliknij uszkodzone miejsca auta P1.',
+  damage1: 'Kliknij uszkodzone miejsca auta P2.',
+  more: 'Nic tu nie jest wymagane, ale każda pewna informacja zawęża wynik. Dopóki tego nie zmienisz, program zakłada, że obaj kierowcy hamowali przed zderzeniem.',
 };
 
-/** Short names for the button that leads on. */
-const NEXT: Partial<Record<Ask, string>> = { roads: 'plan miejsca', weather: 'pogoda', car0: 'pierwsze auto', car1: 'drugie auto', impact: 'miejsce zderzenia', from0: 'skąd jechało P1', from1: 'skąd jechało P2', rest0: 'gdzie stanęło P1', rest1: 'gdzie stanęło P2', damage0: 'uszkodzenia P1', damage1: 'uszkodzenia P2', path0: 'tor P1', path1: 'tor P2', more: 'co jeszcze wiadomo' };
-
-function GoalQuestion() {
-  const mode = useUi((s) => s.simMode);
-  return (
-    <div className="stack" data-testid="sim-mode">
-      {(
-        [
-          ['solve', 'Jak szybko jechały?', 'Wiem, gdzie auta stanęły i co jest w nich wgniecione. Program odtworzy prędkości i przebieg.'],
-          ['free', 'Co by się stało, gdyby…?', 'Znam tory jazdy i prędkości albo chcę je wypróbować. Program puści auta i pokaże skutek.'],
-        ] as const
-      ).map(([m, title, text]) => (
-        <button key={m} className={`choice ${mode === m ? 'on' : ''}`} aria-pressed={mode === m} onClick={() => mode !== m && chooseMode(m)} data-testid={`goal-${m}`}>
-          <b>{title}</b>
-          <span>{text}</span>
-        </button>
-      ))}
-    </div>
-  );
-}
+/** Names for the button that points at what is missing. */
+const NAME: Partial<Record<Ask, string>> = { car0: 'model auta P1', car1: 'model auta P2', impact: 'miejsce zderzenia', from0: 'skąd jechało P1', from1: 'skąd jechało P2', rest0: 'gdzie stanęło P1', rest1: 'gdzie stanęło P2', damage0: 'uszkodzenia P1', damage1: 'uszkodzenia P2' };
 
 /** "I do not know": says honestly what that means and offers the other way. */
 function Unknown({ what }: { what: string }) {
@@ -240,7 +191,6 @@ function Unknown({ what }: { what: string }) {
       <button
         onClick={() => {
           chooseMode('free');
-          go('path0');
         }}
       >
         Puszczę auta z wybranymi prędkościami
@@ -298,14 +248,6 @@ function PathTools({ i }: { i: 0 | 1 }) {
       </div>
     </div>
   );
-}
-
-function PathQuestion({ i }: { i: 0 | 1 }) {
-  // the answer is a drawing: the pen is ready at once
-  useEffect(() => {
-    if ((useApp.getState().caseData.vehicles[i].path?.length ?? 0) < 2) useUi.getState().setPathDraw(i);
-  }, [i]);
-  return <PathTools i={i} />;
 }
 
 function FromQuestion({ i }: { i: 0 | 1 }) {
@@ -381,102 +323,109 @@ function ImpactQuestion() {
   );
 }
 
-function Body({ ask }: { ask: Ask }) {
+function Editor({ ask }: { ask: Ask }) {
   const { caseData } = useStill();
+  const area = areaOf(useUi((u) => u.mapView));
   const i = carOfAsk(ask) ?? 0;
-  if (ask === 'goal') return <GoalQuestion />;
-  if (ask === 'place') return <PlaceQuestion />;
-  if (ask === 'roads') return <RoadsQuestion />;
-  if (ask === 'weather') return <Conditions />;
-  if (ask === 'impact') return <ImpactQuestion />;
-  if (ask === 'more') return <MoreQuestion />;
-  if (ask === 'result') return <ResultQuestion />;
-  if (ask.startsWith('car')) return <CarQuestion i={i} />;
-  if (ask.startsWith('from')) return <FromQuestion i={i} />;
-  if (ask.startsWith('rest')) return <RestQuestion i={i} />;
-  if (ask.startsWith('path')) return <PathQuestion i={i} />;
+  const body = () => {
+    if (ask === 'place')
+      return (
+        <>
+          <PlaceQuestion />
+          {!caseData.surround && !caseData.roads?.length && (
+            <button
+              className="primary"
+              disabled={area.tooBig}
+              onClick={() => {
+                void loadPlace();
+                go('roads');
+              }}
+              data-testid="load-place"
+            >
+              {area.tooBig ? 'Przybliż mapę, żeby wczytać ulice' : 'Wczytaj ulice z tego miejsca'}
+            </button>
+          )}
+        </>
+      );
+    if (ask === 'roads') return <RoadsQuestion />;
+    if (ask === 'weather') return <Conditions />;
+    if (ask === 'impact') return <ImpactQuestion />;
+    if (ask === 'more') return <MoreQuestion />;
+    if (ask.startsWith('car')) return <CarQuestion i={i} />;
+    if (ask.startsWith('from')) return <FromQuestion i={i} />;
+    if (ask.startsWith('rest')) return <RestQuestion i={i} />;
+    return (
+      <>
+        <DamageQuestion i={i} />
+        {caseData.vehicles[i].modelId && !caseData.vehicles[i].damage?.zones.length && <Unknown what="Uszkodzenia mówią, z jaką siłą auta w siebie uderzyły." />}
+      </>
+    );
+  };
+  return (
+    <div className="brief-edit stack" key={ask} data-testid={`q-${ask}`}>
+      {LEAD[ask] && <p className="lead">{LEAD[ask]}</p>}
+      {body()}
+    </div>
+  );
+}
+
+/** The reconstruction: the facts, all of them open to change, and the result under them. */
+function SolveBoard() {
+  const ask = useAsk();
+  const { caseData, caseValues, solver, setAutoSolve } = useStill();
+  // a half-finished drawing belongs to its fact
+  useEffect(() => clearTools, [ask]);
+  const left = missingIn(caseData, 'solve').length;
+  const blank = nextBlank(ask, caseData, 'solve');
+  const fresh = !!caseValues && !solver.stale;
   return (
     <>
-      <DamageQuestion i={i} />
-      {caseData.vehicles[i].modelId && !caseData.vehicles[i].damage?.zones.length && <Unknown what="Uszkodzenia mówią, z jaką siłą auta w siebie uderzyły." />}
+      <div className="scroll solve-board">
+        <Brief />
+        {ask === 'result' && !left && (
+          <div className="result-pane">
+            <SolvePanel />
+          </div>
+        )}
+      </div>
+      {left > 0 ? (
+        <div className="wizard-nav">
+          <button className="grow" disabled={!blank} onClick={() => blank && go(blank)} data-testid="next">
+            <b>Uzupełnij: {NAME[blank ?? ask]}</b>
+            <span>{left === 1 ? 'to ostatnie' : `brakuje ${left}`}</span>
+          </button>
+        </div>
+      ) : (
+        ask !== 'result' && (
+          <div className="wizard-nav">
+            <button
+              className="primary grow"
+              onClick={() => {
+                go('result');
+                if (!fresh) setAutoSolve(true);
+              }}
+              data-testid="next"
+            >
+              {fresh ? 'Pokaż wynik' : 'Oblicz prędkości'}
+              <Icon name="arrow" size={18} />
+            </button>
+          </div>
+        )
+      )}
     </>
   );
 }
 
-/** The panel: the story so far and the one question asked now. */
 export function StoryPanel() {
-  const ask = useAsk();
-  const { caseData, caseValues, solver, freeRun, setAutoSolve } = useStill();
-  const [busy, setBusy] = useState(false);
-  const { simMode: mode, seen } = useUi();
-  const area = areaOf(useUi((u) => u.mapView));
-  const free = mode === 'free';
-  // a half-finished drawing belongs to its question
-  useEffect(() => clearTools, [ask]);
-
-  const list = ASKS[mode];
-  const at = list.indexOf(ask);
-  const text = TEXT[ask === 'result' && free ? 'resultFree' : ask];
-  const after = ask === 'goal' ? list.find((a) => !answered(a, caseData, seen)) ?? 'result' : nextAsk(ask, caseData, mode, seen);
-  const ready = ask === 'goal' || answered(ask, caseData, [...seen, ask]);
-  const load = ask === 'place' && !caseData.surround && !caseData.roads?.length;
-  const complete = !missingIn(caseData, mode).length;
-  const fresh = !!caseValues && !solver.stale;
-  const compute = after === 'result' && complete && !free && !fresh;
-  const release = () => {
-    setBusy(true);
-    // let the button show that before the (blocking) computation
-    setTimeout(() => {
-      try {
-        startFreeRun();
-      } finally {
-        setBusy(false);
-      }
-    }, 30);
-  };
-  const label = load ? 'To tutaj, wczytaj ulice' : after === 'result' ? (free ? 'Dalej: prędkości' : compute ? 'Oblicz przebieg' : complete ? 'Do wyniku' : 'Dalej') : `Dalej${NEXT[after] ? `: ${NEXT[after]}` : ''}`;
-  const next = () => {
-    if (load) void loadPlace();
-    go(after);
-    if (compute) setAutoSolve(true);
-  };
+  const mode = useUi((s) => s.simMode);
+  // a case opened from the browser's memory may stand at another stage
+  useEffect(() => {
+    if (mode === 'free' && useApp.getState().step !== 'result') useApp.getState().setStep('result');
+  }, [mode]);
   return (
     <div className="wizard">
-      <Story />
-      <div className="scroll wizard-body" key={ask} data-testid={`q-${ask}`}>
-        <h2>{text.title}</h2>
-        {text.lead && <p className="lead">{text.lead}</p>}
-        <Body ask={ask} />
-      </div>
-      {ask === 'result' && free && complete && (
-        <div className="wizard-nav">
-          <button className="quiet" onClick={() => go(list[at - 1])}>
-            Wstecz
-          </button>
-          <button className="primary grow" onClick={release} disabled={busy} data-testid="free-run">
-            {busy ? 'Liczę…' : freeRun ? 'Puść auta jeszcze raz' : 'Puść auta'}
-            <Icon name="play" size={18} />
-          </button>
-        </div>
-      )}
-      {ask !== 'result' && (
-        <div className="wizard-nav">
-          {at > 0 && (
-            <button className="quiet" onClick={() => go(list[at - 1])}>
-              Wstecz
-            </button>
-          )}
-          {load && (
-            <button className="quiet" onClick={() => go(after)} title="Ulice narysujesz ręcznie" data-testid="skip-load">
-              Bez wczytywania
-            </button>
-          )}
-          <button className="primary grow" disabled={!ready || (load && area.tooBig)} onClick={next} data-testid="next">
-            {load && area.tooBig ? 'Przybliż mapę' : label}
-            <Icon name="arrow" size={18} />
-          </button>
-        </div>
-      )}
+      <ModeTabs />
+      {mode === 'free' ? <FreeBoard /> : <SolveBoard />}
     </div>
   );
 }

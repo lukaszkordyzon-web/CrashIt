@@ -49,10 +49,10 @@ import {
   ZONE_LABELS,
 } from './case';
 import { DamageDiagram, setMainFace } from './DamageDiagram';
-import { drivePath, driveOf, freeMissing, freeSummary, pathCheck, type VehicleDrive } from './freerun';
+import { drivePath, pathCheck } from './freerun';
 import { go } from './story';
 import { SolveChoice } from './SolveChoice';
-import { bringFar, contents, coordLabel, dropFar, farThings, moveTo } from './place';
+import { bringFar, contents, coordLabel, dropFar, farThings, moveTo, pathsTo } from './place';
 import { placeAtView, RealPlace } from './RealPlace';
 import { Report } from './Report';
 import { VehiclePicker } from './VehiclePicker';
@@ -85,7 +85,11 @@ export function PlaceQuestion() {
     // the map opens on the address, about 200 m across
     const k = (v.k * Math.min(v.x1 - v.x0, v.y1 - v.y0)) / 200;
     useUi.setState({ nextView: { cx: 0, cy: 0, k } });
-    updateCase((c) => void moveTo(c, { lat, lon }, label));
+    updateCase((c) => {
+      moveTo(c, { lat, lon }, label);
+      // with nothing but the cars on the plan, they come along
+      if (useUi.getState().simMode === 'free' && !c.roads?.length && !c.surround && !c.obstacles?.length && !c.curbs?.length) pathsTo(c, { x: 0, y: 0 });
+    });
   };
   /** Everything goes except the place on the screen. */
   const clear = () => {
@@ -176,16 +180,16 @@ export function RoadsQuestion() {
     <div className="stack">
       {!n.roads && !busy && (
         <div className="hint-box">
-          Na planie nie ma jeszcze ulic. <b>Narysuj je</b> narzędziami pod mapą, np. „Skrzyżowanie”, albo przejdź dalej: obliczenia działają też bez nich.
+          Na planie nie ma jeszcze ulic. Wczytaj je z mapy albo <b>narysuj</b> narzędziami pod mapą. Obliczenia działają też bez nich.
         </div>
       )}
+      <RealPlace key={caseNo} />
       <Fold title="Drogi i obiekty na planie" note={drawn || 'brak'} reveal={selRoad !== null} testId="fold-roads">
         <RoadList />
         <CurbList />
         <ObjectList />
         <OsmImport />
       </Fold>
-      <RealPlace key={caseNo} />
     </div>
   );
 }
@@ -978,7 +982,7 @@ function OsmImport() {
 
 
 /** Number field committing every valid value (min / max clamp). */
-function Num({ value, onChange, step = 0.5, min = 0, max = 999, testId, unit }: { value: number; onChange: (v: number) => void; step?: number; min?: number; max?: number; testId?: string; unit?: string }) {
+export function Num({ value, onChange, step = 0.5, min = 0, max = 999, testId, unit }: { value: number; onChange: (v: number) => void; step?: number; min?: number; max?: number; testId?: string; unit?: string }) {
   const [txt, setTxt] = useState(String(value));
   useEffect(() => setTxt(String(value)), [value]);
   return (
@@ -1228,9 +1232,6 @@ function Contacts() {
 
 
 
-export function ResultQuestion() {
-  return useUi((s) => s.simMode) === 'free' ? <FreeRunPanel /> : <SolvePanel />;
-}
 
 
 /** What the drawn path allows: the tightest curve and the highest speed on it (dry grip of the chosen surface). */
@@ -1255,76 +1256,6 @@ export function PathHint({ i }: { i: number }) {
   );
 }
 
-function FreeRunPanel() {
-  const { caseData, updateCase, freeRun } = useStill();
-  const missing = freeMissing(caseData);
-  const mu = SURFACES[caseData.surface].mu;
-  if (missing.length)
-    return (
-      <div className="stack">
-        <p className="lead">Do jazdy swobodnej potrzeba:</p>
-        <ul className="missing">
-          {missing.map((m, k) => (
-            <li key={k}>
-              <button className="link" onClick={() => goTo(m)}>
-                {m.text} →
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
-    );
-  const setDrive = (i: number, d: Partial<VehicleDrive>) => updateCase((c) => void (c.vehicles[i].drive = { ...driveOf(c.vehicles[i], i), ...d }));
-  return (
-    <div className="stack">
-      {freeRun && (
-        <div className={`status ${freeRun.result.contact ? 'status-serious' : 'status-good'}`} data-testid="free-summary">
-          {freeSummary(freeRun.result).map((l, k) => (
-            <div key={k}>{l}</div>
-          ))}
-        </div>
-      )}
-      {caseData.vehicles.map((v, i) => {
-        const pts = v.path!;
-        const d = driveOf(v, i);
-        const L = polyLen(pts);
-        const chk = pathCheck(pts, d.speed / 3.6, mu, caseVehicleParams(v), SURFACES[caseData.surface].peak);
-        return (
-          <section key={i} className="card" data-testid={`drive${i}`}>
-            <h3>
-              <i className="sw" style={{ background: VEH_COLORS[i] }} /> {vehicleName(v, i)} <span className="muted small">tor {L.toFixed(0)} m</span>
-            </h3>
-            <div className="row wrap">
-              <label className="small">prędkość na starcie</label>
-              <Num value={d.speed} step={5} min={0} max={250} unit="km/h" testId={`drive-speed${i}`} onChange={(x) => setDrive(i, { speed: x })} />
-            </div>
-            <div className="row wrap">
-              <label className="small">
-                <input type="checkbox" checked={d.brakeAt !== null} data-testid={`drive-brake${i}`} onChange={(e) => setDrive(i, { brakeAt: e.target.checked ? Math.round(Math.max(0, L - 15)) : null })} /> hamuje od
-              </label>
-              {d.brakeAt !== null && (
-                <>
-                  <Num value={d.brakeAt} step={1} min={0} max={Math.ceil(L)} unit="m od startu" testId={`drive-brakeat${i}`} onChange={(x) => setDrive(i, { brakeAt: x })} />
-                  <Chips<'abs' | 'locked'> value={d.brake} onChange={(b) => setDrive(i, { brake: b })} options={[['abs', 'ABS'], ['locked', 'zablokowane koła']]} />
-                </>
-              )}
-            </div>
-            {chk && (chk.tooTight || chk.runs.length) ? (
-              <div className="status status-warning small" data-testid={`drive-warn${i}`}>
-                {chk.tooTight
-                  ? `Najciaśniejszy łuk (R ${chk.Rmin.toFixed(1)} m) jest ciaśniejszy, niż pozwala skręt kół — pojazd go nie pokona.`
-                  : `Przy ${d.speed} km/h łuk R ${chk.Rmin.toFixed(0)} m wymaga więcej przyczepności, niż daje nawierzchnia (maks. ok. ${(chk.vmax * 3.6).toFixed(0)} km/h) — kierowca nie utrzyma toru (zaznaczone na mapie na czerwono).`}
-              </div>
-            ) : chk && Number.isFinite(chk.Rmin) ? (
-              <div className="muted small">najciaśniejszy łuk R {chk.Rmin.toFixed(0)} m — maks. ok. {(chk.vmax * 3.6).toFixed(0)} km/h</div>
-            ) : null}
-          </section>
-        );
-      })}
-      <p className="muted small">Prędkość 0 oznacza, że auto stoi na początku toru. Tory możesz przeciągać na mapie także tutaj. Każdy kierowca trzyma się swojego toru, dopóki pozwalają na to opony.</p>
-    </div>
-  );
-}
 
 /** While computing: the speeds the search is closing in on, large, and how far it is. */
 function Searching({ share }: { share: number }) {
@@ -1345,7 +1276,7 @@ function Searching({ share }: { share: number }) {
               <i className="sw" style={{ background: VEH_COLORS[i] }} /> {vehicleName(v, i)}
             </div>
             <div className="hero-num">
-              {speed(i ? 'v2' : 'v1') ?? '…'} <small>km/h</small>
+              {speed(i ? 'v2' : 'v1') ?? '–'} <small>km/h</small>
             </div>
             <div className="hero-sub">na razie, wynik się zmienia</div>
           </div>
@@ -1359,7 +1290,7 @@ function Searching({ share }: { share: number }) {
   );
 }
 
-function SolvePanel() {
+export function SolvePanel() {
   const { caseData, solver, caseValues, autoSolve } = useStill();
   const { start, stop } = useSolver();
   const missing = missingFor(caseData);
