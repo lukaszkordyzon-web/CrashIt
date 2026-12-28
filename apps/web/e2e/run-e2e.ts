@@ -465,6 +465,12 @@ try {
   await page.click('[data-testid=free-run]');
   await page.waitForSelector('[data-testid=free-summary]', { timeout: 30000 });
   check(/minęły/.test(await page.locator('[data-testid=free-summary]').innerText()), 'free run: P2 slower, the cars miss each other');
+  // which car is first: the right lag makes them meet again, without touching speeds or paths
+  await page.click('[data-testid=meet]');
+  await page.waitForFunction(() => /Zderzenie/.test(document.querySelector('[data-testid=free-summary]')?.textContent ?? ''), null, { timeout: 30000 });
+  check(/później/.test(await page.locator('[data-testid=lag-text]').innerText()), 'free run: one car comes later, so that they meet: ' + (await page.locator('[data-testid=lag-text]').innerText()));
+  await page.click('[data-testid=undo]');
+  await page.waitForFunction(() => /minęły/.test(document.querySelector('[data-testid=free-summary]')?.textContent ?? ''), null, { timeout: 30000 });
   // the drawn paths are corrected on the map: a point dragged, one added, one removed; no impact point in this mode
   const paths = () => page.evaluate(() => (window as any).__crashit.getState().caseData.vehicles.map((v: any) => v.path));
   await page.evaluate(() => (window as any).__crashit.getState().setPlaying(false));

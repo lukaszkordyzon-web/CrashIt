@@ -13,6 +13,8 @@ import {
 } from '@crashit/physics-core';
 import { caseCurbs, caseVehicleParams, type CaseVehicle, type Missing, type SimpleCase, SURFACES, wheelsFor } from './case';
 
+type P2 = { x: number; y: number };
+
 /** How a vehicle is let go in the free run (no solver). */
 export interface VehicleDrive {
   /** Speed at the start of the path [km/h]. */
@@ -21,9 +23,56 @@ export interface VehicleDrive {
   brakeAt: number | null;
   /** Braking: ABS (≈ 0.85 μg) or locked wheels (sliding). */
   brake: 'abs' | 'locked';
+  /** Reaches the start of its path this much later than the other vehicle [s] (it comes from further away, at its speed). */
+  delay?: number;
 }
 
 export const defaultDrive = (i: number): VehicleDrive => ({ speed: i === 0 ? 50 : 40, brakeAt: null, brake: 'abs' });
+
+/** Where a vehicle that comes later is when the other one is at the start of its path: straight back along the first stretch. */
+export function leadIn(v: CaseVehicle, i: number): P2 | null {
+  const d = driveOf(v, i);
+  const L = ((d.delay ?? 0) * d.speed) / 3.6;
+  const [a, b] = v.path ?? [];
+  if (!a || !b || L < 0.05) return null;
+  const n = Math.hypot(b.x - a.x, b.y - a.y);
+  return n < 1e-3 ? null : { x: a.x - ((b.x - a.x) / n) * L, y: a.y - ((b.y - a.y) / n) * L };
+}
+
+/** By how much P2 comes later than P1 [s] (negative: P1 is the later one). */
+export const lagOf = (c: SimpleCase): number => (driveOf(c.vehicles[1], 1).delay ?? 0) - (driveOf(c.vehicles[0], 0).delay ?? 0);
+
+export function setLag(c: SimpleCase, lag: number): void {
+  c.vehicles.forEach((v, i) => (v.drive = { ...driveOf(v, i), delay: Math.max(0, i ? lag : -lag) }));
+}
+
+/** The lag at which both vehicles are at the crossing of their paths at the same time; null: they do not cross, or one never gets there. */
+export function meetingLag(c: SimpleCase): number | null {
+  if (freeMissing(c).length) return null;
+  const cs = c.vehicles.map((v) => pathCurve(v.path!));
+  let best = { d: Infinity, s: [0, 0] };
+  cs[0].p.forEach((p, k) =>
+    cs[1].p.forEach((q, m) => {
+      const d = Math.hypot(p.x - q.x, p.y - q.y);
+      if (d < best.d) best = { d, s: [cs[0].s[k], cs[1].s[m]] };
+    }),
+  );
+  // side by side closer than about a car's width they touch as well
+  if (best.d > 1.5) return null;
+  const s = SURFACES[c.surface];
+  const t = c.vehicles.map((v, i) => {
+    const d = driveOf(v, i);
+    const v0 = d.speed / 3.6;
+    const way = best.s[i];
+    // it stands there from the beginning
+    if (v0 < 0.3) return way < 3 ? 0 : null;
+    if (d.brakeAt === null || way <= d.brakeAt) return way / v0;
+    const a = s.mu * 9.81 * (d.brake === 'locked' ? 1 : 0.93 * s.peak);
+    const rest = v0 * v0 - 2 * a * (way - d.brakeAt);
+    return rest <= 0 ? null : d.brakeAt / v0 + (v0 - Math.sqrt(rest)) / a;
+  });
+  return t[0] === null || t[1] === null ? null : Math.round((t[0] - t[1]) * 10) / 10;
+}
 
 export const driveOf = (v: CaseVehicle, i: number): VehicleDrive => v.drive ?? defaultDrive(i);
 
@@ -75,15 +124,24 @@ export function runFree(c: SimpleCase): FreeRunView | null {
     { x: 0, y: 0, psi: 0 },
     { x: 0, y: 0, psi: 0 },
   ];
+  const lead = c.vehicles.map((v, i) => {
+    const p = leadIn(v, i);
+    return p ? Math.hypot(p.x - v.path![0].x, p.y - v.path![0].y) : 0;
+  });
   const plans = c.vehicles.map((v, i): DrivePlan | null => {
     const d = driveOf(v, i);
-    return { path: v.path!, speed: Math.max(0, d.speed) / 3.6, brakeAt: d.brakeAt, brake: 1, lockBrake: d.brake === 'locked' };
+    const from = leadIn(v, i);
+    return { path: from ? [from, ...v.path!] : v.path!, speed: Math.max(0, d.speed) / 3.6, brakeAt: d.brakeAt === null ? null : d.brakeAt + lead[i], brake: 1, lockBrake: d.brake === 'locked' };
   }) as [DrivePlan | null, DrivePlan | null];
   const result = freeRun(sc, plans, parked, { recordDt: 0.02 });
+  // distances are told from the start of the drawn path
+  result.logs.forEach((l, i) => {
+    if (!l) return;
+    l.lostAt = Math.max(0, l.lostAt - lead[i]);
+    l.maxOffAt = Math.max(0, l.maxOffAt - lead[i]);
+  });
   return { scenario: sc, outcome: result.outcome, result };
 }
-
-type P2 = { x: number; y: number };
 
 /** Path before the impact in a reconstruction: the drawn points, then on to the impact point marked beyond them. */
 export function drivePath(v: CaseVehicle, impact: P2 | null | undefined): P2[] {

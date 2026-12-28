@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { emptyCase } from './case';
 import { demoCase } from './demo';
-import { freeMissing, runFree } from './freerun';
-import { pathsWithoutImpact } from './mode';
+import { freeMissing, lagOf, leadIn, meetingLag, runFree, setLag } from './freerun';
+import { pathsWithoutImpact, sampleCars } from './mode';
 
 describe('free run without an impact point', () => {
   it('needs only models and paths, and finds the collision by itself', () => {
@@ -32,5 +32,44 @@ describe('free run without an impact point', () => {
     expect(c.vehicles[1].path).toHaveLength(2);
     expect(c.vehicles[1].drive!.speed).toBe(0);
     expect(pathsWithoutImpact(c)).toBe(false);
+  });
+});
+
+describe('which car is first', () => {
+  const two = () => {
+    const c = emptyCase();
+    sampleCars(c);
+    return c;
+  };
+  it('a later car comes from further away at its speed: they miss, and meet again at the right lag', () => {
+    const c = two();
+    expect(runFree(c)!.result.contact).toBe(true);
+    setLag(c, 2);
+    expect(lagOf(c)).toBe(2);
+    expect(leadIn(c.vehicles[0], 0)).toBeNull();
+    // 40 km/h for 2 s, straight back from (0, -28)
+    expect(leadIn(c.vehicles[1], 1)!.y).toBeCloseTo(-28 - (2 * 40) / 3.6, 6);
+    expect(runFree(c)!.result.contact).toBe(false);
+    setLag(c, -2);
+    expect(lagOf(c)).toBe(-2);
+    expect(runFree(c)!.result.contact).toBe(false);
+    setLag(c, meetingLag(c)!);
+    expect(runFree(c)!.result.contact).toBe(true);
+  });
+  it('finds the lag for other speeds, with braking, and says when there is none', () => {
+    const c = two();
+    c.vehicles[0].drive = { speed: 90, brakeAt: 10, brake: 'abs' };
+    c.vehicles[1].drive = { speed: 25, brakeAt: null, brake: 'abs' };
+    expect(runFree(c)!.result.contact).toBe(false);
+    setLag(c, meetingLag(c)!);
+    const r = runFree(c)!.result;
+    expect(r.contact).toBe(true);
+    // braking starts at the same place of the path, wherever the car comes from
+    expect(r.speeds[0] * 3.6).toBeLessThan(80);
+    expect(r.speeds[1] * 3.6).toBeCloseTo(25, 0);
+    c.vehicles[0].drive = { speed: 30, brakeAt: 2, brake: 'abs' };
+    expect(meetingLag(c)).toBeNull();
+    c.vehicles[1].path = c.vehicles[1].path!.map((p) => ({ x: p.x + 60, y: p.y }));
+    expect(meetingLag(c)).toBeNull();
   });
 });

@@ -2,7 +2,7 @@ import { bodyCorners, layoutGeometry, NEUTRAL_VALUES, type Obstacle, OBSTACLE_PR
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { EVIDENCE_COLOR, VEH_COLORS } from '../colors';
 import { crushProgress, posesAt, smoothPath, toWorld, wheelPaths } from '../playback';
-import { driveOf, pathCheck } from '../simple/freerun';
+import { driveOf, leadIn, pathCheck } from '../simple/freerun';
 import { caseRoadGeometry, caseVehicleParams, CONTACT_EFFECT, SURFACES, damageSpec, layoutPreview, REST_ATTITUDE, SKID_KINDS, vehicleName } from '../simple/case';
 import { type Corner, makeRoad, onStrip, polyLen, rebuildRoad, ROAD_KINDS } from '../simple/roads';
 import { FAR } from '../simple/place';
@@ -781,12 +781,15 @@ export function MapPlan() {
             const all = [...pts, ...(pathDraw === i && hover ? [hover] : []), ...(caseData.impact && !free && pathDraw !== i ? [caseData.impact] : [])];
             const curve = smoothPath(all, 0.5).p;
             const editing = pathDraw === i;
+            // a car that comes later is still on its way to the start of the path
+            const from = free && !editing ? leadIn(v, i) : null;
             // stretches the car cannot drive at the speed in play (free run: the set speed; solved: the found one)
             const cv = caseValues;
             const speed = free ? driveOf(v, i).speed / 3.6 : cv ? (i === 0 ? cv.v1 : cv.v2) : 0;
             const chk = pathDraw === i ? null : pathCheck(all, speed, cv?.muRoad ?? SURFACES[caseData.surface].mu, vparams[i], SURFACES[caseData.surface].peak);
             return (
               <g key={`path${i}`} opacity={replay ? 0.45 : 0.9} data-testid={`path${i}`}>
+                {from && <path d={path([from, pts[0]])} fill="none" stroke={VEH_COLORS[i]} strokeWidth={2} strokeDasharray="2 7" data-testid={`lead${i}`} />}
                 <path d={path(curve)} fill="none" stroke="#fff" strokeWidth={5} opacity={0.5} />
                 <path d={path(curve)} fill="none" stroke={VEH_COLORS[i]} strokeWidth={2.5} strokeDasharray="8 5" />
                 {chk?.runs.map((r, k) => (
@@ -877,7 +880,7 @@ export function MapPlan() {
             return (
               <g key={`pp${i}`} data-testid={`path-points${i}`}>
                 {free && !replay && p0 && pts.length > 1 && (
-                  <CarTop v={p0} pose={{ x: pts[0].x, y: pts[0].y, psi: Math.atan2(nx.y - pts[0].y, nx.x - pts[0].x) }} color={VEH_COLORS[i]} variant="ghost" sx={sx} sy={sy} k={view.k} title={`${vehicleName(v, i)}: stąd rusza`} />
+                  <CarTop v={p0} pose={{ ...(leadIn(v, i) ?? pts[0]), psi: Math.atan2(nx.y - pts[0].y, nx.x - pts[0].x) }} color={VEH_COLORS[i]} variant="ghost" sx={sx} sy={sy} k={view.k} title={`${vehicleName(v, i)}: stąd rusza`} />
                 )}
                 {pts.slice(1).map((p, k) => {
                   const a = pts[k];

@@ -218,7 +218,7 @@ export interface CaseVehicle {
   /** Path of travel before the impact drawn on the map (from far away towards the impact). */
   path?: Vec2[];
   /** Free run (no solver): speed at the start of the path and braking along it. */
-  drive?: { speed: number; brakeAt: number | null; brake: 'abs' | 'locked' };
+  drive?: { speed: number; brakeAt: number | null; brake: 'abs' | 'locked'; delay?: number };
   /** How the wreck lies at rest (default on its wheels). */
   restAttitude?: RestAttitude;
   /** Where the roll-over most likely began (marks on the road, scraped kerb). */

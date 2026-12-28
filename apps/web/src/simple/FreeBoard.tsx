@@ -5,7 +5,7 @@ import { Chips, Fold } from '../components/ui';
 import { useApp, useStill } from '../store';
 import { useUi } from '../store-extra';
 import { caseVehicleParams, SURFACES } from './case';
-import { driveOf, freeMissing, freeSummary, pathCheck, type VehicleDrive } from './freerun';
+import { driveOf, freeMissing, freeSummary, lagOf, meetingLag, pathCheck, setLag, type VehicleDrive } from './freerun';
 import { refreshFreeRun, startFreeRun } from './mode';
 import { pathsTo } from './place';
 import { Conditions, Num, PlaceQuestion, RoadsQuestion } from './Questions';
@@ -47,6 +47,7 @@ export function FreeBoard() {
       <div className="scroll free-board" data-testid="free-board">
         <CarCard i={0} />
         <CarCard i={1} />
+        <WhoFirst />
         <Section ask="roads" title="Miejsce i drogi" note={caseData.site.label}>
           <PlaceQuestion />
           <RoadsQuestion />
@@ -90,6 +91,35 @@ function Section({ ask, title, note, children }: { ask: 'roads' | 'weather'; tit
         <i className={`chev ${open ? 'up' : ''}`} />
       </button>
       {open && <div className="stack">{children}</div>}
+    </section>
+  );
+}
+
+/** Which car is first: the cars need not reach the starts of their paths at the same moment. */
+function WhoFirst() {
+  const { caseData, updateCase } = useStill();
+  if (freeMissing(caseData).length) return null;
+  const lag = lagOf(caseData);
+  const meet = meetingLag(caseData);
+  const max = Math.max(5, Math.ceil(Math.abs(lag)));
+  const late = lag > 0 ? 1 : 0;
+  // a car that stands at its start cannot come later
+  const still = driveOf(caseData.vehicles[late], late).speed < 1 && lag !== 0;
+  const s = Math.abs(lag).toFixed(1).replace('.', ',');
+  return (
+    <section className="free-lag" data-testid="who-first">
+      <div className="lag-head">
+        <b>Kto pierwszy?</b>
+        <span data-testid="lag-text">{!lag ? 'oba auta jednocześnie' : still ? `P${late + 1} stoi, więc to nic nie zmienia` : `P${late + 1} nadjeżdża ${s} s później`}</span>
+      </div>
+      <div className="speed-row">
+        <span>P2</span>
+        <input type="range" min={-max} max={max} step={0.1} value={lag} onChange={(e) => updateCase((c) => setLag(c, Math.round(Number(e.target.value) * 10) / 10))} aria-label="które auto jest wcześniej, w sekundach" data-testid="lag" />
+        <span>P1</span>
+      </div>
+      <button disabled={meet === null || Math.abs(meet - lag) < 0.05} onClick={() => updateCase((c) => setLag(c, meet!))} data-testid="meet">
+        {meet === null ? 'Te tory się nie spotykają' : Math.abs(meet - lag) < 0.05 ? 'Auta spotykają się na skrzyżowaniu torów' : 'Dobierz czas tak, żeby się zderzyły'}
+      </button>
     </section>
   );
 }
