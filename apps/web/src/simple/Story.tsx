@@ -5,9 +5,10 @@ import { Chips } from '../components/ui';
 import { clearTools } from '../map/ToolDock';
 import { useApp, useStill } from '../store';
 import { useUi } from '../store-extra';
-import { BRAKING, type Ask, FACE_LABEL, LIGHT, SEVERITY, type SimpleCase, SKY, SURFACES, vehicleName } from './case';
+import { BRAKING, type Ask, FACE_LABEL, LIGHT, onRails, pathHeading, SEVERITY, type SimpleCase, SKY, SURFACES, vehicleName } from './case';
 import { FreeBoard } from './FreeBoard';
-import { chooseMode, missingIn } from './mode';
+import { chooseMode, missingIn, setRails } from './mode';
+import { PathWidthChips } from './SolveChoice';
 import { areaOf } from './place';
 import { CarQuestion, Conditions, DamageQuestion, headingWord, MoreQuestion, NeedCar, PathHint, PlaceQuestion, RoadsQuestion, SolvePanel } from './Questions';
 import { loadPlace } from './RealPlace';
@@ -85,7 +86,7 @@ function ModeTabs() {
 
 /** The facts as a table; the opened one is edited right under its row. */
 function Brief() {
-  const { caseData: c, caseValues, solver } = useStill();
+  const { caseData: c, caseValues, solver, updateCase } = useStill();
   const { seen } = useUi();
   const cur = useAsk();
   const known = (a: Ask) => answered(a, c, seen);
@@ -97,6 +98,8 @@ function Brief() {
     const m = solver.stale ? undefined : solver.posterior?.marginals.find((x) => x.key === k);
     return `P${k[1]} ${m ? `${Math.round(m.q50 * 3.6)} km/h (${Math.round(m.q05 * 3.6)}–${Math.round(m.q95 * 3.6)})` : kmh(caseValues![k])}`;
   };
+  const rails = onRails(c);
+  const stood = c.vehicles.some((v) => v.stationary);
   /** The editor of the opened fact, under the row it belongs to. */
   const edit = (...asks: Ask[]) => asks.includes(cur) && <Editor ask={cur} />;
   const row = (label: string, a: Ask, blank: string, value: ReactNode) => (
@@ -111,7 +114,7 @@ function Brief() {
     </>
   );
   /** One line of the comparison of the two vehicles. */
-  const both = (label: string, kind: 'car' | 'from' | 'rest' | 'damage', blank: string, value: (i: 0 | 1) => ReactNode) => (
+  const both = (label: string, kind: 'car' | 'from' | 'path' | 'rest' | 'damage', blank: string, value: (i: 0 | 1) => ReactNode) => (
     <>
       <div className="brief-row">
         <span className="brief-label">{label}</span>
@@ -137,10 +140,30 @@ function Brief() {
         </Word>
       </div>
       {edit('roads', 'weather')}
-      {row('Zderzenie', 'impact', 'w którym punkcie?', c.impact && 'zaznaczone na mapie')}
+      <div className="brief-row wide">
+        <span className="brief-label">Sposób</span>
+        <div className="stack">
+          <Chips<'rails' | 'point'>
+            testId="method"
+            value={rails ? 'rails' : 'point'}
+            onChange={(m) => {
+              updateCase((q) => setRails(q, m === 'rails'));
+              if (cur === 'impact' || carOfAsk(cur) !== null) go('result');
+            }}
+            options={[
+              ['rails', 'auta jadą po torach', stood ? 'działa tylko, gdy oba auta jechały' : 'miejsce zderzenia wynika z torów'],
+              ['point', 'od punktu zderzenia', 'zaznaczasz punkt i kierunki jazdy'],
+            ]}
+          />
+          {c.rails && stood && <span className="muted small">Jedno auto stało, więc liczę od punktu zderzenia.</span>}
+        </div>
+      </div>
+      {row('Zderzenie', 'impact', 'w którym punkcie?', c.impact ? 'zaznaczone na mapie' : rails && 'wyjdzie z torów')}
       <div className="brief-cars">
         {both('Auto', 'car', 'jaki model?', (i) => c.vehicles[i].modelId && vehicleName(c.vehicles[i], i))}
-        {both('Jechało', 'from', 'w którą stronę?', (i) => c.vehicles[i].heading !== null && (c.vehicles[i].stationary ? 'stało' : headingWord(c.vehicles[i].heading!)))}
+        {rails
+          ? both('Tor', 'path', 'którędy jechało?', (i) => (c.vehicles[i].path?.length ?? 0) > 1 && `${headingWord(pathHeading(c.vehicles[i])!)}, ${polyLen(c.vehicles[i].path!).toFixed(0)} m`)
+          : both('Jechało', 'from', 'w którą stronę?', (i) => c.vehicles[i].heading !== null && (c.vehicles[i].stationary ? 'stało' : headingWord(c.vehicles[i].heading!)))}
         {both('Stanęło', 'rest', 'gdzie?', (i) => {
           const r = c.vehicles[i].rest;
           return r && (c.impact ? `${Math.hypot(r.x - c.impact.x, r.y - c.impact.y).toFixed(0)} m dalej` : 'zaznaczone');
@@ -166,6 +189,8 @@ const LEAD: Partial<Record<Ask, string>> = {
   impact: 'Kliknij na mapie miejsce zderzenia. Kolejne kliknięcie je przesunie.',
   from0: 'Kliknij na mapie drogę, którą przyjechało auto P1.',
   from1: 'Kliknij na mapie drogę, którą przyjechało auto P2.',
+  path0: 'Narysuj, którędy jechało auto P1. Prowadź linię dalej przez skrzyżowanie, tak jak kierowca chciał przejechać.',
+  path1: 'Narysuj, którędy jechało auto P2. Prowadź linię dalej przez skrzyżowanie, tak jak kierowca chciał przejechać.',
   rest0: 'Kliknij na mapie miejsce, w którym auto P1 zatrzymało się po zderzeniu.',
   rest1: 'Kliknij na mapie miejsce, w którym auto P2 zatrzymało się po zderzeniu.',
   damage0: 'Kliknij uszkodzone miejsca auta P1.',
@@ -174,7 +199,7 @@ const LEAD: Partial<Record<Ask, string>> = {
 };
 
 /** Names for the button that points at what is missing. */
-const NAME: Partial<Record<Ask, string>> = { car0: 'model auta P1', car1: 'model auta P2', impact: 'miejsce zderzenia', from0: 'skąd jechało P1', from1: 'skąd jechało P2', rest0: 'gdzie stanęło P1', rest1: 'gdzie stanęło P2', damage0: 'uszkodzenia P1', damage1: 'uszkodzenia P2' };
+const NAME: Partial<Record<Ask, string>> = { car0: 'model auta P1', car1: 'model auta P2', impact: 'miejsce zderzenia', from0: 'skąd jechało P1', path0: 'tor P1', path1: 'tor P2', from1: 'skąd jechało P2', rest0: 'gdzie stanęło P1', rest1: 'gdzie stanęło P2', damage0: 'uszkodzenia P1', damage1: 'uszkodzenia P2' };
 
 /** "I do not know": says honestly what that means and offers the other way. */
 function Unknown({ what }: { what: string }) {
@@ -291,6 +316,25 @@ function FromQuestion({ i }: { i: 0 | 1 }) {
   );
 }
 
+/** The path of a car solved along the paths. */
+function PathQuestion({ i }: { i: 0 | 1 }) {
+  const { caseData } = useStill();
+  const missing = missingIn(caseData, 'solve').find((m) => m.ask === 'path0' && m.text.startsWith('popraw'));
+  return (
+    <div className="stack">
+      <PathTools i={i} />
+      {missing && <div className="hint-box warn">Na tych torach auta się nie spotykają. Popraw linie tak, żeby się przecinały albo biegły tuż obok siebie.</div>}
+      {(caseData.vehicles[i].path?.length ?? 0) > 1 && (
+        <div className="field">
+          <span>Jak dokładnie znasz tor?</span>
+          <PathWidthChips i={i} />
+        </div>
+      )}
+      <PathHint i={i} />
+    </div>
+  );
+}
+
 function RestQuestion({ i }: { i: 0 | 1 }) {
   const { caseData } = useStill();
   const v = caseData.vehicles[i];
@@ -306,9 +350,15 @@ function RestQuestion({ i }: { i: 0 | 1 }) {
 
 function ImpactQuestion() {
   const { caseData, updateCase } = useStill();
-  if (!caseData.impact) return null;
+  const rails = onRails(caseData);
+  if (!caseData.impact) return rails ? <p className="muted">Nie musisz tego zaznaczać: miejsce wyjdzie z torów i prędkości. Zaznacz tylko wtedy, gdy wskazują je ślady, np. odłamki szkła.</p> : null;
   return (
     <div className="field">
+      {rails && (
+        <button onClick={() => updateCase((c) => void (c.impact = null))} data-testid="impact-clear">
+          Usuń punkt, niech wyjdzie z torów
+        </button>
+      )}
       <span>Jak dokładnie to wiadomo?</span>
       <Chips<number>
         value={caseData.impactRadius}
@@ -352,6 +402,7 @@ function Editor({ ask }: { ask: Ask }) {
     if (ask === 'impact') return <ImpactQuestion />;
     if (ask === 'more') return <MoreQuestion />;
     if (ask.startsWith('car')) return <CarQuestion i={i} />;
+    if (ask.startsWith('path')) return <PathQuestion i={i} />;
     if (ask.startsWith('from')) return <FromQuestion i={i} />;
     if (ask.startsWith('rest')) return <RestQuestion i={i} />;
     return (

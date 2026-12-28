@@ -47,6 +47,7 @@ import {
   SURFACES,
   vehicleName,
   ZONE_LABELS,
+  onRails,
 } from './case';
 import { DamageDiagram, setMainFace } from './DamageDiagram';
 import { drivePath, pathCheck } from './freerun';
@@ -1239,7 +1240,7 @@ export function PathHint({ i }: { i: number }) {
   const { caseData, caseValues } = useStill();
   const v = caseData.vehicles[i];
   const mu = caseValues?.muRoad ?? SURFACES[caseData.surface].mu;
-  const chk = pathCheck(drivePath(v, caseData.impact), 0, mu, caseVehicleParams(v), SURFACES[caseData.surface].peak);
+  const chk = pathCheck(drivePath(v, onRails(caseData) ? null : caseData.impact), 0, mu, caseVehicleParams(v), SURFACES[caseData.surface].peak);
   if (!chk || !Number.isFinite(chk.Rmin)) return null;
   if (chk.tooTight)
     return (

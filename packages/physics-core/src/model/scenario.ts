@@ -1,8 +1,8 @@
 import type { Vec2 } from '../math/vec2';
 import type { VehicleParams } from './vehicle';
 import type { WheelConfig } from './wheel';
-import type { ImpactLayout } from './layout';
-import type { Face } from './layout';
+import type { DamageSpec, Face, ImpactLayout } from './layout';
+import type { Rails } from './rails';
 import type { Curb } from './curb';
 import type { Obstacle } from './obstacle';
 
@@ -32,6 +32,9 @@ export const PARAM_KEYS = [
   'psi2Off',
   'kb1',
   'kb2',
+  'meet',
+  'off1',
+  'off2',
 ] as const;
 export type ParamKey = (typeof PARAM_KEYS)[number];
 export type ParamValues = Record<ParamKey, number>;
@@ -59,6 +62,9 @@ export const PARAM_META: Record<ParamKey, ParamMeta> = {
   psi2Off: { label: 'korekta kierunku jazdy P2', unit: 'rad' },
   kb1: { label: 'hamowanie P1 po zderzeniu (udział przyczepności)', unit: '-' },
   kb2: { label: 'hamowanie P2 po zderzeniu (udział przyczepności)', unit: '-' },
+  meet: { label: 'kto pierwszy (0–1 w zakresie, w którym auta się stykają)', unit: '-' },
+  off1: { label: 'odsunięcie P1 od toru (+ w lewo)', unit: 'm' },
+  off2: { label: 'odsunięcie P2 od toru (+ w lewo)', unit: 'm' },
 };
 
 /** One unknown of the inverse problem. */
@@ -97,8 +103,18 @@ export interface Evidence {
   contacts?: ContactEvidence[];
   /** Tyre and scrape marks measured at the scene, assigned to a vehicle. */
   marks?: MarkEvidence[];
+  /** Where each vehicle was struck, as seen on the wreck: a check of an impact found by driving (Scenario.rails). */
+  struck?: [StruckEvidence | null, StruckEvidence | null];
+  /** Place of the impact found at the scene (debris, gouges), also only a check. */
+  place?: { x: number; y: number; sigma: number };
   /** Measured crush profile (CRASH3 stations C1..Cn) of each vehicle's struck face. */
   crush?: [CrushEvidence | null, CrushEvidence | null];
+}
+
+/** Damage as marked on the wreck: the worst place and the other damaged faces. */
+export interface StruckEvidence {
+  main: DamageSpec;
+  also: Face[];
 }
 
 /** Crush measured at stations along a face (s: body y for front / rear, body x for the sides, CoG frame) [m]. */
@@ -150,6 +166,8 @@ export interface Scenario {
    * derived from it (see layoutGeometry) and `poi`/`contact` hold the nominal derived values.
    */
   layout?: ImpactLayout;
+  /** The vehicles drive along these paths until they touch; replaces `layout`, `poi` and `contact` (see railImpact). */
+  rails?: Rails;
   /** Nominal impact point and contact-plane (tangent) angle. */
   contact: { point: Vec2; angle: number };
   /** Values used for every parameter not being solved for. */

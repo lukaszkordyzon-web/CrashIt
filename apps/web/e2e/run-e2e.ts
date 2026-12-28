@@ -437,6 +437,19 @@ try {
   if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/trace.png` });
   await page.click('[data-testid=tool-done]');
 
+  // solving along the paths: the point and directions become paths, and the point is no longer needed
+  if (!(await page.locator('[data-testid=method]').count())) await page.click('[data-testid=goal-solve]');
+  await page.locator('[data-testid=method] button').first().click();
+  st = await page.evaluate(() => {
+    const s = (window as any).__crashit.getState();
+    s.updateCase((c: any) => void ((c as any).keep = c.impact, (c.impact = null)));
+    const c = (window as any).__crashit.getState().caseData;
+    return { rails: c.rails, paths: c.vehicles.map((v: any) => v.path?.length ?? 0) };
+  });
+  await page.waitForFunction(() => /wyjdzie z torów/.test(document.querySelector('[data-testid=ask-impact]')?.textContent ?? ''));
+  check(st.rails && st.paths.every((n: number) => n > 1) && (await page.locator('[data-testid=ask-path0]').count()) === 1, 'solving along the paths: paths instead of directions, no impact point needed');
+  await page.evaluate(() => (window as any).__crashit.getState().updateCase((c: any) => void ((c.impact = c.keep), delete c.keep)));
+  await page.locator('[data-testid=method] button').nth(1).click();
   // free run (no solver): straight paths ending at the impact point, both cars let go together
   await page.evaluate(() =>
     (window as any).__crashit.getState().updateCase((c: any) => {

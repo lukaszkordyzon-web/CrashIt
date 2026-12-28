@@ -4,6 +4,7 @@ import { type ImpactResult, type RigidState, solveImpact } from '../impact/kudli
 import type { Vec2 } from '../math/vec2';
 import type { ParamValues, Pose, Scenario } from '../model/scenario';
 import { layoutGeometry } from '../model/layout';
+import { railApproach, railImpact } from '../model/rails';
 import { applyWheelDamage, damageFromProfile, type VehicleDamage, vehicleDamage, zoneFromImpact } from '../damage/wheels';
 import { type DeformableResult, simulateDeformable } from '../impact/deformable';
 
@@ -42,10 +43,13 @@ export interface SimOutcome {
    * of the run), replayed instead of the drawn-path approach.
    */
   pre?: TrajectorySample[];
+  /** Impact found by driving along the paths: the way of each vehicle up to it and how far along its path it was [m]. */
+  rail?: { approach: [Vec2[], Vec2[]]; s: [number, number] };
 }
 
 /** Impact configuration (POI poses + contact) for given parameters — from the layout if present. */
 export function impactGeometry(sc: Scenario, pv: ParamValues): { poi: [Pose, Pose]; point: Vec2; angle: number } {
+  if (sc.rails) return railImpact(sc, pv);
   if (sc.layout) return layoutGeometry(sc.vehicles, sc.layout, pv);
   const angle = sc.contact.angle + pv.contactAngle;
   return {
@@ -80,8 +84,27 @@ export function contactGeometry(sc: Scenario, pv: ParamValues): { point: Vec2; a
 /** Track sampling for comparing the motion with marks on the road [s]. */
 export const MARK_TRACK_DT = 0.03;
 
+/** Stand-in for cars that never touched; un = the closest distance [m]. */
+function missed(poi: [Pose, Pose], sc: Scenario, pv: ParamValues, gap: number): SimOutcome {
+  const z = { x: 0, y: 0 };
+  const st = poi.map((p, i) => {
+    const v = i ? pv.v2 : pv.v1;
+    return { ...p, vx: v * Math.cos(p.psi), vy: v * Math.sin(p.psi), omega: 0 };
+  }) as [RigidState, RigidState];
+  const impact = { status: 'NO_CONTACT', mode: 'stick', S: z, n: z, t: z, r1: z, r2: z, K: [[0, 0], [0, 0]], un: gap, ut: 0, unPost: 0, utPost: 0, pre: st, post: st, dv: [z, z], dOmega: [0, 0], eDef: 0, eDefCheck: 0, kineticBefore: 0, kineticAfter: 0, pdof: [0, 0], massEffN: 0 } as unknown as ImpactResult;
+  return { status: 'NO_CONTACT', impact, contactPoint: { x: (poi[0].x + poi[1].x) / 2, y: (poi[0].y + poi[1].y) / 2 }, contactAngle: 0, poi, post: null, rest: poi, energy: [0, 0], ees: [0, 0], damage: null };
+}
+
 /** Full forward model: impact (Kudlich–Slibar impulse or detailed deformable structures) → post-impact motion (RK4) → rest poses. */
 export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): SimOutcome {
+  if (sc.rails) {
+    const im = railImpact(sc, pv);
+    if (!im.met) return missed(im.poi, sc, pv, im.gap);
+    const at: Scenario = { ...sc, rails: undefined, layout: undefined, poi: im.poi, contact: { point: im.point, angle: im.angle } };
+    // slides and turns from outside have no place here: the car goes where its path goes
+    const out = simulate(at, { ...pv, omega1: im.omega[0], omega2: im.omega[1], beta1: im.beta[0], beta2: im.beta[1], contactShift: 0, impactDx: 0, impactDy: 0 }, opts);
+    return { ...out, rail: { s: im.s, approach: [railApproach(sc, pv, im, 0), railApproach(sc, pv, im, 1)] } };
+  }
   const [v1, v2] = sc.vehicles;
   const pre = preImpactStates(sc, pv);
   const cg = impactGeometry(sc, pv);

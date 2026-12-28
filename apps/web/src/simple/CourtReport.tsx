@@ -13,7 +13,7 @@ import {
   caseStiffness,
   DEFAULT_ANALYSIS,
   FACE_LABEL,
-  gradeAlong,
+  gradeAlong, headingOf, pathWidthOf,
   measuredProfile,
   SEVERITY,
   SKID_KINDS,
@@ -179,7 +179,14 @@ export function CourtReport({ onClose }: { onClose: () => void }) {
               Położenia wraków: {ACCURACY[caseData.accuracy ?? 'plan'].label} — {ACCURACY[caseData.accuracy ?? 'plan'].hint}.
             </li>
             <li>
-              Miejsce zderzenia (szacunek użytkownika): ({caseData.impact?.x.toFixed(1)}, {caseData.impact?.y.toFixed(1)}) m, promień niepewności {caseData.impactRadius} m.
+              {caseData.impact
+                ? `Miejsce zderzenia (szacunek użytkownika): (${caseData.impact.x.toFixed(1)}, ${caseData.impact.y.toFixed(1)}) m, promień niepewności ${caseData.impactRadius} m.`
+                : 'Miejsce zderzenia nie zostało podane: wynika z torów jazdy i prędkości.'}
+            </li>
+            <li>
+              {sc.rails
+                ? `Metoda: pojazdy poruszają się po torach narysowanych przez użytkownika aż do zetknięcia; dopuszczalne odsunięcie od toru P1 ${pathWidthOf(caseData.vehicles[0]).max} m, P2 ${pathWidthOf(caseData.vehicles[1]).max} m.`
+                : 'Metoda: ustawienie pojazdów w chwili zderzenia przyjęte według wskazanego punktu, kierunków jazdy i uszkodzeń.'}
             </li>
             {(caseData.roads ?? []).some((r) => r.photo) && (
               <li>Położenie i szerokość części dróg odczytane ze zdjęcia lotniczego (Ortofotomapa: GUGiK), nie zmierzone na miejscu; wysokość krawężników przyjęta.</li>
@@ -302,7 +309,7 @@ export function CourtReport({ onClose }: { onClose: () => void }) {
               const vi = marg(i === 0 ? 'v1' : 'v2')?.q50 ?? sc.values[i === 0 ? 'v1' : 'v2'];
               const skid = skidBeforeOf(cv);
               if (skid <= 0 || cv.stationary) return null;
-              const share = Math.max(0.05, (cv.braking === 'abs' ? 0.93 * SURFACES[caseData.surface].peak : 1) + gradeAlong(caseData, cv.heading ?? 0) / sc.values.muRoad);
+              const share = Math.max(0.05, (cv.braking === 'abs' ? 0.93 * SURFACES[caseData.surface].peak : 1) + gradeAlong(caseData, headingOf(caseData, caseData.vehicles.indexOf(cv)) ?? 0) / sc.values.muRoad);
               return (
                 <li key={i}>
                   P{i + 1}: prędkość przed hamowaniem ok. {kmh(speedBeforeBraking(vi, skid, sc.values.muRoad, share, 9.81, BRAKE_BUILD_UP))} km/h (ślad {skid.toFixed(1)} m, opóźnienie{' '}
@@ -414,7 +421,7 @@ function TimeSpaceSummary({ c, sc, marg }: { c: SimpleCase; sc: Scenario; marg: 
     if (cv.stationary && vImp < 0.6) return null;
     const skid = skidBeforeOf(cv);
     const share = cv.braking === 'abs' || (cv.braking === 'none' && skid <= 0) ? 0.93 * peak : 1;
-    const decel = Math.max(0.5, share * sc.values.muRoad * 9.81 + 9.81 * gradeAlong(c, cv.heading ?? 0));
+    const decel = Math.max(0.5, share * sc.values.muRoad * 9.81 + 9.81 * gradeAlong(c, headingOf(c, c.vehicles.indexOf(cv)) ?? 0));
     const lim = an.limit[i];
     const r = timeSpace({ vImpact: vImp, skid, program: { tReact: an.tReact, tBuild: an.tBuild, decel }, tDanger: an.tDanger[i] ?? undefined, vLimit: lim ? lim / 3.6 : undefined });
     return { i, r, decel };

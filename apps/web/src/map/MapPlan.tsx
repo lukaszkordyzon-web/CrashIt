@@ -3,7 +3,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { EVIDENCE_COLOR, VEH_COLORS } from '../colors';
 import { crushProgress, posesAt, smoothPath, toWorld, wheelPaths } from '../playback';
 import { driveOf, leadIn, pathCheck } from '../simple/freerun';
-import { caseRoadGeometry, caseVehicleParams, CONTACT_EFFECT, SURFACES, damageSpec, layoutPreview, REST_ATTITUDE, SKID_KINDS, vehicleName } from '../simple/case';
+import { caseRoadGeometry, caseVehicleParams, CONTACT_EFFECT, SURFACES, damageSpec, layoutPreview, REST_ATTITUDE, SKID_KINDS, vehicleName, onRails } from '../simple/case';
 import { type Corner, makeRoad, onStrip, polyLen, rebuildRoad, ROAD_KINDS } from '../simple/roads';
 import { FAR } from '../simple/place';
 import { answered, carOfAsk, go, nextOnMap, useAsk } from '../simple/story';
@@ -302,7 +302,7 @@ export function MapPlan() {
       if (pts.length) v.path = pts;
       else delete v.path;
       const l = pts[pts.length - 1];
-      if (!free && l && c.impact && JSON.stringify(l) !== end && Math.hypot(c.impact.x - l.x, c.impact.y - l.y) > 1) v.heading = Math.round(Math.atan2(c.impact.y - l.y, c.impact.x - l.x) / (Math.PI / 180)) * (Math.PI / 180);
+      if (!free && !onRails(c) && l && c.impact && JSON.stringify(l) !== end && Math.hypot(c.impact.x - l.x, c.impact.y - l.y) > 1) v.heading = Math.round(Math.atan2(c.impact.y - l.y, c.impact.x - l.x) / (Math.PI / 180)) * (Math.PI / 180);
     });
   const dropPoint = (p: { i: number; k: number }) => {
     editPath(p.i, (pts) => pts.splice(p.k, 1));
@@ -546,7 +546,7 @@ export function MapPlan() {
         const v = c.vehicles[i];
         v.path = [...(v.path ?? []), q];
         // direction of travel at the impact follows the last stretch of the path
-        if (!free && c.impact && Math.hypot(c.impact.x - q.x, c.impact.y - q.y) > 1) v.heading = Math.round(Math.atan2(c.impact.y - q.y, c.impact.x - q.x) / (Math.PI / 180)) * (Math.PI / 180);
+        if (!free && !onRails(c) && c.impact && Math.hypot(c.impact.x - q.x, c.impact.y - q.y) > 1) v.heading = Math.round(Math.atan2(c.impact.y - q.y, c.impact.x - q.x) / (Math.PI / 180)) * (Math.PI / 180);
       });
       return;
     }
@@ -608,7 +608,7 @@ export function MapPlan() {
   const replayFields = useMemo(() => {
     if (!sc || !out) return [null, null];
     if (out.damage?.[0].profile) return out.damage.map((d, i) => fieldFromProfile(sc.vehicles[i], d));
-    if (simple && sc.layout) return sc.layout.damage.map((d, i) => fieldFromDamage(sc.vehicles[i], d));
+    if (simple && (sc.layout?.damage ?? sc.evidence.struck?.map((q) => q!.main))) return (sc.layout?.damage ?? sc.evidence.struck?.map((q) => q!.main))!.map((d, i) => fieldFromDamage(sc.vehicles[i], d!));
     const S = out.impact.S;
     return [0, 1].map((i) => crushFieldFor(sc.vehicles[i], out.poi[i], out.contactPoint, i === 0 ? { x: -S.x, y: -S.y } : S, out.energy[i]));
   }, [simple, sc, out]);
@@ -778,7 +778,7 @@ export function MapPlan() {
           caseData.vehicles.map((v, i) => {
             const pts = v.path ?? [];
             if ((!pts.length && pathDraw !== i) || (v.stationary && !free)) return null;
-            const all = [...pts, ...(pathDraw === i && hover ? [hover] : []), ...(caseData.impact && !free && pathDraw !== i ? [caseData.impact] : [])];
+            const all = [...pts, ...(pathDraw === i && hover ? [hover] : []), ...(caseData.impact && !free && !onRails(caseData) && pathDraw !== i ? [caseData.impact] : [])];
             const curve = smoothPath(all, 0.5).p;
             const editing = pathDraw === i;
             // a car that comes later is still on its way to the start of the path
@@ -926,7 +926,7 @@ export function MapPlan() {
             {step === 'crash' &&
               caseData.vehicles.map((v, i) => {
                 const P = caseData.impact!;
-                if (v.heading === null) return null;
+                if (v.heading === null || onRails(caseData)) return null;
                 const h = v.heading;
                 const hx = P.x - HANDLE_DIST * Math.cos(h);
                 const hy = P.y - HANDLE_DIST * Math.sin(h);

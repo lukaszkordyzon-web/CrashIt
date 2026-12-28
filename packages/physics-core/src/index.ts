@@ -7,6 +7,7 @@ export * from './model/vehicle';
 export * from './model/wheel';
 export * from './model/scenario';
 export * from './model/layout';
+export * from './model/rails';
 export * from './model/curb';
 export * from './model/obstacle';
 export * from './impact/kudlich-slibar';

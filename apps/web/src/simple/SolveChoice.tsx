@@ -1,6 +1,6 @@
 import { Chips, Fold } from '../components/ui';
 import { useStill } from '../store';
-import { ACCURACY, type Accuracy, caseMu, HEADING_CERTAINTY, type HeadingCertainty, solveItem, type SolveItem, type SolveKey, solveSummary, SPEED_RANGE, vehicleName } from './case';
+import { onRails, PATH_WIDTH, type PathWidth, ACCURACY, type Accuracy, caseMu, HEADING_CERTAINTY, type HeadingCertainty, solveItem, type SolveItem, type SolveKey, solveSummary, SPEED_RANGE, vehicleName } from './case';
 
 const MODES: Array<[SolveItem['mode'], string]> = [
   ['search', 'Szukaj'],
@@ -11,6 +11,19 @@ const SPEED_MODES: Array<[SolveItem['mode'], string]> = [
   ['range', 'W zakresie'],
   ['known', 'Znam'],
 ];
+
+/** How far beside its line the car may have been. */
+export function PathWidthChips({ i }: { i: 0 | 1 }) {
+  const { caseData, updateCase } = useStill();
+  return (
+    <Chips<PathWidth>
+      testId={`path-width${i}`}
+      value={caseData.vehicles[i].pathWidth ?? 'lane'}
+      onChange={(w) => updateCase((c) => void (c.vehicles[i].pathWidth = w))}
+      options={(Object.keys(PATH_WIDTH) as PathWidth[]).map((w) => [w, PATH_WIDTH[w].label])}
+    />
+  );
+}
 
 /** Which quantities the solver may change, and which the user knows. */
 export function SolveChoice() {
@@ -36,6 +49,7 @@ export function SolveChoice() {
     </label>
   );
   const mu = caseMu(caseData);
+  const rails = onRails(caseData);
   return (
     <Fold title="Co ma obliczyć program?" note={solveSummary(caseData)} testId="fold-solve">
       <p className="muted small">
@@ -69,6 +83,7 @@ export function SolveChoice() {
       })}
       {([0, 1] as const).map((i) => {
         if (caseData.vehicles[i].stationary) return null;
+        if (rails) return row(i === 0 ? 'psi1' : 'psi2', `Tor jazdy P${i + 1}`, <PathWidthChips i={i} />, <span className="muted small">dokładnie po narysowanej linii</span>);
         return row(
           i === 0 ? 'psi1' : 'psi2',
           `Kierunek jazdy P${i + 1}`,
@@ -80,7 +95,7 @@ export function SolveChoice() {
           <span className="muted small">dokładnie według strzałki na mapie</span>,
         );
       })}
-      {row(
+      {!rails && row(
         'impact',
         'Miejsce zderzenia',
         <Chips<number>

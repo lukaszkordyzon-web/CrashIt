@@ -18,6 +18,7 @@ import {
   type Scenario,
   type Vec2,
   type WheelConfig,
+  railsMeet
 } from '@crashit/physics-core';
 import { findModel, modelLabel, stiffnessFor, toVehicleParams } from '@crashit/vehicle-db';
 import { geoKerbs, polyLen, type Road, type RoadGeometry, roadGeometry } from './roads';
@@ -59,6 +60,14 @@ export const SEVERITY: Record<Severity, { label: string; hint: string; depth: nu
   heavy: { label: 'poważne', hint: 'głęboko wgnieciona strefa, uszkodzone koło (~40 cm)', depth: 0.4 },
   severe: { label: 'bardzo poważne', hint: 'zgniot sięga kabiny / osi (60 cm i więcej)', depth: 0.65 },
 };
+
+/** How far beside its drawn path a car may have been: one standard deviation and the limit [m]. */
+export type PathWidth = 'lane' | 'road';
+export const PATH_WIDTH: Record<PathWidth, { label: string; sigma: number; max: number }> = {
+  lane: { label: 'ten pas (±0,5 m)', sigma: 0.25, max: 0.75 },
+  road: { label: 'gdzieś na jezdni (±2 m)', sigma: 1, max: 2.5 },
+};
+export const pathWidthOf = (v: { pathWidth?: PathWidth }) => PATH_WIDTH[v.pathWidth ?? 'lane'];
 
 export type HeadingCertainty = 'exact' | 'approx' | 'rough';
 export const HEADING_CERTAINTY: Record<HeadingCertainty, { label: string; sigmaDeg: number }> = {
@@ -218,6 +227,8 @@ export interface CaseVehicle {
   /** Path of travel before the impact drawn on the map (from far away towards the impact). */
   path?: Vec2[];
   /** Free run (no solver): speed at the start of the path and braking along it. */
+  /** Solving along the paths: how well the path is known (default: this lane). */
+  pathWidth?: PathWidth;
   drive?: { speed: number; brakeAt: number | null; brake: 'abs' | 'locked'; delay?: number };
   /** How the wreck lies at rest (default on its wheels). */
   restAttitude?: RestAttitude;
@@ -266,6 +277,8 @@ export interface SimpleCase {
   survey?: { x0: number; y0: number; angle: number };
   /** What the solver may change and what the user knows (missing = searched). */
   solve?: Partial<Record<SolveKey, SolveItem>>;
+  /** Solve by letting the cars drive along their drawn paths; the impact point is then a result, not an input. */
+  rails?: boolean;
 }
 
 export type SolveKey = 'v1' | 'v2' | 'psi1' | 'psi2' | 'impact' | 'mu' | 'contact';
@@ -407,6 +420,18 @@ export interface Missing {
   car?: 0 | 1;
 }
 /** What is still needed before the reconstruction can be computed, in the order of the stages. */
+/** The case is solved along the paths (a car that stood has no path to drive). */
+export const onRails = (c: SimpleCase): boolean => !!c.rails && !c.vehicles.some((v) => v.stationary);
+
+/** Direction of the last stretch of a drawn path. */
+export function pathHeading(v: CaseVehicle): number | null {
+  const [a, b] = v.path?.slice(-2) ?? [];
+  return a && b ? Math.atan2(b.y - a.y, b.x - a.x) : null;
+}
+
+/** Direction of travel shown for a vehicle: from its path when solved along the paths. */
+export const headingOf = (c: SimpleCase, i: number): number | null => (onRails(c) ? pathHeading(c.vehicles[i]) : c.vehicles[i].heading);
+
 export function missingFor(c: SimpleCase): Missing[] {
   const cars: Missing[] = [];
   const crash: Missing[] = [];
@@ -415,10 +440,13 @@ export function missingFor(c: SimpleCase): Missing[] {
     const P = `P${k + 1}`;
     if (!v.modelId) cars.push({ step: 'cars', ask: `car${car}`, car, text: `wybierz model pojazdu ${P}` });
     if (!v.damage || v.damage.zones.length === 0) cars.push({ step: 'cars', ask: `damage${car}`, car, text: `zaznacz uszkodzenia ${P}` });
-    if (v.heading === null) crash.push({ step: 'crash', ask: `from${car}`, car, text: `wskaż, skąd jechał ${P}` });
+    if (onRails(c)) (v.path?.length ?? 0) < 2 && crash.push({ step: 'crash', ask: `path${car}`, car, text: `narysuj tor jazdy ${P}` });
+    else if (v.heading === null) crash.push({ step: 'crash', ask: `from${car}`, car, text: `wskaż, skąd jechał ${P}` });
     if (!v.rest) crash.push({ step: 'crash', ask: `rest${car}`, car, text: `ustaw ${P} tam, gdzie się zatrzymał` });
   });
-  if (!c.impact) crash.unshift({ step: 'crash', ask: 'impact', text: 'wskaż miejsce zderzenia' });
+  if (onRails(c) && !crash.some((m) => m.ask.startsWith('path')) && !cars.some((m) => m.ask.startsWith('car')) && !railsMeet({ paths: c.vehicles.map((v) => v.path!) as [Vec2[], Vec2[]] }, c.vehicles.map((v) => caseVehicleParams(v)!) as Scenario['vehicles']))
+    crash.push({ step: 'crash', ask: 'path0', car: 0, text: 'popraw tory: auta się na nich nie spotykają' });
+  if (!c.impact && !onRails(c)) crash.unshift({ step: 'crash', ask: 'impact', text: 'wskaż miejsce zderzenia' });
   return [...cars, ...crash];
 }
 
@@ -478,9 +506,9 @@ export function wheelsFor(c: CaseVehicle): WheelConfig[] {
 const D2R = Math.PI / 180;
 
 /** Vehicles + impact layout as soon as models, damage, impact point and headings are known (no wrecks needed). */
-export function layoutPreview(c: SimpleCase): { vehicles: Scenario['vehicles']; layout: NonNullable<Scenario['layout']> } | null {
-  if (!c.impact || c.vehicles.some((v) => !v.modelId || !v.damage || v.damage.zones.length === 0 || v.heading === null)) return null;
-  const vehicles = c.vehicles.map((v) => {
+/** Physics parameters of both vehicles of a case with models and damage. */
+function paramsOf(c: SimpleCase): Scenario['vehicles'] {
+  return c.vehicles.map((v) => {
     const p = toVehicleParams(findModel(v.modelId!)!, v.extraMass, v.damage!.face);
     p.damageWidth = damageSpec(v)!.width;
     if (v.measured?.A && v.measured.B) {
@@ -491,8 +519,12 @@ export function layoutPreview(c: SimpleCase): { vehicles: Scenario['vehicles']; 
     }
     return p;
   }) as Scenario['vehicles'];
+}
+
+export function layoutPreview(c: SimpleCase): { vehicles: Scenario['vehicles']; layout: NonNullable<Scenario['layout']> } | null {
+  if (!c.impact || onRails(c) || c.vehicles.some((v) => !v.modelId || !v.damage || v.damage.zones.length === 0 || v.heading === null)) return null;
   return {
-    vehicles,
+    vehicles: paramsOf(c),
     layout: { point: c.impact, heading: c.vehicles.map((v) => v.heading!) as [number, number], damage: c.vehicles.map((v) => damageSpec(v)!) as [DamageSpec, DamageSpec] },
   };
 }
@@ -517,7 +549,9 @@ export interface BuildResult {
 export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): BuildResult | null {
   if (missingFor(c).length) return null;
   const models = c.vehicles.map((v) => findModel(v.modelId!)!);
-  const { vehicles, layout } = layoutPreview(c)!;
+  const rails = onRails(c);
+  const layout = rails ? undefined : layoutPreview(c)!.layout;
+  const vehicles = paramsOf(c);
   const ees = c.vehicles.map((v) => damageEes(v)!) as [number, number];
   const surface = SURFACES[c.surface];
   const fr = caseMu(c);
@@ -550,13 +584,25 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
     },
   ];
 
+  if (rails) {
+    // the cars drive along their paths: place, angle and parts struck follow from the speeds and from who is first
+    const place = ['impactDx', 'impactDy', 'psi1Off', 'psi2Off', 'contactAngle'];
+    for (let k = searched.length - 1; k >= 0; k--) if (place.includes(searched[k].key)) searched.splice(k, 1);
+    searched.push({ key: 'meet', lo: 0, hi: 1 });
+    c.vehicles.forEach((v, i) => {
+      const w = pathWidthOf(v);
+      searched.push({ key: i ? 'off2' : 'off1', lo: -w.max, hi: w.max, prior: { mean: 0, sigma: w.sigma } });
+      searched.push({ key: i ? 'psi2Off' : 'psi1Off', lo: -5 * D2R, hi: 5 * D2R, prior: { mean: 0, sigma: 2 * D2R } });
+    });
+  }
+
   // quantities the user knows are taken out of the search and held at their value
   const known: Partial<ParamValues> = {};
   const hold = (k: SolveKey, vals: Partial<ParamValues>) => solveItem(c, k).mode === 'known' && Object.assign(known, vals);
   (['v1', 'v2'] as const).forEach((k, i) => !c.vehicles[i].stationary && hold(k, { [k]: Math.max(0.5, solveItem(c, k).value / 3.6) }));
-  hold('psi1', { psi1Off: 0 });
-  hold('psi2', { psi2Off: 0 });
-  hold('impact', { impactDx: 0, impactDy: 0 });
+  hold('psi1', { psi1Off: 0, ...(rails ? { off1: 0 } : {}) });
+  hold('psi2', { psi2Off: 0, ...(rails ? { off2: 0 } : {}) });
+  if (!rails) hold('impact', { impactDx: 0, impactDy: 0 });
   hold('mu', { muRoad: fr.mu });
   hold('contact', { contactAngle: 0, e: 0.1, muC: 0.5 });
   const left = searched.filter((u) => !(u.key in known));
@@ -582,8 +628,8 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
       { x: 0, y: 0, psi: 0 },
       { x: 0, y: 0, psi: 0 },
     ],
-    contact: { point: c.impact!, angle: 0 },
-    layout,
+    contact: { point: c.impact ?? c.vehicles[0].rest!, angle: 0 },
+    ...(rails ? { rails: { paths: c.vehicles.map((v) => v.path!) as [Vec2[], Vec2[]] } } : { layout }),
     values: pv,
     unknowns,
     evidence: {
@@ -597,6 +643,10 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
     muPeak: surface.peak,
     slope: caseSlope(c),
   };
+  if (rails) {
+    sc.evidence.struck = c.vehicles.map((v) => ({ main: damageSpec(v)!, also: Object.keys(v.damage!.other ?? {}).filter((f) => f !== 'roof') })) as NonNullable<Scenario['evidence']['struck']>;
+    if (c.impact) sc.evidence.place = { ...c.impact, sigma: Math.max(0.5, c.impactRadius / 2) };
+  }
   // wheels after the impact not known: their braking is estimated with the speeds
   const unknownAfter = c.vehicles.map((v) => v.afterImpact === 'unknown') as [boolean, boolean];
   if (unknownAfter.some(Boolean)) {
@@ -630,7 +680,7 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
       .map((m) => ({ vehicle: i as 0 | 1, pts: m.pts, when: m.when, kind: m.kind === 'scrape' ? ('scrape' as const) : ('tyre' as const), sigma: MARK_SIGMA })),
   );
   if (marks.length) sc.evidence.marks = marks;
-  if (c.vehicles.some((v) => v.path?.length)) {
+  if (!rails && c.vehicles.some((v) => v.path?.length)) {
     // the path leads to the impact point; points drawn right at it say nothing about the way there
     sc.approach = c.vehicles.map((v) => {
       const pts = [...(v.stationary ? [] : (v.path ?? []))];
@@ -638,7 +688,7 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
       return pts.length ? pts : null;
     });
   }
-  if (c.roads?.length && c.impact) {
+  if (!rails && c.roads?.length && c.impact) {
     const guide = c.vehicles.map((v, i) => (v.path?.length || v.heading === null || v.stationary ? null : laneBack(c.roads!, c.impact!, v.heading, sc.vehicles[i].width)));
     if (guide.some(Boolean)) sc.guide = guide;
   }
@@ -647,7 +697,7 @@ export function buildScenario(c: SimpleCase, values?: Partial<ParamValues>): Bui
       const d = skidBeforeOf(v);
       // locked wheels decelerate at μ_slide·g; ABS at ≈ 0.93 of the peak grip
       // uphill helps the brakes, downhill works against them
-      const share = (v.braking === 'locked' ? 1 : 0.93 * surface.peak) + gradeAlong(c, v.heading ?? 0) / fr.mu;
+      const share = (v.braking === 'locked' ? 1 : 0.93 * surface.peak) + gradeAlong(c, (rails ? pathHeading(v) : v.heading) ?? 0) / fr.mu;
       return d > 0 && v.braking !== 'none' ? { dist: d, share: Math.max(0.05, share), locked: v.braking === 'locked' } : null;
     });
   }

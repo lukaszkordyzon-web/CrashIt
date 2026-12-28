@@ -1,7 +1,7 @@
 import { impactGeometry, NEUTRAL_VALUES } from '@crashit/physics-core';
 import { useApp } from '../store';
 import { useUi } from '../store-extra';
-import { layoutPreview, type Missing, missingFor, type SimpleCase } from './case';
+import { layoutPreview, type Missing, missingFor, onRails, pathHeading, type SimpleCase } from './case';
 import { freeMissing, runFree } from './freerun';
 
 /** What is still needed for the chosen way of working. */
@@ -13,7 +13,7 @@ export const missingIn = (c: SimpleCase, mode: 'solve' | 'free'): Missing[] => (
  */
 export function pathsWithoutImpact(c: SimpleCase): boolean {
   const P = c.impact;
-  if (!P) return false;
+  if (!P || onRails(c)) return false;
   let changed = false;
   const lay = layoutPreview(c);
   const poi = lay ? impactGeometry({ vehicles: lay.vehicles, layout: lay.layout, poi: [], contact: { point: P, angle: 0 } } as never, NEUTRAL_VALUES as never).poi : null;
@@ -31,6 +31,37 @@ export function pathsWithoutImpact(c: SimpleCase): boolean {
     }
   });
   return changed;
+}
+
+/**
+ * Switch between solving along the paths and from a marked impact point. What was already said is carried over: a point
+ * and directions become straight paths through it, a path that ended at the point goes on beyond it; and back.
+ */
+export function setRails(c: SimpleCase, on: boolean): void {
+  c.rails = on;
+  const P = c.impact;
+  c.vehicles.forEach((v) => {
+    const pts = v.path ?? [];
+    if (on) {
+      if (!P) return;
+      const near = pts.findIndex((p) => Math.hypot(p.x - P.x, p.y - P.y) < 4);
+      if (pts.length && near >= 0 && near < pts.length - 1) return;
+      const l = pts.at(-1);
+      const h = l && Math.hypot(P.x - l.x, P.y - l.y) > 1 ? Math.atan2(P.y - l.y, P.x - l.x) : pts.length > 1 ? pathHeading(v) : v.heading;
+      if (h === null) return;
+      const go = (d: number) => ({ x: P.x + d * Math.cos(h), y: P.y + d * Math.sin(h) });
+      v.path = [...(pts.length ? pts : [go(-40)]), ...(near < 0 ? [{ ...P }] : []), go(25)];
+    } else if (P && pts.length > 1) {
+      // only the way up to the point matters there
+      let k = 0;
+      pts.forEach((p, j) => Math.hypot(p.x - P.x, p.y - P.y) < Math.hypot(pts[k].x - P.x, pts[k].y - P.y) && (k = j));
+      const before = pts.slice(0, Math.max(1, k + 1)).filter((p) => Math.hypot(p.x - P.x, p.y - P.y) > 1);
+      const l = before.at(-1);
+      if (!l) return;
+      v.path = before;
+      v.heading = Math.atan2(P.y - l.y, P.x - l.x);
+    }
+  });
 }
 
 /** Two cars on crossing paths: something to let go at once and to change. */
@@ -63,6 +94,8 @@ export function chooseMode(m: 'solve' | 'free'): void {
           delete v.path;
         }),
       );
+    // cars let go along their paths: the reconstruction uses the same paths
+    else if (!c.impact && c.vehicles.every((v) => (v.path?.length ?? 0) > 1)) app.updateCase((q) => void (q.rails = true));
     sample = '';
     return;
   }

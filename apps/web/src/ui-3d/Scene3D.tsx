@@ -272,7 +272,7 @@ export function Scene3D() {
         let field: CrushField | null = null;
         const dmg = out.damage?.[i];
         if (dmg?.profile) field = fieldFromProfile(sc.vehicles[i], dmg);
-        else if (sc.layout) field = fieldFromDamage(sc.vehicles[i], sc.layout.damage[i]);
+        else if (sc.layout ?? sc.evidence.struck?.map((q) => q!.main)) field = fieldFromDamage(sc.vehicles[i], (sc.layout?.damage ?? sc.evidence.struck?.map((q) => q!.main))![i]!);
         else if (out.status !== 'NO_CONTACT') {
           const S = out.impact.S;
           field = crushFieldFor(sc.vehicles[i], out.poi[i], out.contactPoint, i === 0 ? { x: -S.x, y: -S.y } : S, out.energy[i]);

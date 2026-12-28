@@ -1,5 +1,6 @@
 import {
   crushAt,
+  type Face,
   type PathCurve,
   pathCurve,
   pathDemand,
@@ -140,6 +141,33 @@ export function computeCost(
     push(`pdof${i + 1}`, `PDOF P${i + 1}`, r * r, 1, r);
   });
 
+  // an impact found by driving: does it strike the parts that are damaged, and where the traces of it lie?
+  ev.struck?.forEach((d, i) => {
+    const prof = out.detail?.profile[i];
+    if (!d || !prof) return;
+    // crushed area per face, and where along the main marked face its middle lies; a second blow (the cars turning and
+    // slapping their sides together) belongs to the picture as well
+    let all = 0;
+    let marked = 0;
+    let main = 0;
+    let mid = 0;
+    for (const e of prof) {
+      all += e.crush;
+      if (e.face === d.main.face) {
+        main += e.crush;
+        mid += e.crush * e.s;
+      }
+      if (e.face === d.main.face || d.also.includes(e.face as Face)) marked += e.crush;
+    }
+    const wrong = all > 0 ? (1 - marked / all) / 0.25 : 4;
+    const share = main > 0 ? (mid / main - d.main.center) / Math.max(0.4, d.main.width / 3) : 4;
+    push(`struck${i + 1}`, `uderzone miejsce P${i + 1}`, wrong * wrong + share * share, 2);
+  });
+  if (ev.place) {
+    const d = Math.hypot(out.contactPoint.x - ev.place.x, out.contactPoint.y - ev.place.y) / ev.place.sigma;
+    push('place', 'miejsce zderzenia', d * d, 2);
+  }
+
   // measured crush profile vs the permanent crush of the detailed structure model at the same stations
   ev.crush?.forEach((cr, i) => {
     const prof = out.detail?.profile[i];
@@ -227,7 +255,7 @@ export function computeCost(
   });
 
   // drawn paths of travel: can the car follow them at the speed it had before the impact (grip, steering lock)?
-  sc.approach?.forEach((path, i) => {
+  (out.rail?.approach ?? sc.approach)?.forEach((path, i) => {
     if (!path || path.length < 2) return;
     const pre = out.impact.pre[i];
     const v = Math.hypot(pre.vx, pre.vy);

@@ -6,7 +6,7 @@ import { VEH_COLORS } from '../colors';
 import { Tabs } from '../components/fields';
 import { SafetyPanel } from '../components/Safety';
 import { useStill } from '../store';
-import { caseMu, CONTACT_EFFECT, gradeAlong, LIGHT, REST_ATTITUDE, SKY, skidBeforeOf, solveItem, SURFACES, vehicleName } from './case';
+import { caseMu, CONTACT_EFFECT, gradeAlong, headingOf, LIGHT, REST_ATTITUDE, SKY, skidBeforeOf, solveItem, SURFACES, vehicleName } from './case';
 import { solveAlerts } from './solve-check';
 import { CourtReport } from './CourtReport';
 import { TimeSpacePanel } from './TimeSpace';
@@ -63,7 +63,7 @@ export function Report() {
       });
   });
   // share of μg, the grade included (uphill adds g·sinθ to the deceleration)
-  const brakeShare = (cv: (typeof caseData.vehicles)[number]) => Math.max(0.05, (cv.braking === 'abs' ? 0.93 * peak : 1) + gradeAlong(caseData, cv.heading ?? 0) / mu);
+  const brakeShare = (cv: (typeof caseData.vehicles)[number]) => Math.max(0.05, (cv.braking === 'abs' ? 0.93 * peak : 1) + gradeAlong(caseData, headingOf(caseData, caseData.vehicles.indexOf(cv)) ?? 0) / mu);
   const speedOf = (i: number) => marg(i === 0 ? 'v1' : 'v2')?.q50 ?? sc.values[i === 0 ? 'v1' : 'v2'];
   const der = (key: string) => post?.derived.find((m) => m.key === key);
   const afterText = (i: number) => {
@@ -184,7 +184,7 @@ export function Report() {
           {caseData.vehicles.map((cv, i) => (
             <span key={i}>
               <b style={{ color: VEH_COLORS[i] }}>{vehicleName(cv, i)}</b>{' '}
-              {cv.stationary && speedOf(i) < 0.6 ? 'stał' : `jechał ${headingWord(caseData.vehicles[i].heading ?? 0)} z prędkością ok. ${kmh(speedOf(i))} km/h`}
+              {cv.stationary && speedOf(i) < 0.6 ? 'stał' : `jechał ${headingWord(headingOf(caseData, i) ?? 0)} z prędkością ok. ${kmh(speedOf(i))} km/h`}
               {i === 0 ? '. ' : '. '}
             </span>
           ))}
@@ -196,6 +196,12 @@ export function Report() {
           W chwili zderzenia prędkość {vehicleName(caseData.vehicles[0], 0)} zmieniła się o <b>{kmh(Math.hypot(out.impact.dv[0].x, out.impact.dv[0].y))} km/h</b>, a{' '}
           {vehicleName(caseData.vehicles[1], 1)} o <b>{kmh(Math.hypot(out.impact.dv[1].x, out.impact.dv[1].y))} km/h</b>.
         </p>
+        {sc.rails && (
+          <p data-testid="rails-note">
+            Auta jechały po narysowanych torach:{' '}
+            {[sc.values.off1, sc.values.off2].map((o, i) => `P${i + 1} ${Math.abs(o) < 0.05 ? 'dokładnie po linii' : `${Math.abs(o).toFixed(1).replace('.', ',')} m w ${o > 0 ? 'lewo' : 'prawo'} od linii`}`).join(', ')}. Miejsce i kąt zderzenia wynikły z jazdy.
+          </p>
+        )}
         <p>
           Po zderzeniu pojazdy przemieściły się o {moved[0].toFixed(1)} m i {moved[1].toFixed(1)} m i zatrzymały się po {out.post?.tStop[0].toFixed(1)} s i {out.post?.tStop[1].toFixed(1)} s.{' '}
           {caseMu(caseData).measured ? 'Przyczepność zmierzona na miejscu' : `Przyjęta przyczepność nawierzchni (${SURFACES[caseData.surface].label})`}: {mu.toFixed(2)}

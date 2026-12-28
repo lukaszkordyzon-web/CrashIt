@@ -208,6 +208,8 @@ function build(sc: Scenario, pre: RigidState, i: number): Approach {
 const cache = new WeakMap<SimOutcome, Approach[]>();
 export function approaches(sc: Scenario, o: SimOutcome): Approach[] {
   let a = cache.get(o);
-  if (!a) cache.set(o, (a = o.impact.pre.map((p, i) => build(sc, p, i))));
+  // solved along the paths: the way really driven, up to where they met
+  const s = o.rail ? { ...sc, approach: o.rail.approach } : sc;
+  if (!a) cache.set(o, (a = o.impact.pre.map((p, i) => build(s, p, i))));
   return a;
 }

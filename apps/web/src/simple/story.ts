@@ -2,7 +2,7 @@ import { useApp } from '../store';
 import { useUi } from '../store-extra';
 import type { Ask, SimpleCase, StepId } from './case';
 import { freeMissing } from './freerun';
-import { missingFor } from './case';
+import { missingFor, onRails } from './case';
 
 /**
  * The description of an accident as a list of plain facts: any of them can be opened and set in any order; the program
@@ -15,6 +15,9 @@ export const ASKS: Record<Mode, Ask[]> = {
   solve: ['place', 'roads', 'weather', 'car0', 'car1', 'impact', 'from0', 'from1', 'rest0', 'rest1', 'damage0', 'damage1', 'more', 'result'],
   free: ['place', 'roads', 'weather', 'car0', 'car1', 'path0', 'path1', 'result'],
 };
+
+/** The same list for a case solved along the paths: a path in place of a direction. */
+const asksOf = (mode: Mode, c: SimpleCase): Ask[] => (mode === 'solve' && onRails(c) ? ASKS.solve.map((a) => a.replace('from', 'path') as Ask) : ASKS[mode]);
 
 export const stepOfAsk = (a: Ask): StepId =>
   a === 'result' ? 'result' : a === 'place' || a === 'roads' || a === 'weather' ? 'place' : a.startsWith('car') || a.startsWith('damage') ? 'cars' : 'crash';
@@ -37,7 +40,7 @@ export function answered(a: Ask, c: SimpleCase, seen: readonly Ask[]): boolean {
 
 /** The nearest thing still missing, looking on from `cur` and then from the beginning. */
 export function nextBlank(cur: Ask, c: SimpleCase, mode: Mode): Ask | null {
-  const list = ASKS[mode];
+  const list = asksOf(mode, c);
   const i = list.indexOf(cur);
   return [...list.slice(i + 1), ...list.slice(0, Math.max(0, i))].find((a) => required(a) && !answered(a, c, [])) ?? null;
 }
@@ -53,7 +56,7 @@ export function askFor(ask: Ask | null, step: StepId, mode: Mode, c: SimpleCase)
   // the free run has no stages: everything lies on one board
   if (mode === 'free') return ask && ['roads', 'weather'].includes(ask) ? ask : 'result';
   if (ask && stepOfAsk(ask) === step) return ask;
-  const here = ASKS[mode].filter((a) => stepOfAsk(a) === step);
+  const here = asksOf(mode, c).filter((a) => stepOfAsk(a) === step);
   return here.find((a) => !answered(a, c, [])) ?? here[0];
 }
 

@@ -21,6 +21,9 @@ const DEFAULT_BOUNDS: Record<ParamKey, [number, number]> = {
   psi2Off: [-0.3, 0.3],
   kb1: [0, 0.93],
   kb2: [0, 0.93],
+  meet: [0, 1],
+  off1: [-1, 1],
+  off2: [-1, 1],
 };
 
 /** Current parameter values (forward simulation) + which ones are unknowns for CEM (with bounds). */
@@ -42,7 +45,7 @@ export function ParamsEditor() {
           </tr>
         </thead>
         <tbody>
-          {PARAM_KEYS.map((key) => {
+          {PARAM_KEYS.filter((k) => !['meet', 'off1', 'off2'].includes(k)).map((key) => {
             const meta = PARAM_META[key];
             const d = DISPLAY[meta.unit];
             const u = scenario.unknowns.find((q) => q.key === key);

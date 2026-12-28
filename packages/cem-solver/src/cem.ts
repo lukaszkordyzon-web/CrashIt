@@ -8,6 +8,8 @@ import { Rng } from './rng';
 export interface CemOptions {
   /** Samples per iteration N. */
   samples: number;
+  /** Samples of the first iteration (default N): a wide first look keeps the search from settling in a wrong valley. */
+  firstSamples?: number;
   /** Elite fraction ρ. */
   eliteFrac: number;
   /** Mean smoothing α. */
@@ -131,18 +133,18 @@ export async function runCem(sc: Scenario, evaluator: Evaluator, options: Partia
   let bestX: number[] = [];
   let evaluations = 0;
   let stopReason: CemResult['stopReason'] = 'maxIter';
-  const idx = new Int32Array(N);
 
   for (let iter = 0; iter < o.maxIter; iter++) {
     if (o.signal?.aborted) {
       stopReason = 'aborted';
       break;
     }
+    const n = iter === 0 ? Math.max(N, o.firstSamples ?? N) : N;
     const L = cholesky(cov, d);
-    const z = new Float64Array(N * d);
-    const x = new Float64Array(N * d);
+    const z = new Float64Array(n * d);
+    const x = new Float64Array(n * d);
     const xi = new Float64Array(d);
-    for (let i = 0; i < N; i++) {
+    for (let i = 0; i < n; i++) {
       for (let k = 0; k < d; k++) xi[k] = rng.normal();
       for (let r = 0; r < d; r++) {
         let s = mu[r];
@@ -152,28 +154,28 @@ export async function runCem(sc: Scenario, evaluator: Evaluator, options: Partia
       space.toX(z, x, i * d, i * d);
     }
 
-    const out = await evaluator.evaluate(x, N);
-    evaluations += N;
-    o.onBatch?.(iter, x, out, N);
+    const out = await evaluator.evaluate(x, n);
+    evaluations += n;
+    o.onBatch?.(iter, x, out, n);
     if (o.signal?.aborted) {
       stopReason = 'aborted';
       break;
     }
 
-    for (let i = 0; i < N; i++) idx[i] = i;
+    const idx = Array.from({ length: n }, (_, i) => i);
     const Js = (i: number) => {
       const v = out[i * OUT_STRIDE + OUT.J];
       return Number.isFinite(v) ? v : Number.MAX_VALUE;
     };
     // Deterministic sort: ties broken by index.
-    const order = Array.from(idx).sort((a, b) => Js(a) - Js(b) || a - b);
+    const order = idx.sort((a, b) => Js(a) - Js(b) || a - b);
 
     if (Js(order[0]) < bestJ) {
       bestJ = Js(order[0]);
       bestX = Array.from(x.subarray(order[0] * d, order[0] * d + d));
     }
 
-    archive.push({ mu: mu.slice(), L, z, x, out, n: N });
+    archive.push({ mu: mu.slice(), L, z, x, out, n });
     if (archive.length > o.archiveIters) archive.shift();
 
     // Weighted elite statistics in z.

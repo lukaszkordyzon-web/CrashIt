@@ -21,6 +21,9 @@ export const NEUTRAL_VALUES: ParamValues = {
   psi2Off: 0,
   kb1: 0,
   kb2: 0,
+  meet: 0.5,
+  off1: 0,
+  off2: 0,
 };
 
 const STD_UNKNOWNS: ParamSpec[] = [

@@ -36,6 +36,14 @@ export function useSolver() {
     const pool = new WorkerPool(createEvalWorker, s.workers, space.d);
     const ctl = new AbortController();
     abort.current = ctl;
+    // a description changed meanwhile: this answer would belong to the old one
+    let outdated = false;
+    const watch = useApp.subscribe((st) => {
+      if (simple && !outdated && st.caseData !== caseAtStart) {
+        outdated = true;
+        ctl.abort();
+      }
+    });
     const t0 = performance.now();
     setSolver({ running: true, history: [], result: null, posterior: null, error: null, elapsed: 0, stale: false, settings: { ...s } });
     useUi.getState().clearLive();
@@ -43,6 +51,7 @@ export function useSolver() {
       await pool.init(scenario, space.keys);
       const result = await runCem(scenario, pool, {
         samples: s.samples,
+        firstSamples: scenario.rails ? 3 * s.samples : undefined,
         maxIter: s.maxIter,
         seed: s.seed,
         signal: ctl.signal,
@@ -79,7 +88,7 @@ export function useSolver() {
           useApp.getState().setSolver({ history: [...st.history, p], elapsed: (performance.now() - t0) / 1000 });
         },
       });
-      if (!result.bestX.length) {
+      if (outdated || !result.bestX.length) {
         // stopped before the first round was finished: there is nothing to show
         useApp.getState().setSolver({ running: false, elapsed: (performance.now() - t0) / 1000 });
         return;
@@ -102,6 +111,7 @@ export function useSolver() {
     } catch (e) {
       useApp.getState().setSolver({ running: false, error: e instanceof Error ? e.message : String(e) });
     } finally {
+      watch();
       pool.terminate();
       abort.current = null;
     }
