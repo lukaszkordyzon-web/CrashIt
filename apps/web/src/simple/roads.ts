@@ -148,23 +148,30 @@ function arc3(a: Vec2, m: Vec2, b: Vec2): Vec2[] | null {
   });
 }
 
-/** Centripetal Catmull-Rom through the points, sampled about every 1.5 m. */
-function smooth(p: Vec2[]): Vec2[] {
-  if (p.length < 3) return p;
+/** Centripetal Catmull-Rom through the points, sampled about every 1.5 m: no loops or overshoot at uneven points. */
+function smooth(p0: Vec2[]): Vec2[] {
+  const p = p0.filter((q, i) => i === 0 || len(sub(q, p0[i - 1])) > 1e-3);
+  if (p.length < 3) return p.length > 1 ? p : p0;
   const out: Vec2[] = [p[0]];
+  const kn = (a: Vec2, b: Vec2) => Math.sqrt(len(sub(b, a)));
   for (let i = 0; i < p.length - 1; i++) {
-    const p0 = p[Math.max(0, i - 1)];
-    const p1 = p[i];
-    const p2 = p[i + 1];
-    const p3 = p[Math.min(p.length - 1, i + 2)];
-    const n = Math.max(2, Math.ceil(len(sub(p2, p1)) / 1.5));
-    for (let k = 1; k <= n; k++) {
-      const t = k / n;
-      const t2 = t * t;
-      const t3 = t2 * t;
-      const f = (a: number, b: number, c: number, d: number) => 0.5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
-      out.push({ x: f(p0.x, p1.x, p2.x, p3.x), y: f(p0.y, p1.y, p2.y, p3.y) });
+    const b = p[i];
+    const c = p[i + 1];
+    const a = i > 0 ? p[i - 1] : sub(mul(b, 2), c);
+    const d = i + 2 < p.length ? p[i + 2] : sub(mul(c, 2), b);
+    const t1 = kn(a, b);
+    const t2 = t1 + kn(b, c);
+    const t3 = t2 + kn(c, d);
+    const n = Math.max(2, Math.ceil(len(sub(c, b)) / 1.5));
+    for (let k = 1; k < n; k++) {
+      const t = t1 + ((t2 - t1) * k) / n;
+      const mix = (u: Vec2, v: Vec2, tu: number, tv: number) => add(mul(u, (tv - t) / (tv - tu)), mul(v, (t - tu) / (tv - tu)));
+      const m1 = mix(a, b, 0, t1);
+      const m2 = mix(b, c, t1, t2);
+      const m3 = mix(c, d, t2, t3);
+      out.push(mix(mix(m1, m2, 0, t2), mix(m2, m3, t1, t3), t1, t2));
     }
+    out.push(c);
   }
   return out;
 }
@@ -351,6 +358,60 @@ export function stripEdges(s: RoadStrip): { left: Vec2[]; right: Vec2[] } {
   return { left, right };
 }
 
+/**
+ * Edge of a strip on one side (+1 left, −1 right) for the kerbs: mitred at gentle bends; at a sharp one rounded on the
+ * outside and left crossing itself on the inside (the part lying on the road itself is cut away by the caller).
+ */
+function edgeLine(s: RoadStrip, side: 1 | -1): Vec2[] {
+  const p = s.pts.filter((q, i) => i === 0 || len(sub(q, s.pts[i - 1])) > 1e-6);
+  const N = p.length;
+  const h = (side * s.width) / 2;
+  const out: Vec2[] = [];
+  for (let i = 0; i < N; i++) {
+    const prev = i > 0 ? p[i - 1] : s.closed ? p[N - 1] : null;
+    const next = i < N - 1 ? p[i + 1] : s.closed ? p[0] : null;
+    const n1 = perp(unit(prev ? sub(p[i], prev) : sub(next!, p[i])));
+    const n2 = perp(unit(next ? sub(next, p[i]) : sub(p[i], prev!)));
+    const c = dot(n1, n2);
+    if (c > 0.82) {
+      const m = unit(add(n1, n2));
+      out.push(add(p[i], mul(m, h / Math.max(0.5, dot(m, n1)))));
+      continue;
+    }
+    const turn = Math.atan2(cross(n1, n2), c);
+    if (turn * side < 0) {
+      // outside of the bend: round it
+      const n = Math.max(2, Math.ceil(Math.abs(turn) / 0.25));
+      const a0 = Math.atan2(n1.y, n1.x);
+      for (let k = 0; k <= n; k++) out.push(add(p[i], mul({ x: Math.cos(a0 + (turn * k) / n), y: Math.sin(a0 + (turn * k) / n) }, h)));
+    } else out.push(add(p[i], mul(n1, h)), add(p[i], mul(n2, h)));
+  }
+  return out;
+}
+
+/** Convex pieces covering the carriageway of a strip (counter-clockwise): a quad for each stretch, a wedge at each bend. */
+export function stripPatches(s: RoadStrip): Vec2[][] {
+  const p = s.pts.filter((q, i) => i === 0 || len(sub(q, s.pts[i - 1])) > 1e-6);
+  const h = s.width / 2;
+  const out: Vec2[][] = [];
+  const M = s.closed ? p.length : p.length - 1;
+  const nrm = Array.from({ length: M }, (_, i) => mul(perp(unit(sub(p[(i + 1) % p.length], p[i]))), h));
+  for (let i = 0; i < M; i++) {
+    const [a, b, n] = [p[i], p[(i + 1) % p.length], nrm[i]];
+    out.push([sub(a, n), sub(b, n), add(b, n), add(a, n)]);
+    const m = i + 1 < M ? nrm[i + 1] : s.closed ? nrm[0] : null;
+    if (!m) continue;
+    const turn = Math.atan2(cross(n, m), dot(n, m));
+    if (Math.abs(turn) < 1e-4) continue;
+    const k = Math.max(1, Math.ceil(Math.abs(turn) / 0.25));
+    const g = turn > 0 ? -1 : 1; // outer side
+    const a0 = Math.atan2(n.y * g, n.x * g);
+    const fan = Array.from({ length: k + 1 }, (_, q) => add(b, { x: h * Math.cos(a0 + (turn * q) / k), y: h * Math.sin(a0 + (turn * q) / k) }));
+    out.push(turn > 0 ? [b, ...fan] : [b, ...fan.reverse()]);
+  }
+  return out;
+}
+
 /** Cut a polyline into pieces ≤ step and keep the runs where `keep(piece midpoint, piece direction)` holds. */
 function clipRuns(line: Vec2[], closed: boolean, keep: (m: Vec2, dir: Vec2) => boolean, step = 0.5): Vec2[][] {
   const pts = closed ? [...line, line[0]] : line;
@@ -464,8 +525,16 @@ export interface Corner {
   arc: Vec2[];
 }
 
+/** A pavement behind kerbs, for the drawing: its front and back line. */
+export interface Walk {
+  a: Vec2[];
+  b: Vec2[];
+  height: number;
+}
+
 export interface RoadGeometry {
   edges: KerbLine[];
+  walks: Walk[];
   corners: Corner[];
   /** Carriageway added by the rounded corners. */
   fills: Vec2[][];
@@ -554,11 +623,34 @@ export function roadGeometry(roads: readonly Road[], radii?: Readonly<Record<str
 function buildGeometry(roads: readonly Road[], radii: Readonly<Record<string, number>>): RoadGeometry {
   const all = roads.flatMap((r, ri) => r.strips.map((s) => ({ s, r, ri })));
   const islands = roads.flatMap((r) => r.islands ?? []);
+  // ends of roads that meet another road: the gap between the butt ends is part of the carriageway
+  const fills: Vec2[][] = [];
+  const nodes: Vec2[] = [];
+  /** How far from a node the kerbs of its roads may end: more at wide roads [m]. */
+  const reach: number[] = [];
+  const meets = all.map(({ s, ri }, si) => {
+    if (s.closed) return [false, false];
+    return [s.pts[0], s.pts[s.pts.length - 1]].map((e, k) => {
+      if (k === 0 && s.joinStart) return false;
+      const w = all.filter((o, q) => q !== si && o.ri !== ri && !o.s.closed && !o.s.joinStart && [o.s.pts[0], o.s.pts[o.s.pts.length - 1]].some((p) => len(sub(p, e)) < 0.3)).map((o) => o.s.width);
+      if (!w.length) return false;
+      if (!nodes.some((q) => len(sub(q, e)) < 0.3)) {
+        nodes.push(e);
+        reach.push(0.75 * Math.max(...w, s.width) + 1.5);
+        // as wide as the second widest road that ends here, so that it does not stick out of the widest one
+        const R = [...w, s.width].sort((a, b) => b - a)[1] / 2;
+        fills.push(circle(e, R, 0, 0.6));
+      }
+      return true;
+    });
+  });
   const runs: Run[] = [];
   all.forEach(({ s, r }, si) => {
     const own = stripBox(s);
     const others = all.filter((o, k) => k !== si && boxesMeet(own, stripBox(o.s))).map((o) => o.s);
-    const { left, right } = stripEdges(s);
+    const left = edgeLine(s, 1);
+    const right = edgeLine(s, -1);
+    const [meet0, meet1] = meets[si];
     const hL = s.kerbL ?? r.kerb;
     const hR = s.kerbR ?? r.kerb;
     const sides: Array<[Vec2[], number, number, 'L' | 'R']> = [
@@ -568,7 +660,7 @@ function buildGeometry(roads: readonly Road[], radii: Readonly<Record<string, nu
     for (const [line, h, depth, side] of sides) {
       const keep = (m: Vec2, d: Vec2) => {
         const out = add(m, mul(perp(d), 0.4));
-        return !others.some((o) => onStrip(o, m, 0.02) || onStrip(o, out));
+        return !onStrip(s, m, 0.04) && !others.some((o) => onStrip(o, m, 0.02) || onStrip(o, out));
       };
       const first = line[0];
       const last = line[line.length - 1];
@@ -582,8 +674,8 @@ function buildGeometry(roads: readonly Road[], radii: Readonly<Record<string, nu
           si,
           side,
           noWalk: !!s.ring && side === 'L',
-          clipStart: !!s.closed || len(sub(run[0], first)) > 0.05 || (!!s.joinStart && side === 'L'),
-          clipEnd: !!s.closed || len(sub(run[run.length - 1], last)) > 0.05 || (!!s.joinStart && side === 'R'),
+          clipStart: !!s.closed || len(sub(run[0], first)) > 0.05 || (!!s.joinStart && side === 'L') || (side === 'L' ? meet0 : meet1),
+          clipEnd: !!s.closed || len(sub(run[run.length - 1], last)) > 0.05 || (!!s.joinStart && side === 'R') || (side === 'L' ? meet1 : meet0),
         });
       }
     }
@@ -610,20 +702,30 @@ function buildGeometry(roads: readonly Road[], radii: Readonly<Record<string, nu
 
   // pair the run ends at junction corners and round them
   const corners: Corner[] = [];
-  const fills: Vec2[][] = [];
   const arcs: KerbLine[] = [];
   const used = new Set<number>();
   const fullLen = runs.map((r) => polyLenOf(r.pts));
+  const links: Array<{ ia: number; ib: number; tip: Vec2 | null; node: Vec2 | null }> = [];
   const jobs: Array<{ ia: number; ib: number; C: Vec2; dA: Vec2; dB: Vec2; alpha: number; R: number; Rauto: number; key: string }> = [];
   runs.forEach((a, ia) => {
     if (!a.clipEnd) return;
     const E = a.pts[a.pts.length - 1];
     let best = -1;
-    let bd = 1.6;
+    const na = nodes.findIndex((q, k) => len(sub(q, E)) < reach[k]);
+    const nodeA = na >= 0 ? nodes[na] : undefined;
+    let bd = 7;
     runs.forEach((b, ib) => {
       if (ib === ia || !b.clipStart || used.has(ib)) return;
       const d = len(sub(b.pts[0], E));
-      if (d < bd) (bd = d), (best = ib);
+      if (d >= bd) return;
+      if (d > 1.6) {
+        // two roads of different width that continue each other: the edges end further apart
+        if (!nodeA || a.si === b.si || len(sub(nodeA, b.pts[0])) > reach[na]) return;
+        const mid = mul(add(E, b.pts[0]), 0.5);
+        if (all.some((o) => onStrip(o.s, mid, 1.5))) return;
+      }
+      bd = d;
+      best = ib;
     });
     if (best < 0) return;
     used.add(best);
@@ -632,12 +734,37 @@ function buildGeometry(roads: readonly Road[], radii: Readonly<Record<string, nu
     const dA = unit(sub(a.pts[n - 1], a.pts[Math.max(0, n - 3)]));
     const dB = unit(sub(b.pts[Math.min(b.pts.length - 1, 2)], b.pts[0]));
     const C = intersect(a.pts[n - 1], dA, b.pts[0], dB) ?? mul(add(E, b.pts[0]), 0.5);
-    if (len(sub(C, E)) > 4) return;
     const alpha = Math.acos(Math.max(-1, Math.min(1, dot(mul(dA, -1), dB))));
+    if (!(cross(dA, dB) > 0 && alpha > 0.3 && alpha < Math.PI - 0.12) || len(sub(C, E)) > 4) {
+      // no corner to round: a taper between two widths, the outside of a bend, or the tip between merging roads
+      links.push({ ia, ib: best, tip: cross(dA, dB) > 0 && alpha <= 0.3 && len(sub(C, E)) < 15 ? C : null, node: nodeA ?? null });
+      return;
+    }
     const key = cornerKey(C);
     const Rauto = autoR(a, b);
     jobs.push({ ia, ib: best, C, dA, dB, alpha, R: radii[key] ?? Rauto, Rauto, key });
   });
+  for (const { ia, ib, tip, node } of links) {
+    const [a, b] = [runs[ia], runs[ib]];
+    const [E, S] = [a.pts[a.pts.length - 1], b.pts[0]];
+    if (len(sub(S, E)) < 0.02) continue;
+    const line = [E];
+    if (node && !tip) {
+      // round the node, from one distance to the other
+      const [u, v] = [sub(E, node), sub(S, node)];
+      const turn = Math.atan2(cross(u, v), dot(u, v));
+      const [r0, r1] = [len(u), len(v)];
+      const n = Math.ceil(Math.abs(turn) / 0.25);
+      if (r0 > 0.5 && r1 > 0.5 && Math.abs(r0 - r1) < 0.3 && Math.abs(turn) < 2.6 && Math.abs(all[a.si].s.width - all[b.si].s.width) < 0.3)
+        for (let k = 1; k < n; k++) {
+          const g = Math.atan2(u.y, u.x) + (turn * k) / n;
+          line.push(add(node, mul({ x: Math.cos(g), y: Math.sin(g) }, r0 + ((r1 - r0) * k) / n)));
+        }
+      fills.push([...line, S, node]);
+    } else if (tip) fills.push([E, tip, S]);
+    line.push(S);
+    arcs.push({ pts: line, height: Math.min(a.height, b.height), depth: Math.min(a.depth, b.depth), kerb: a.kerb && b.kerb });
+  }
   // a run may carry a corner at both ends: share its length
   const usedBy = runs.map(() => 0);
   jobs.forEach((j) => {
@@ -694,8 +821,11 @@ function buildGeometry(roads: readonly Road[], radii: Readonly<Record<string, nu
     corners.push({ key: j.key, C: j.C, R, Rauto: j.Rauto, Rmax, alpha: j.alpha, bis: unit(sub(O, j.C)), arc });
   }
 
-  const edges: KerbLine[] = [...runs.filter((r) => r.pts.length > 1 && polyLenOf(r.pts) > 0.05).map((r) => ({ pts: simplify(r.pts), height: r.height, depth: r.depth, kerb: r.kerb, noWalk: r.noWalk })), ...arcs];
+  const linked = new Set(links.flatMap((l) => [l.ia, l.ib]));
+  const edges: KerbLine[] = [...runs.filter((r, i) => r.pts.length > 1 && polyLenOf(r.pts) > (usedBy[i] || linked.has(i) || (!r.clipStart && !r.clipEnd) ? 0.05 : 3)).map((r) => ({ pts: simplify(r.pts), height: r.height, depth: r.depth, kerb: r.kerb, noWalk: r.noWalk })), ...arcs];
   for (const isl of islands) edges.push({ pts: [...isl.pts, isl.pts[0]], height: isl.height, depth: 50, kerb: isl.height > 0, island: true });
+
+  const walks = walksOf(edges, all.map((o) => o.s));
 
   // centre lines of two-way strips, cut at junctions and splitter islands
   const centre: Vec2[][] = [];
@@ -707,7 +837,49 @@ function buildGeometry(roads: readonly Road[], radii: Readonly<Record<string, nu
     for (const run of clipRuns(s.pts, false, free)) if (run.length > 1) centre.push(simplify(run, 0.05));
   });
   const discs = all.filter(({ s }) => s.ring).map(({ s, r }) => ({ pts: stripEdges(s).left, kind: (r.opts?.apron ?? 0) > 0 ? ('apron' as const) : ('centre' as const) }));
-  return { edges, corners, fills, islands, discs, centre };
+  return { edges, walks, corners, fills, islands, discs, centre };
+}
+
+/** Pavements behind the kerbs, up to 3 m deep, stopping short of any other carriageway; kerbs that continue each other share one strip. */
+function walksOf(edges: KerbLine[], strips: RoadStrip[]): Walk[] {
+  const list = edges.filter((e) => e.kerb && !e.island && !e.noWalk && e.pts.length > 1);
+  const end = (e: KerbLine) => e.pts[e.pts.length - 1];
+  const next = list.map((e) => list.findIndex((o) => o !== e && Math.abs(o.height - e.height) < 1e-6 && len(sub(o.pts[0], end(e))) < 0.02));
+  const first = new Set(list.map((_, i) => i));
+  next.forEach((n) => first.delete(n));
+  const done = new Set<number>();
+  const out: Walk[] = [];
+  // open chains from their first line, then closed loops from any line
+  for (const s of [...first, ...list.keys()]) {
+    if (done.has(s)) continue;
+    const a: Vec2[] = [list[s].pts[0]];
+    const max: number[] = [];
+    for (let i = s; i >= 0 && !done.has(i); i = next[i]) {
+      done.add(i);
+      const e = list[i];
+      const m = Math.min(PAVEMENT, e.depth, e.radius !== undefined ? e.radius * 0.9 : Infinity);
+      if (max.length) max[max.length - 1] = Math.min(m, max[max.length - 1]);
+      else max.push(m);
+      for (let q = 1; q < e.pts.length; q++) {
+        const [p0, p1] = [e.pts[q - 1], e.pts[q]];
+        const n = Math.max(1, Math.ceil(len(sub(p1, p0)) / 1.5));
+        for (let k = 1; k <= n; k++) a.push(add(p0, mul(sub(p1, p0), k / n))), max.push(m);
+      }
+    }
+    const xs = a.map((p) => p.x);
+    const ys = a.map((p) => p.y);
+    const box: [number, number, number, number] = [Math.min(...xs) - PAVEMENT, Math.min(...ys) - PAVEMENT, Math.max(...xs) + PAVEMENT, Math.max(...ys) + PAVEMENT];
+    const near = strips.filter((q) => boxesMeet(box, stripBox(q)));
+    const far = offsetLine(a, 1);
+    const b = a.map((p, i) => {
+      const n = sub(far[i], p);
+      let d = 0.3;
+      while (d < max[i] && !near.some((q) => onStrip(q, add(p, mul(n, d)), 0.02))) d += 0.3;
+      return add(p, mul(n, d >= max[i] ? max[i] : Math.max(0.15, d - 0.3)));
+    });
+    out.push({ a, b, height: list[s].height });
+  }
+  return out;
 }
 
 function nearPoly(poly: Vec2[], p: Vec2, d: number): boolean {
@@ -739,18 +911,6 @@ export function roadCentreLines(roads: readonly Road[], radii?: Record<string, n
   return roadGeometry(roads, radii).centre;
 }
 
-/** Outline polygon(s) of a strip's carriageway (for filling; a closed ring gives outer + inner). */
-export function stripPolygon(s: RoadStrip): Vec2[][] {
-  const { left, right } = stripEdges(s);
-  if (s.closed) return [left, right];
-  return [[...left, ...[...right].reverse()]];
-}
-
-/** Inner edge of a roundabout ring (the island and apron inside it). */
-export function ringInner(s: RoadStrip): Vec2[] {
-  return stripEdges(s).left;
-}
-
 /** Is the point on any carriageway of the network? */
 export function onRoad(roads: readonly Road[] | undefined, p: Vec2): boolean {
   return !!roads?.some((r) => r.strips.some((s) => onStrip(s, p)));
@@ -777,10 +937,4 @@ export function offsetLine(p: Vec2[], d: number): Vec2[] {
     const n = perp(unit(sub(b, a)));
     return add(q, mul(n, d));
   });
-}
-
-/** Pavement strip behind a kerb line (polygon), its depth limited for tight corner arcs. */
-export function walkPolygon(e: KerbLine, depth = 3): Vec2[] {
-  const d = Math.min(depth, e.depth, e.radius !== undefined ? e.radius * 0.9 : Infinity);
-  return [...e.pts, ...offsetLine(e.pts, d).reverse()];
 }

@@ -1,7 +1,7 @@
 import type { Obstacle, Vec2 } from '@crashit/physics-core';
 import { useMemo } from 'react';
 import * as THREE from 'three';
-import { offsetLine, type Road, roadGeometry, stripEdges } from '../simple/roads';
+import { offsetLine, type Road, roadGeometry, stripPatches } from '../simple/roads';
 import { Grass } from './Grass';
 import { groundMaterial } from './ground';
 
@@ -40,6 +40,25 @@ function ribbon(a: Vec2[], b: Vec2[], za: number, zb: number, closed = false): T
 
 const offsetLeft = offsetLine;
 
+/** Convex pieces (counter-clockwise) as one flat geometry. */
+function patches(list: Vec2[][], z: number): THREE.BufferGeometry {
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const nrm: number[] = [];
+  const idx: number[] = [];
+  for (const p of list) {
+    const k = pos.length / 3;
+    for (const q of p) pos.push(q.x, q.y, z), uv.push(q.x / 5, q.y / 5), nrm.push(0, 0, 1);
+    for (let i = 1; i + 1 < p.length; i++) idx.push(k, k + i, k + i + 1);
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setIndex(idx);
+  return g;
+}
+
 /** Flat polygon (any orientation) as a mesh geometry. */
 function flat(p: Vec2[]): THREE.BufferGeometry {
   const g = new THREE.ShapeGeometry(new THREE.Shape(p.map((q) => new THREE.Vector2(q.x, q.y))), 1);
@@ -58,18 +77,11 @@ function flat(p: Vec2[]): THREE.BufferGeometry {
 export function Roads3D({ roads, radii, snow = false, wet = false, grass, obstacles }: { roads: Road[]; radii?: Record<string, number>; snow?: boolean; wet?: boolean; grass?: Vec2 | null; obstacles?: Obstacle[] }) {
   const o = { wet, snow };
   const geo = useMemo(() => {
-    const carriage = roads.flatMap((r) =>
-      r.strips.map((s) => {
-        const e = stripEdges(s);
-        return ribbon(e.left, e.right, 0.004, 0.004, s.closed);
-      }),
-    );
+    const carriage = roads.flatMap((r) => r.strips.map((s) => patches(stripPatches(s), 0.004)));
     const G = roadGeometry(roads, radii);
     const edges = G.edges;
     carriage.push(...G.fills.map(flat));
-    const walks = edges
-      .filter((e) => e.kerb && !e.island && !e.noWalk)
-      .map((e) => ribbon(e.pts, offsetLeft(e.pts, Math.min(3, e.depth, e.radius !== undefined ? e.radius * 0.9 : 3)), e.height, e.height));
+    const walks = G.walks.map((w) => ribbon(w.a, w.b, w.height, w.height));
     const ring = roads.find((r) => r.kind === 'roundabout')?.opts;
     const islands = [
       ...G.discs.map((p) => ({ g: flat(p.pts), h: (p.kind === 'apron' ? (ring?.apronKerb ?? 0.05) : (ring?.islandKerb ?? 0.15)) + 0.004, mat: p.kind === 'apron' ? 'pavers' : 'grass' })),

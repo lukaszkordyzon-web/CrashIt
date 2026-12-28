@@ -3,6 +3,7 @@ import { lonLatToLocal, type Site } from '../map/geo';
 import { fitPlane, gridHeight, type HeightGrid } from '../map/geoportal';
 import { boxFilter, overpass } from './osm';
 import type { Box } from './place';
+import { inPolygon, onStrip, type Road, type RoadStrip } from './roads';
 
 /** Real surroundings of the scene (picture only; the physics uses the kerbs, obstacles and slope of the case). */
 export interface Surround {
@@ -58,7 +59,8 @@ export function parseSurround(text: string, site: Site): Surround {
       else if (t.highway === 'street_lamp') out.lamps.push(p);
       continue;
     }
-    if (!t.building || t.building === 'no' || t.location === 'underground') continue;
+    // canopies, skywalks and underground parts would stand on the road as solid blocks
+    if (!t.building || t.building === 'no' || t.location === 'underground' || /^(roof|carport|bridge)$/.test(t.building) || t.bridge === 'yes' || /^-/.test(t.layer ?? '') || num(t.min_height) || num(t['building:min_level'])) continue;
     const rings = e.geometry ? [e.geometry] : (e.members ?? []).filter((m) => m.role === 'outer' && m.geometry).map((m) => m.geometry!);
     const levels = num(t['building:levels']);
     const given = num(t.height) ?? (levels ? 3 * levels + 1 : null);
@@ -80,6 +82,69 @@ export function parseSurround(text: string, site: Site): Surround {
     }
   }
   return out;
+}
+
+/** How deep a tree or a lamp may stand in the drawn carriageway to be taken for an inaccuracy of the map [m]. */
+const NUDGE = 2;
+
+/**
+ * Surroundings that agree with the roads: trees and lamps standing just inside a carriageway go to its edge (the map is
+ * accurate to 1–2 m), those further in and buildings a road runs through are left out.
+ */
+export function tidySurround(s: Surround, roads: readonly Road[] | undefined): Surround {
+  const strips = (roads ?? []).flatMap((r) => r.strips);
+  if (!strips.length) return s;
+  const place = (p: Vec2): Vec2 | null => {
+    let q = p;
+    for (let pass = 0; pass < 3; pass++) {
+      let hit = false;
+      for (const st of strips) {
+        if (!onStrip(st, q, -0.3)) continue;
+        hit = true;
+        const c = closest(st, q);
+        const d = Math.hypot(q.x - c.x, q.y - c.y);
+        const need = st.width / 2 + 0.6;
+        if (d < 0.05 || need - d > NUDGE + 0.6) return null;
+        q = { x: Math.round((c.x + ((q.x - c.x) / d) * need) * 100) / 100, y: Math.round((c.y + ((q.y - c.y) / d) * need) * 100) / 100 };
+      }
+      if (!hit) return q;
+    }
+    return null;
+  };
+  const all = (l: Vec2[]) => l.map(place).filter((p): p is Vec2 => !!p);
+  return { ...s, trees: all(s.trees), lamps: all(s.lamps), buildings: s.buildings.filter((b) => !through(b.pts, strips)) };
+}
+function closest(s: RoadStrip, p: Vec2): Vec2 {
+  let best = s.pts[0];
+  let bd = Infinity;
+  const n = s.pts.length;
+  for (let i = 0; i < (s.closed ? n : n - 1); i++) {
+    const [a, b] = [s.pts[i], s.pts[(i + 1) % n]];
+    const [ux, uy] = [b.x - a.x, b.y - a.y];
+    const t = Math.max(0, Math.min(1, ((p.x - a.x) * ux + (p.y - a.y) * uy) / (ux * ux + uy * uy || 1)));
+    const q = { x: a.x + t * ux, y: a.y + t * uy };
+    const d = Math.hypot(q.x - p.x, q.y - p.y);
+    if (d < bd) (bd = d), (best = q);
+  }
+  return best;
+}
+/** Does the middle of a road run through the outline for more than 3 m? */
+function through(poly: Vec2[], strips: RoadStrip[]): boolean {
+  const xs = poly.map((p) => p.x);
+  const ys = poly.map((p) => p.y);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  for (const s of strips) {
+    let run = 0;
+    for (let i = 0; i + 1 < s.pts.length; i++) {
+      const [a, b] = [s.pts[i], s.pts[i + 1]];
+      if (Math.max(a.x, b.x) < x0 || Math.min(a.x, b.x) > x1 || Math.max(a.y, b.y) < y0 || Math.min(a.y, b.y) > y1) continue;
+      const L = Math.hypot(b.x - a.x, b.y - a.y);
+      const n = Math.max(1, Math.ceil(L));
+      for (let k = 0; k < n; k++) if (inPolygon(poly, { x: a.x + ((b.x - a.x) * (k + 0.5)) / n, y: a.y + ((b.y - a.y) * (k + 0.5)) / n })) run += L / n;
+    }
+    if (run > 3) return true;
+  }
+  return false;
 }
 
 export const fetchSurround = async (site: Site, box: Box): Promise<Surround> => parseSurround(await overpass(surroundQuery(boxFilter(site, box))), site);

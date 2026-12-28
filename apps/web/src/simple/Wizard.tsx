@@ -8,7 +8,7 @@ import { Icon } from '../components/icons';
 import { CarTabs, Chips, Fold } from '../components/ui';
 import { KERBS } from '../map/ToolDock';
 import { LiveLog } from './LiveLog';
-import { fetchOsm, type KerbMode, osmToRoads, overpassQuery, overpassUrl, parseOsm, shiftRoads } from './osm';
+import { fetchOsm, type KerbMode, osmToRoads, overpassQuery, overpassUrl, parseOsm, shiftRoads, selectWays, skippedText } from './osm';
 import { type Arm, CORNER_R, rebuildRoad, type Road, ROAD_KINDS, type RoadKind, type RoadOpts, roadLabel, roundaboutDefaults, ROUNDABOUTS, polyLen } from './roads';
 import { geocode, localToLonLat } from '../map/geo';
 import { defaultWorkers, useSolver } from '../solver/useSolver';
@@ -1034,7 +1034,7 @@ function OsmImport() {
     });
     useUi.getState().setSelRoad(null);
     const rb = roads.filter((r) => r.kind === 'roundabout').length;
-    setMsg({ ok: true, text: `Wczytano ${roads.length} dróg${rb ? ` (w tym ${rb} rond${rb > 1 ? 'a' : 'o'})` : ''}. Sprawdź szerokości, krawężniki i promienie — to szkic z mapy.` });
+    setMsg({ ok: true, text: `Wczytano ${roads.length} dróg${rb ? ` (w tym ${rb} rond${rb > 1 ? 'a' : 'o'})` : ''}. Sprawdź szerokości, krawężniki i promienie — to szkic z mapy.${skippedText(selectWays(ways, caseData.site, m).skipped)}` });
   };
   const load = async () => {
     setBusy(true);

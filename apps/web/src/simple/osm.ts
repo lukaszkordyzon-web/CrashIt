@@ -1,7 +1,7 @@
 import type { Vec2 } from '@crashit/physics-core';
 import { localToLonLat, lonLatToLocal, type Site } from '../map/geo';
 import { type Box, centreOf, inBox } from './place';
-import { type Arm, makeRoad, type Road, type RoadOpts, roundaboutDefaults } from './roads';
+import { type Arm, makeRoad, type Road, type RoadOpts, roundaboutDefaults, onStrip, polyLen } from './roads';
 
 /**
  * Roads from OpenStreetMap: the road centre lines around the scene (Overpass API, or a file saved from it / exported
@@ -239,6 +239,107 @@ export function clipToBox(pts: Vec2[], b: Box): Vec2[][] {
   return out;
 }
 
+/** Small roads that only clutter the scene unless it happens on them. */
+const MINOR = /^(parking_aisle|driveway|drive-through|emergency_access|slipway)$/;
+/** How close to the middle of the map a minor road counts as part of the scene [m]. */
+const MINOR_NEAR = 30;
+
+/**
+ * Ways that make up the road at the scene: no tunnels, garages and passages under buildings, no parking aisles and
+ * driveways away from the middle of the map, and where roads cross on two levels only the level of the road closest to
+ * the middle (a viaduct drawn at grade would look like a junction).
+ */
+export function selectWays(ways: OsmWay[], site: Site, centre: Vec2): { keep: OsmWay[]; skipped: { hidden: number; minor: number; level: number } } {
+  const skipped = { hidden: 0, minor: 0, level: 0 };
+  const isRing = (t: Record<string, string>) => /^(roundabout|circular)$/.test(t.junction ?? '');
+  const level = (t: Record<string, string>) => num(t.layer?.replace(/^\+/, '')) ?? (/^-/.test(t.layer ?? '') ? -1 : t.bridge && t.bridge !== 'no' ? 1 : 0);
+  const loc = new Map<OsmWay, Vec2[]>();
+  const away = (w: OsmWay) => {
+    const p = loc.get(w)!;
+    let d = Infinity;
+    for (let i = 0; i + 1 < p.length; i++) {
+      const [ux, uy] = [p[i + 1].x - p[i].x, p[i + 1].y - p[i].y];
+      const t = Math.max(0, Math.min(1, ((centre.x - p[i].x) * ux + (centre.y - p[i].y) * uy) / (ux * ux + uy * uy || 1)));
+      d = Math.min(d, Math.hypot(p[i].x + t * ux - centre.x, p[i].y + t * uy - centre.y));
+    }
+    return d;
+  };
+  let keep = ways.filter((w) => {
+    const t = w.tags;
+    if (!(CLASS[t.highway] || isRing(t)) || t.area === 'yes') return false;
+    if ((t.tunnel && t.tunnel !== 'no') || t.covered === 'yes' || t.indoor === 'yes' || (t.location ?? '') === 'underground' || level(t) < 0) return skipped.hidden++, false;
+    loc.set(w, w.pts.map((p) => lonLatToLocal(site, p.lon, p.lat)));
+    if (t.highway === 'service' && MINOR.test(t.service ?? '') && away(w) > MINOR_NEAR) return skipped.minor++, false;
+    return true;
+  });
+  const main = keep.reduce<{ w: OsmWay | null; d: number }>((b, w) => {
+    const d = away(w);
+    return d < b.d ? { w, d } : b;
+  }, { w: null, d: Infinity }).w;
+  if (main && keep.some((w) => level(w.tags) !== level(main.tags))) {
+    const at = level(main.tags);
+    const boxes = new Map(keep.map((w) => [w, loc.get(w)!.reduce((b, p) => [Math.min(b[0], p.x), Math.min(b[1], p.y), Math.max(b[2], p.x), Math.max(b[3], p.y)], [9e9, 9e9, -9e9, -9e9])]));
+    const drop = new Set<OsmWay>();
+    for (const w of keep)
+      for (const o of keep) {
+        if (drop.has(w) || drop.has(o) || level(w.tags) <= level(o.tags)) continue;
+        const [a, b] = [boxes.get(w)!, boxes.get(o)!];
+        if (a[0] > b[2] || b[0] > a[2] || a[1] > b[3] || b[1] > a[3] || !crossing(loc.get(w)!, loc.get(o)!)) continue;
+        // the level of the scene stays; elsewhere the ground
+        drop.add(level(w.tags) === at && at > 0 ? o : w);
+      }
+    skipped.level = drop.size;
+    keep = keep.filter((w) => !drop.has(w));
+  }
+  return { keep, skipped };
+}
+
+/** Do two lines properly cross (not just share a point)? */
+function crossing(p: Vec2[], q: Vec2[]): boolean {
+  const s = (a: Vec2, b: Vec2, c: Vec2) => (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  for (let i = 0; i + 1 < p.length; i++)
+    for (let j = 0; j + 1 < q.length; j++) if (s(p[i], p[i + 1], q[j]) * s(p[i], p[i + 1], q[j + 1]) < -1e-6 && s(q[j], q[j + 1], p[i]) * s(q[j], q[j + 1], p[i + 1]) < -1e-6) return true;
+  return false;
+}
+
+/** Drops points that only add wobble (within 15 cm of the line, or closer than 1 m to the last one); junctions stay. */
+function tidy(pts: Vec2[], keys: string[], shared: (k: string) => boolean): { pts: Vec2[]; keys: string[] } {
+  const n = pts.length;
+  const keep = new Uint8Array(n);
+  keep[0] = keep[n - 1] = 1;
+  const off = (p: Vec2, a: Vec2, b: Vec2) => {
+    const l = dist(a, b);
+    return l < 1e-6 ? dist(p, a) : Math.abs((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) / l;
+  };
+  const cut = (i: number, j: number) => {
+    let m = -1;
+    let d = 0.15;
+    for (let k = i + 1; k < j; k++) {
+      const q = off(pts[k], pts[i], pts[j]);
+      if (q > d) (d = q), (m = k);
+    }
+    if (m < 0) return;
+    keep[m] = 1;
+    cut(i, m);
+    cut(m, j);
+  };
+  const fixed = pts.map((_, i) => i).filter((i) => i === 0 || i === n - 1 || shared(keys[i]));
+  for (let k = 0; k + 1 < fixed.length; k++) (keep[fixed[k + 1]] = 1), cut(fixed[k], fixed[k + 1]);
+  let last = 0;
+  for (let i = 1; i < n - 1; i++) {
+    if (!keep[i]) continue;
+    if (!shared(keys[i]) && (dist(pts[i], pts[last]) < 1 || dist(pts[i], pts[n - 1]) < 1)) keep[i] = 0;
+    else last = i;
+  }
+  return { pts: pts.filter((_, i) => keep[i]), keys: keys.filter((_, i) => keep[i]) };
+}
+
+/** What was left out, for the message to the user. */
+export function skippedText(s: { hidden: number; minor: number; level: number }): string {
+  const t = [s.hidden && `tunele i przejazdy pod budynkami: ${s.hidden}`, s.minor && `podjazdy i alejki parkingowe: ${s.minor}`, s.level && `drogi na innym poziomie: ${s.level}`].filter(Boolean);
+  return t.length ? ` Pominięto: ${t.join(', ')}.` : '';
+}
+
 /** Roads of the scene from OSM ways. Coordinates relative to the site; only what lies within `area`: a circle or a rectangle. */
 export const osmToRoads = (ways: OsmWay[], site: Site, centre: Vec2, radius: number, kerbMode: KerbMode = 'auto') => toRoads(ways, site, centre, radius, kerbMode, null);
 export const osmToRoadsBox = (ways: OsmWay[], site: Site, box: Box, kerbMode: KerbMode = 'auto') => toRoads(ways, site, centreOf(box), 0, kerbMode, box);
@@ -248,7 +349,7 @@ function toRoads(ways: OsmWay[], site: Site, centre: Vec2, radius: number, kerbM
     const q = lonLatToLocal(site, p.lon, p.lat);
     return { x: Math.round(q.x * 100) / 100, y: Math.round(q.y * 100) / 100 };
   };
-  const usable = ways.filter((w) => (CLASS[w.tags.highway] || /^(roundabout|circular)$/.test(w.tags.junction ?? '')) && w.tags.area !== 'yes' && w.tags.tunnel !== 'yes' && w.tags.tunnel !== 'culvert');
+  const usable = selectWays(ways, site, centre).keep;
   // built-up area: most of the roads around are streets
   const streets = usable.filter((w) => ['residential', 'living_street', 'service'].includes(w.tags.highway)).length;
   const town = usable.length > 0 && streets / usable.length >= 0.3;
@@ -262,9 +363,12 @@ function toRoads(ways: OsmWay[], site: Site, centre: Vec2, radius: number, kerbM
     return c && c.town && (town || ['residential', 'living_street'].includes(t.highway)) ? 0.12 : 0;
   };
 
+  const uses = new Map<string, number>();
+  for (const w of usable) for (const k of new Set(w.pts.map(key))) uses.set(k, (uses.get(k) ?? 0) + 1);
+  const shared = (k: string) => (uses.get(k) ?? 0) > 1;
+
   const lines: Line[] = usable.map((w) => {
-    let pts = w.pts.map(toL);
-    let keys = w.pts.map(key);
+    let { pts, keys } = tidy(w.pts.map(toL), w.pts.map(key), shared);
     if (w.tags.oneway === '-1') (pts = pts.reverse()), (keys = keys.reverse());
     return { pts, keys, tags: w.tags, w: wayWidth(w.tags) };
   });
@@ -385,8 +489,17 @@ function toRoads(ways: OsmWay[], site: Site, centre: Vec2, radius: number, kerbM
       }
       continue;
     }
-    l.pts.forEach((p, i) => {
-      const prev = l.pts[i - 1];
+    // a long straight piece may cross the area with both its ends outside
+    const line = l.pts.flatMap((p, i) => {
+      const a = l.pts[i - 1];
+      if (!a || inside(a) || inside(p)) return [p];
+      const [ux, uy] = [p.x - a.x, p.y - a.y];
+      const t = ((centre.x - a.x) * ux + (centre.y - a.y) * uy) / (ux * ux + uy * uy || 1);
+      const q = { x: a.x + t * ux, y: a.y + t * uy };
+      return t > 0 && t < 1 && inside(q) ? [q, p] : [p];
+    });
+    line.forEach((p, i) => {
+      const prev = line[i - 1];
       if (inside(p)) {
         // entering: start at the boundary
         if (prev && !inside(prev) && !cur.length) {
@@ -402,7 +515,26 @@ function toRoads(ways: OsmWay[], site: Site, centre: Vec2, radius: number, kerbM
     });
     flush();
   }
-  return roads;
+  return prune(roads, centre);
+}
+
+/** Leaves out scraps: stubs under 15 m that end nowhere and service roads connected to nothing, unless at the scene. */
+function prune(roads: Road[], centre: Vec2): Road[] {
+  const near = (r: Road) => r.strips[0].pts.some((p) => dist(p, centre) < MINOR_NEAR / 2);
+  let list = roads;
+  for (let pass = 0; pass < 3; pass++) {
+    const next = list.filter((r) => {
+      if (r.kind !== 'free' || near(r)) return true;
+      const p = r.strips[0].pts;
+      const long = polyLen(p) >= 15;
+      if (long && r.osmClass !== 'service') return true;
+      const loose = [p[0], p[p.length - 1]].filter((e) => !list.some((o) => o !== r && o.strips.some((q) => onStrip(q, e, -1)))).length;
+      return long ? loose < 2 : loose === 0;
+    });
+    if (next.length === list.length) break;
+    list = next;
+  }
+  return list;
 }
 
 /** Shift roads (e.g. to line OSM up with the aerial photo): rebuild from moved control points. */

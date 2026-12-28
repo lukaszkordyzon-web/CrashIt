@@ -193,14 +193,6 @@ export function groundMaterial(kind: GroundKind, o: { wet?: boolean; snow?: bool
         float gA = gf(vWP.xy * .22), gB = gf(vWP.xy * 1.3 + 40.);
         diffuseColor.rgb *= 1. + ${wear.toFixed(2)} * (gA - .5) * 1.6 + ${(wear * 0.5).toFixed(2)} * (gB - .5);
         ${kind === 'grass' ? 'diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.35, 1.12, .7), smoothstep(.5, .72, gf(vWP.xy * .5 + 9.)));' : ''}
-        ${
-          kind === 'asphalt'
-            ? `// patches of a newer surface
-        
-                float gP = smoothstep(.70, .705, gn(floor(vWP.xy * vec2(.18, .34)) * 1.37 + .5));
-        diffuseColor.rgb *= 1. - .16 * gP;`
-            : ''
-        }
         ${kind === 'marking' ? 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.13), .55 * smoothstep(.56, .7, gf(vWP.xy * 5.)));' : ''}
         float gW = 0.;
         ${o.wet ? `gW = ${kind === 'grass' ? '0.' : 'smoothstep(.53, .60, gf(vWP.xy * .42 + 11.))'}; diffuseColor.rgb *= mix(.58, .42, gW);` : ''}

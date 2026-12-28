@@ -7,9 +7,9 @@ import { useApp, useStill } from '../store';
 import { useUi } from '../store-extra';
 import type { SimpleCase } from './case';
 import { fitAll, fittable } from '../map/photo';
-import { clipToBox, fetchOsmBox, osmToRoadsBox } from './osm';
+import { clipToBox, fetchOsmBox, osmToRoadsBox, selectWays, skippedText } from './osm';
 import { anchorAt, AREA_MAX, areaOf, type Box, centreOf, coordLabel, FAR, inBox, moveBox } from './place';
-import { fetchSurround, type Surround, surroundOffset, terrainSlope } from './surround';
+import { fetchSurround, type Surround, surroundOffset, terrainSlope, tidySurround } from './surround';
 
 const km = (v: number) => (v / 1000).toFixed(1).replace('.', ',');
 const size = (w: number, h: number) => (Math.max(w, h) > 2000 ? `${km(w)} × ${km(h)} km` : `${Math.round(w)} × ${Math.round(h)} m`);
@@ -86,7 +86,7 @@ export function RealPlace() {
         : fetchOsmBox(site, box).then((ways) => {
             const roads = osmToRoadsBox(ways, site, box);
             if (same()) updateCase((q) => void (q.roads = [...(q.roads ?? []).filter((r) => r.src !== 'osm'), ...roads]));
-            note(true, `Drogi: ${roads.length}`);
+            note(true, `Drogi: ${roads.length}.${skippedText(selectWays(ways, site, centreOf(box)).skipped)}`);
           }),
     ]);
     const [o, t, b, r] = jobs;
@@ -100,7 +100,7 @@ export function RealPlace() {
         const next: Surround = b.status === 'fulfilled' ? { ...b.value } : { site: { lat: site.lat, lon: site.lon }, buildings: [], trees: [], lamps: [], ...(old ?? {}) };
         const terrain = t.status === 'fulfilled' ? t.value : old?.terrain;
         if (terrain) next.terrain = terrain;
-        q.surround = next;
+        q.surround = tidySurround(next, q.roads);
       });
     setBusy(false);
   };
