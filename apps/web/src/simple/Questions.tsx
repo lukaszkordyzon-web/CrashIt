@@ -1326,6 +1326,39 @@ function FreeRunPanel() {
   );
 }
 
+/** While computing: the speeds the search is closing in on, large, and how far it is. */
+function Searching({ share }: { share: number }) {
+  const { solver, built, caseData } = useStill();
+  const last = solver.history[solver.history.length - 1];
+  const keys = built?.scenario.unknowns.map((u) => u.key as string) ?? [];
+  const speed = (k: string) => {
+    const i = keys.indexOf(k);
+    return last && i >= 0 ? Math.round(last.eliteMean[i] * 3.6) : null;
+  };
+  return (
+    <div className="searching" data-testid="searching">
+      <p className="lead">Program próbuje różnych prędkości i zostawia te, przy których auta stają tam, gdzie je zaznaczono.</p>
+      <div className="hero">
+        {caseData.vehicles.map((v, i) => (
+          <div key={i} className="hero-card" style={{ borderColor: VEH_COLORS[i] }}>
+            <div className="hero-name">
+              <i className="sw" style={{ background: VEH_COLORS[i] }} /> {vehicleName(v, i)}
+            </div>
+            <div className="hero-num">
+              {speed(i ? 'v2' : 'v1') ?? '…'} <small>km/h</small>
+            </div>
+            <div className="hero-sub">na razie, wynik się zmienia</div>
+          </div>
+        ))}
+      </div>
+      <div className="progress" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(100 * share)}>
+        <div style={{ width: `${100 * share}%` }} />
+      </div>
+      <p className="muted">Sprawdzono {(last?.evaluations ?? 0).toLocaleString('pl')} możliwych przebiegów</p>
+    </div>
+  );
+}
+
 function SolvePanel() {
   const { caseData, solver, caseValues, autoSolve } = useStill();
   const { start, stop } = useSolver();
@@ -1368,21 +1401,18 @@ function SolvePanel() {
           </button>
         </div>
       )}
-      {!solver.running && <SolveChoice />}
-      {solver.running && <LiveLog />}
       {solver.running && (
-        <div className="cta">
-          <div className="progress">
-            <div style={{ width: `${Math.min(100, (100 * (last ? last.iter + 1 : 0)) / maxIter)}%` }} />
-          </div>
-          <p className="muted">
-            Szukam przebiegu zgodnego ze śladami… {last ? `${last.evaluations.toLocaleString('pl')} symulacji` : ''}
-          </p>
+        <>
+          <Searching share={Math.min(1, (last ? last.iter + 1 : 0) / maxIter)} />
           <button onClick={stop}>Przerwij</button>
-        </div>
+          <Fold title="Szczegóły obliczeń" testId="fold-log">
+            <LiveLog />
+          </Fold>
+        </>
       )}
       {solver.error && <div className="status status-critical">{solver.error}</div>}
       {caseValues && !solver.running && <Report />}
+      {!solver.running && <SolveChoice />}
       {!solver.running && solver.history.length > 0 && (
         <details className="looks">
           <summary>Zapis obliczeń ({solver.history[solver.history.length - 1].evaluations.toLocaleString('pl')} symulacji)</summary>

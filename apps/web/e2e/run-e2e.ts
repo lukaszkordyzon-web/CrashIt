@@ -98,7 +98,7 @@ try {
     await page.mouse.click(m.x + m.width * x, m.y + m.height * y);
   };
   const asked = (q: string) => page.waitForSelector(`[data-testid=q-${q}]`);
-  check((await page.locator('.story .word.blank').count()) >= 10, 'the story starts with blanks to fill in');
+  check((await page.locator('.brief .word.blank').count()) >= 10, 'the story starts with blanks to fill in');
   // the program leads: one question after another, each answered with one gesture
   await asked('place');
   await page.click('[data-testid=skip-load]');
@@ -164,7 +164,7 @@ try {
   check(st.caseData.vehicles[0].damage?.face === 'front' && st.caseData.vehicles[0].damage.other?.left?.[0] === 0, 'damage on two sides: front (main impact) and front of the left side');
   await page.click('[data-testid=next]');
   await asked('more');
-  check(/Oblicz/.test(await page.locator('[data-testid=next]').innerText()) && (await page.locator('.story .word.blank').count()) <= 2, 'the story is complete and the program offers to compute');
+  check(/Oblicz/.test(await page.locator('[data-testid=next]').innerText()) && (await page.locator('.brief .word.blank').count()) <= 2, 'the story is complete and the program offers to compute');
   if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/story.png` });
   const pb = await pic();
   // path of travel drawn on the map: two points, finished by clicking the impact point
@@ -279,8 +279,8 @@ try {
   await page.click('[data-testid=menu]');
   await page.click('[data-testid=menu-demo]');
   // the example starts computing by itself, the computations stream past live
-  await page.waitForSelector('[data-testid=live-log] .live-row', { timeout: 60_000 });
-  check(true, 'live computation log streams during the search');
+  await page.waitForFunction(() => /\d+ km\/h/.test(document.querySelector('[data-testid=searching] .hero-num')?.textContent ?? ''), null, { timeout: 60_000 });
+  check((await page.locator('[data-testid=live-log]').count()) === 0, 'during the search the speeds found so far are shown, the technical log only on demand');
   await page.waitForSelector('[data-testid=report]', { timeout: 180_000 });
   st = await state();
   const v1 = st.caseValues.v1 * 3.6;

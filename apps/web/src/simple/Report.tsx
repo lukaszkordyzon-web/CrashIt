@@ -30,6 +30,9 @@ export function Report() {
   const alerts = post ? solveAlerts(caseData, sc, post.marginals, ratio) : [];
   const nu = cost.nResiduals - sc.unknowns.length;
   const thin = nu <= 2;
+  // plain words for the usual culprits; the others are named by the solver
+  const wk = /^(x|y|pos|rest|psi)([12])$/.exec(worst?.key ?? '');
+  const worstText = !wk ? (worst?.label ?? '—') : wk[1] === 'psi' ? `w którą stronę auto P${wk[2]} stanęło przodem` : `gdzie stanęło auto P${wk[2]}`;
   const quality =
     out.status !== 'OK'
       ? { cls: 'status-critical', text: 'Model nie odtworzył zderzenia — sprawdź ustawienie pojazdów i miejsce zderzenia.' }
@@ -40,8 +43,8 @@ export function Report() {
             ? { cls: 'status-warning', text: 'Symulacja zgadza się ze śladami, ale coś w podanych danych do nich nie pasuje. Zobacz uwagi poniżej.' }
           : { cls: 'status-good', text: 'Dobre dopasowanie — symulacja zgadza się ze śladami.' }
         : ratio < 6
-          ? { cls: 'status-warning', text: `Przybliżone dopasowanie — największa rozbieżność: ${worst?.label ?? '—'}.` }
-          : { cls: 'status-serious', text: `Słabe dopasowanie — sprawdź dane (${worst?.label ?? '—'}).` };
+          ? { cls: 'status-warning', text: `Przybliżone dopasowanie — największa rozbieżność: ${worstText}.` }
+          : { cls: 'status-serious', text: `Słabe dopasowanie. Sprawdź dane: ${worstText}.` };
   const mu = sc.values.muRoad;
   const peak = sc.muPeak ?? 1;
   const warnings: Array<{ key: string; text: string }> = [...alerts];
@@ -66,8 +69,8 @@ export function Report() {
   const afterText = (i: number) => {
     const m = marg(i === 0 ? 'kb1' : 'kb2');
     if (!m) return null;
-    const what = m.q50 < 0.15 ? 'koła raczej toczyły się' : m.q50 > 0.6 ? 'raczej hamował dalej' : 'nie da się rozstrzygnąć';
-    return `po zderzeniu: ${what} (k_b ≈ ${m.q50.toFixed(2)}, 90%: ${m.q05.toFixed(2)}–${m.q95.toFixed(2)})`;
+    const what = m.q50 < 0.15 ? 'koła raczej toczyły się' : m.q50 > 0.6 ? 'raczej hamował dalej' : 'nie wiadomo, czy hamował';
+    return { text: `Po zderzeniu ${what}.`, detail: `współczynnik hamowania po zderzeniu k_b ≈ ${m.q50.toFixed(2)} (90%: ${m.q05.toFixed(2)}–${m.q95.toFixed(2)})` };
   };
   const modelText =
     sc.sim.impactModel === 'deformable'
@@ -114,8 +117,8 @@ export function Report() {
                     </div>
                   )}
                   {after && (
-                    <div className="hero-sub small" data-testid={`after-est${i}`}>
-                      {after}
+                    <div className="hero-sub" title={after.detail} data-testid={`after-est${i}`}>
+                      {after.text}
                     </div>
                   )}
                 </>

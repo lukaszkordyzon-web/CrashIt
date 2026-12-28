@@ -19,12 +19,12 @@ const kmh = (v: number) => `${Math.round(v * 3.6)} km/h`;
 /* --------------------------------- the story --------------------------------- */
 
 /** A phrase of the story: what is known, or a blank to fill in. */
-function Word({ ask, blank, children }: { ask: Ask; blank: string; children?: ReactNode }) {
+function Word({ ask, blank, children, car }: { ask: Ask; blank: string; children?: ReactNode; car?: 0 | 1 }) {
   const cur = useAsk();
   const ref = useRef<HTMLButtonElement>(null);
   // the phrase being filled in stays in sight
   useEffect(() => {
-    const [b, box] = [ref.current, ref.current?.closest('.story')];
+    const [b, box] = [ref.current, ref.current?.closest('.brief')];
     if (cur !== ask || !b || !box) return;
     const [r, q] = [b.getBoundingClientRect(), box.getBoundingClientRect()];
     if (r.bottom > q.bottom - 12) box.scrollTop += r.bottom - q.bottom + 16;
@@ -32,6 +32,7 @@ function Word({ ask, blank, children }: { ask: Ask; blank: string; children?: Re
   }, [cur, ask]);
   return (
     <button ref={ref} className={`word ${children ? '' : 'blank'} ${cur === ask ? 'on' : ''}`} aria-current={cur === ask ? 'step' : undefined} onClick={() => go(ask)} data-testid={`ask-${ask}`}>
+      {car !== undefined && <i className="tag-car" style={{ background: VEH_COLORS[car] }}>P{car + 1}</i>}
       {children || blank}
     </button>
   );
@@ -40,14 +41,22 @@ function Word({ ask, blank, children }: { ask: Ask; blank: string; children?: Re
 const damageText = (c: SimpleCase, i: number) => {
   const d = c.vehicles[i].damage;
   if (!d?.zones.length) return null;
-  return `${[d.face, ...(Object.keys(d.other ?? {}) as Array<keyof typeof FACE_LABEL | 'roof'>)].map((f) => (f === 'roof' ? 'dach' : FACE_LABEL[f])).join(', ')} (${SEVERITY[d.severity].label})`;
+  const faces = [d.face, ...(Object.keys(d.other ?? {}) as Array<keyof typeof FACE_LABEL | 'roof'>)].map((f) => (f === 'roof' ? 'dach' : FACE_LABEL[f]));
+  return (
+    <>
+      {faces.join(', ')}
+      <small>{SEVERITY[d.severity].label}</small>
+    </>
+  );
 };
 
 /** Further facts in a few words. */
 function moreText(c: SimpleCase): string {
   const out: string[] = [];
+  const how = c.vehicles.map((v) => (v.stationary ? 'none' : v.braking));
+  if (how[0] === how[1] && how[0] !== 'none') out.push(how[0] === 'abs' ? 'oba auta hamowały' : 'oba auta hamowały z blokadą kół');
+  else how.forEach((b, i) => b !== 'none' && out.push(`P${i + 1} ${BRAKING[b]}`));
   c.vehicles.forEach((v, i) => {
-    if (!v.stationary && v.braking !== 'none') out.push(`P${i + 1} ${BRAKING[v.braking]}`);
     if (v.skids?.length || v.skidBefore > 0) out.push(`ślady P${i + 1}`);
     if (v.restAttitude && v.restAttitude !== 'wheels') out.push(`P${i + 1} się przewróciło`);
   });
@@ -59,110 +68,114 @@ function Story() {
   const { caseData: c, caseValues, solver, freeRun } = useStill();
   const { simMode: mode, seen } = useUi();
   const free = mode === 'free';
+  const cur = useAsk();
   const known = (a: Ask) => answered(a, c, seen);
   const n = c.roads?.length ?? 0;
   const w = c.weather;
   const all = ASKS[mode].filter((a) => a !== 'result' && a !== 'more');
   const done = all.filter(known).length;
-  const car = (i: 0 | 1) => {
-    const v = c.vehicles[i];
-    const dist = v.rest && c.impact ? Math.hypot(v.rest.x - c.impact.x, v.rest.y - c.impact.y) : null;
-    return (
-      <p key={i}>
-        <i className="sw" style={{ background: VEH_COLORS[i] }} /> Auto P{i + 1} to{' '}
-        <Word ask={`car${i}`} blank="jaki model?">
-          {v.modelId && vehicleName(v, i)}
-        </Word>
-        {free ? (
-          <>
-            . Jechało{' '}
-            <Word ask={`path${i}`} blank="którędy?">
-              {known(`path${i}`) && `narysowanym torem (${polyLen(v.path!).toFixed(0)} m)`}
-            </Word>
-            .
-          </>
-        ) : (
-          <>
-            . {v.stationary ? 'Stało przodem' : 'Jechało'}{' '}
-            <Word ask={`from${i}`} blank="w którą stronę?">
-              {v.heading !== null && headingWord(v.heading)}
-            </Word>
-            , a po zderzeniu stanęło{' '}
-            <Word ask={`rest${i}`} blank="gdzie?">
-              {v.rest && (dist === null ? 'w zaznaczonym miejscu' : `${dist.toFixed(0)} m dalej`)}
-            </Word>
-            . Wgnieciony ma{' '}
-            <Word ask={`damage${i}`} blank="co?">
-              {damageText(c, i)}
-            </Word>
-            .
-          </>
-        )}
-      </p>
-    );
-  };
   const solved = !free && caseValues && !solver.running;
   // the same numbers as on the result cards: the median with the likely range, before that the best fit
   const speed = (k: 'v1' | 'v2') => {
     const m = solver.stale ? undefined : solver.posterior?.marginals.find((x) => x.key === k);
     return `P${k[1]} ${m ? `${Math.round(m.q50 * 3.6)} km/h (${Math.round(m.q05 * 3.6)}–${Math.round(m.q95 * 3.6)})` : kmh(caseValues![k])}`;
   };
+  /** One line of the comparison of the two vehicles. */
+  const both = (label: string, cell: (i: 0 | 1) => ReactNode) => (
+    <div className="brief-row">
+      <span className="brief-label">{label}</span>
+      {cell(0)}
+      {cell(1)}
+    </div>
+  );
+  const more = moreText(c);
   return (
-    <section className="story" data-testid="story" aria-label="opis zdarzenia">
-      <div className="story-bar" role="progressbar" aria-valuemin={0} aria-valuemax={all.length} aria-valuenow={done}>
-        <i style={{ width: `${(100 * done) / all.length}%` }} />
-      </div>
-      <p>
-        Sprawdzam,{' '}
+    <section className="brief" data-testid="story" aria-label="opis zdarzenia">
+      <div className="brief-top">
         <Word ask="goal" blank="">
-          {free ? 'co się stanie, gdy auta ruszą' : 'jak szybko jechały auta'}
+          {free ? 'Co by się stało, gdyby…?' : 'Jak szybko jechały?'}
         </Word>
-        .
-      </p>
-      <p>
-        Miejsce:{' '}
+        <span className="brief-count" role="progressbar" aria-valuemin={0} aria-valuemax={all.length} aria-valuenow={done}>
+          {done < all.length ? `${done} z ${all.length}` : 'opis gotowy'}
+          <span className="story-bar">
+            <i style={{ width: `${(100 * done) / all.length}%` }} />
+          </span>
+        </span>
+      </div>
+      <div className="brief-row wide">
+        <span className="brief-label">Miejsce</span>
         <Word ask="place" blank="gdzie to było?">
           {known('place') && (c.site.label || 'wskazane na mapie')}
         </Word>
-        , na planie{' '}
+      </div>
+      <div className="brief-row">
+        <span className="brief-label">Droga</span>
         <Word ask="roads" blank="jakie ulice?">
-          {(n > 0 || known('roads')) && (n ? `${n} ${n === 1 ? 'droga' : n % 10 > 1 && n % 10 < 5 && (n % 100 < 12 || n % 100 > 14) ? 'drogi' : 'dróg'}` : 'bez dróg')}
+          {(n > 0 || known('roads')) && (n ? 'plan gotowy' : 'bez planu')}
         </Word>
-        . Jezdnia{' '}
-        <Word ask="weather" blank="jaka?">
-          {known('weather') && `${SURFACES[c.surface].label}${w ? `, ${SKY[w.sky].label}, ${LIGHT[w.light]}` : ''}`}
+        <Word ask="weather" blank="jaka jezdnia?">
+          {known('weather') && `${SURFACES[c.surface].label}${w && w.sky !== 'clear' ? `, ${SKY[w.sky].label}` : ''}${w && w.light !== 'day' ? `, ${LIGHT[w.light]}` : ''}`}
         </Word>
-        .
-        {!free && (
-          <>
-            {' '}
-            Zderzenie{' '}
-            <Word ask="impact" blank="w którym punkcie?">
-              {c.impact && 'w zaznaczonym punkcie'}
-            </Word>
-            .
-          </>
-        )}
-      </p>
-      {car(0)}
-      {car(1)}
+      </div>
       {!free && (
-        <p>
-          Przyjęto też:{' '}
-          <Word ask="more" blank="coś jeszcze?">
-            {moreText(c) || (known('more') && 'nic więcej')}
+        <div className="brief-row wide">
+          <span className="brief-label">Zderzenie</span>
+          <Word ask="impact" blank="w którym punkcie?">
+            {c.impact && 'zaznaczone na mapie'}
           </Word>
-          .
-        </p>
+        </div>
       )}
-      <p className="story-end">
-        Wynik:{' '}
-        <Word ask="result" blank={free ? 'puść auta' : 'do obliczenia'}>
-          {free
-            ? freeRun && freeSummary(freeRun.result)[0].replace(/\.$/, '')
-            : solved && `${speed('v1')}, ${speed('v2')}${solver.stale ? ' (opis się zmienił, przelicz)' : ''}`}
-        </Word>
-      </p>
+      <div className="brief-cars">
+        {both('Auto', (i) => (
+          <Word ask={`car${i}`} blank="jaki model?" car={i}>
+            {c.vehicles[i].modelId && vehicleName(c.vehicles[i], i)}
+          </Word>
+        ))}
+        {free
+          ? both('Tor', (i) => (
+              <Word ask={`path${i}`} blank="którędy?">
+                {known(`path${i}`) && `${polyLen(c.vehicles[i].path!).toFixed(0)} m`}
+              </Word>
+            ))
+          : (
+              <>
+                {both('Jechało', (i) => (
+                  <Word ask={`from${i}`} blank="w którą stronę?">
+                    {c.vehicles[i].stationary ? c.vehicles[i].heading !== null && 'stało' : c.vehicles[i].heading !== null && headingWord(c.vehicles[i].heading!)}
+                  </Word>
+                ))}
+                {both('Stanęło', (i) => {
+                  const r = c.vehicles[i].rest;
+                  return (
+                    <Word ask={`rest${i}`} blank="gdzie?">
+                      {r && (c.impact ? `${Math.hypot(r.x - c.impact.x, r.y - c.impact.y).toFixed(0)} m dalej` : 'zaznaczone')}
+                    </Word>
+                  );
+                })}
+                {both('Wgniecione', (i) => (
+                  <Word ask={`damage${i}`} blank="co?">
+                    {damageText(c, i)}
+                  </Word>
+                ))}
+              </>
+            )}
+      </div>
+      {!free && (
+        <div className="brief-row wide">
+          <span className="brief-label">Założenia</span>
+          <Word ask="more" blank="wiesz coś jeszcze?">
+            {more || (known('more') && 'brak')}
+          </Word>
+        </div>
+      )}
+      {cur !== 'result' && (
+        <div className="brief-row wide">
+          <span className="brief-label">Wynik</span>
+          <Word ask="result" blank={free ? 'puść auta' : 'do obliczenia'}>
+            {free ? freeRun && freeSummary(freeRun.result)[0].replace(/\.$/, '') : solved && `${speed('v1')}, ${speed('v2')}${solver.stale ? ' (opis się zmienił, przelicz)' : ''}`}
+          </Word>
+        </div>
+      )}
     </section>
   );
 }
