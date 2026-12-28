@@ -32,6 +32,7 @@ export function CarTop({
   variant = 'solid',
   crush = null,
   progress = 1,
+  steer = null,
   sx,
   sy,
   k,
@@ -45,6 +46,8 @@ export function CarTop({
   variant?: CarVariant;
   crush?: CrushField | null;
   progress?: number;
+  /** Steering angle of the front wheels [rad]; the wheels are drawn through the body when given. */
+  steer?: number | null;
   sx: (x: number) => number;
   sy: (y: number) => number;
   k: number;
@@ -135,6 +138,32 @@ export function CarTop({
       {d.taillights.map((h, i) => (
         <polygon key={`t${i}`} points={poly(h)} fill="#c8232c" />
       ))}
+      {steer !== null &&
+        [
+          [v.lf, 1, steer],
+          [v.lf, -1, steer],
+          [-v.lr, 1, 0],
+          [-v.lr, -1, 0],
+        ].map(([x, side, a], i) => {
+          const r = v.wheelRadius ?? 0.31;
+          return (
+            <rect
+              key={`w${i}`}
+              className="car-wheel"
+              x={-r}
+              y={-0.13}
+              width={2 * r}
+              height={0.26}
+              rx={0.06}
+              transform={`translate(${x},${side * (v.track / 2)}) rotate(${(a * 180) / Math.PI})`}
+              fill="#0d0e10"
+              stroke="#ffffff"
+              strokeOpacity={0.75}
+              strokeWidth={0.8}
+              vectorEffect="non-scaling-stroke"
+            />
+          );
+        })}
       {damaged.length > 1 && progress > 0 && (
         <>
           <polyline points={poly(damaged)} fill="none" stroke="#ff5a4d" strokeWidth={3} strokeLinecap="round" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />

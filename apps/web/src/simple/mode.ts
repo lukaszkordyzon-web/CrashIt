@@ -1,7 +1,7 @@
 import { impactGeometry, NEUTRAL_VALUES } from '@crashit/physics-core';
 import { useApp } from '../store';
 import { useUi } from '../store-extra';
-import { layoutPreview, type Missing, missingFor, onRails, pathHeading, type SimpleCase } from './case';
+import { emptyCase, layoutPreview, type Missing, missingFor, onRails, pathHeading, type SimpleCase } from './case';
 import { freeMissing, runFree } from './freerun';
 
 /** What is still needed for the chosen way of working. */
@@ -87,13 +87,15 @@ export function chooseMode(m: 'solve' | 'free'): void {
   useUi.getState().setSimMode(m);
   if (m === 'solve') {
     app.setFreeRun(null);
-    if (sample && cars(c) === sample)
+    if (sample && cars(c) === sample) {
       app.updateCase((q) =>
         q.vehicles.forEach((v) => {
           v.modelId = null;
           delete v.path;
         }),
       );
+      app.setStep('place');
+    }
     // cars let go along their paths: the reconstruction uses the same paths
     else if (!c.impact && c.vehicles.every((v) => (v.path?.length ?? 0) > 1)) app.updateCase((q) => void (q.rails = true));
     sample = '';
@@ -105,6 +107,17 @@ export function chooseMode(m: 'solve' | 'free'): void {
     app.updateCase((q) => sampleCars(q, useUi.getState().mapCenter));
     if (fresh) sample = cars(useApp.getState().caseData);
   } else if (pathsWithoutImpact(structuredClone(c))) app.updateCase((q) => void pathsWithoutImpact(q));
+}
+
+/** A new case: straight onto the board, two cars ready to be let go; the reconstruction is one click away. */
+export function startNew(): void {
+  const app = useApp.getState();
+  app.setCase(emptyCase());
+  app.setView('2d');
+  useUi.setState({ mapCenter: { x: 0, y: 0 } });
+  chooseMode('free');
+  // nothing to take back yet
+  useApp.setState({ firstVisit: false, past: [], future: [] });
 }
 
 /** Compute the free run for the present settings; the cars wait at the start. */

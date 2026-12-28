@@ -139,6 +139,8 @@ export interface DrivePlan {
   path: readonly Vec2[];
   /** Speed held (cruise) [m/s]. */
   speed: number;
+  /** The driver slows down for the bends as an ordinary driver does (default: holds the speed whatever comes). */
+  easeBends?: boolean;
   /** Start braking this far along the path [m] (null = no braking). */
   brakeAt?: number | null;
   /** Braking: share of the grip with ABS (1 = full ABS braking, ≈ 0.93 of the peak grip). */
@@ -151,6 +153,17 @@ export interface DrivePlan {
   rearDrive?: boolean;
   /** Driver's lag behind the path (perception and neuromuscular) [s]. */
   lag?: number;
+}
+
+/**
+ * Speed along the path of a driver who sets out at `speed` and slows down for the bends: sideways no more than 0.45 of
+ * the grip, braking at 3 m/s² before them and picking up at 1.8 m/s² after.
+ */
+export function bendSpeeds(c: PathCurve, speed: number, mu: number, g = 9.81): number[] {
+  const v = c.k.map((k) => Math.min(speed, Math.max(Math.min(speed, 2.5), Math.sqrt((0.45 * mu * g) / Math.max(1e-4, Math.abs(k))))));
+  for (let i = v.length - 2; i >= 0; i--) v[i] = Math.min(v[i], Math.sqrt(v[i + 1] ** 2 + 2 * 3 * (c.s[i + 1] - c.s[i])));
+  for (let i = 1; i < v.length; i++) v[i] = Math.min(v[i], Math.sqrt(v[i - 1] ** 2 + 2 * 1.8 * (c.s[i] - c.s[i - 1])));
+  return v;
 }
 
 /** Arc length of the point of the path closest to p, searched around the previous index. */
@@ -219,7 +232,7 @@ export interface DriverLog {
  * (ABS, or locked wheels). It does not slow down for curves: a curve too sharp for the speed makes the car run wide
  * (or spin), as it would.
  */
-export function pathDriver(veh: VehicleParams, plan: DrivePlan, mu: number, g = 9.81, peak = 1): { control: (t: number, st: DriveState) => DriveCommand; curve: PathCurve; log: DriverLog } {
+export function pathDriver(veh: VehicleParams, plan: DrivePlan, mu: number, g = 9.81, peak = 1): { control: (t: number, st: DriveState) => DriveCommand; curve: PathCurve; log: DriverLog; v0: number } {
   const c = pathCurve(plan.path);
   const L = veh.lf + veh.lr;
   const dMax = maxSteer(veh);
@@ -229,6 +242,12 @@ export function pathDriver(veh: VehicleParams, plan: DrivePlan, mu: number, g = 
   const power = veh.power ?? 65 * veh.mass;
   const drv = plan.rearDrive ? 'RWD' : (veh.drive ?? 'FWD');
   const driven = drv === 'RWD' ? [2, 3] : drv === 'AWD' ? [0, 1, 2, 3] : [0, 1];
+  const vb = plan.easeBends ? bendSpeeds(c, plan.speed, mu, g) : null;
+  const v0 = vb?.[0] ?? plan.speed;
+  const end = c.p[c.p.length - 1];
+  const before = c.p[Math.max(0, c.p.length - 2)];
+  const el = Math.hypot(end.x - before.x, end.y - before.y) || 1;
+  const [ex, ey] = [(end.x - before.x) / el, (end.y - before.y) / el];
   let delta = 0;
   let want = 0;
   let idx = 0;
@@ -244,13 +263,22 @@ export function pathDriver(veh: VehicleParams, plan: DrivePlan, mu: number, g = 
     const rear = { x: st.x - cp * veh.lr, y: st.y - sp * veh.lr };
     const pr = project(c, { x: st.x, y: st.y }, idx);
     idx = pr.i;
-    const sNow = c.s[idx];
-    log.s = Math.max(log.s, sNow);
+    // past the end of the line it goes straight on, and is brought to a stop
+    const over = idx >= c.p.length - 1 ? Math.max(0, (st.x - end.x) * ex + (st.y - end.y) * ey) : 0;
+    if (over > 0) {
+      const across = ex * (st.y - end.y) - ey * (st.x - end.x);
+      pr.d = Math.abs(across);
+      pr.side = Math.sign(across);
+    }
+    const sNow = c.s[idx] + over;
+    log.s = Math.max(log.s, Math.min(sNow, c.length));
     const onPath = sNow < c.length - 0.5;
     if (onPath && pr.d > log.maxOff) (log.maxOff = pr.d), (log.maxOffAt = sNow);
     const speed = Math.hypot(st.u, st.v);
     const beta = speed > 3 ? Math.abs(Math.atan2(st.v, Math.abs(st.u))) : 0;
     if (onPath) log.maxBeta = Math.max(log.maxBeta, beta);
+    // a tight turn alone puts the body at an angle to its way: only what goes beyond it is a slide
+    const slide = beta - Math.abs(Math.atan((veh.lr * Math.tan(delta)) / L));
     const Ld = Math.max(4, Math.min(25, 2.5 + 0.35 * speed));
     const tgt = pointAt(c, sNow + Ld);
     const dx = tgt.x - rear.x;
@@ -270,7 +298,7 @@ export function pathDriver(veh: VehicleParams, plan: DrivePlan, mu: number, g = 
     // lost: ran off the path by more than half a lane, slid, or held at full lock
     if (Math.abs(delta) > 0.97 * dMax && speed > 1.5) sat += dt;
     else sat = Math.max(0, sat - dt);
-    if (beta > 0.14) slid += dt;
+    if (slide > 0.1) slid += dt;
     else slid = Math.max(0, slid - dt);
     if (!log.lost && sNow < c.length - 1) {
       const why = pr.d > OFF_LIMIT ? 'off' : slid > 0.2 ? 'slide' : sat > 0.5 ? 'lock' : null;
@@ -287,11 +315,15 @@ export function pathDriver(veh: VehicleParams, plan: DrivePlan, mu: number, g = 
       if (plan.lockBrake) return { steer: delta, fx, hold: speed > 0.3, lock: true };
       return { steer: delta, fx, hold: speed > 0.3, brake: Math.max(0, Math.min(1, plan.brake ?? 1)) };
     }
+    // lost: he stamps on the brake
+    if (log.lost) return { steer: delta, fx, hold: speed > 0.3, brake: 1 };
+    if (over > 0) return { steer: delta, fx, hold: speed > 0.3, brake: 3 / (mu * peak * g) };
     // cruise: hold the set speed (engine up to aEngine and its power, engine braking about 1 m/s²);
     // a sliding car gets no throttle
-    const err = plan.speed - st.u;
-    let a = Math.max(-1, Math.min(aEngine, 1.5 * err, power / (veh.mass * Math.max(1, speed))));
-    if (beta > 0.07 && a > 0) a = 0;
+    const vWant = vb ? vb[Math.min(vb.length - 1, idx)] : plan.speed;
+    const err = vWant - st.u;
+    let a = Math.max(vb ? -4 : -1, Math.min(aEngine, 1.5 * err, power / (veh.mass * Math.max(1, speed))));
+    if (slide > 0.05 && a > 0) a = 0;
     if (a >= 0) {
       const F = veh.mass * a;
       for (const j of driven) fx[j] = F / driven.length;
@@ -300,5 +332,5 @@ export function pathDriver(veh: VehicleParams, plan: DrivePlan, mu: number, g = 
     // engine braking: a light brake on the wheels
     return { steer: delta, fx, hold: true, brake: -a / (mu * peak * g) };
   };
-  return { control, curve: c, log };
+  return { control, curve: c, log, v0 };
 }

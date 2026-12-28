@@ -1,4 +1,5 @@
 import {
+  bendSpeeds,
   type DrivePlan,
   gripAccel,
   minTurnRadius,
@@ -25,6 +26,8 @@ export interface VehicleDrive {
   brake: 'abs' | 'locked';
   /** Reaches the start of its path this much later than the other vehicle [s] (it comes from further away, at its speed). */
   delay?: number;
+  /** Holds the speed even through bends that are too tight for it (default: slows down for them). */
+  flatOut?: boolean;
 }
 
 export const defaultDrive = (i: number): VehicleDrive => ({ speed: i === 0 ? 50 : 40, brakeAt: null, brake: 'abs' });
@@ -66,10 +69,20 @@ export function meetingLag(c: SimpleCase): number | null {
     const way = best.s[i];
     // it stands there from the beginning
     if (v0 < 0.3) return way < 3 ? 0 : null;
-    if (d.brakeAt === null || way <= d.brakeAt) return way / v0;
+    // time to a place on the path, with the slowing down for bends
+    const w = d.flatOut ? null : bendSpeeds(cs[i], v0, s.mu);
+    const reach = (to: number) => {
+      if (!w) return { t: to / v0, v: v0 };
+      let t = 0;
+      let k = 1;
+      for (; k < w.length && cs[i].s[k] <= to; k++) t += (2 * (cs[i].s[k] - cs[i].s[k - 1])) / (w[k] + w[k - 1]);
+      return { t, v: w[k - 1] };
+    };
+    if (d.brakeAt === null || way <= d.brakeAt) return reach(way).t;
+    const b = reach(d.brakeAt);
     const a = s.mu * 9.81 * (d.brake === 'locked' ? 1 : 0.93 * s.peak);
-    const rest = v0 * v0 - 2 * a * (way - d.brakeAt);
-    return rest <= 0 ? null : d.brakeAt / v0 + (v0 - Math.sqrt(rest)) / a;
+    const rest = b.v * b.v - 2 * a * (way - d.brakeAt);
+    return rest <= 0 ? null : b.t + (b.v - Math.sqrt(rest)) / a;
   });
   return t[0] === null || t[1] === null ? null : Math.round((t[0] - t[1]) * 10) / 10;
 }
@@ -131,7 +144,7 @@ export function runFree(c: SimpleCase): FreeRunView | null {
   const plans = c.vehicles.map((v, i): DrivePlan | null => {
     const d = driveOf(v, i);
     const from = leadIn(v, i);
-    return { path: from ? [from, ...v.path!] : v.path!, speed: Math.max(0, d.speed) / 3.6, brakeAt: d.brakeAt === null ? null : d.brakeAt + lead[i], brake: 1, lockBrake: d.brake === 'locked' };
+    return { path: from ? [from, ...v.path!] : v.path!, speed: Math.max(0, d.speed) / 3.6, brakeAt: d.brakeAt === null ? null : d.brakeAt + lead[i], brake: 1, easeBends: !d.flatOut, lockBrake: d.brake === 'locked' };
   }) as [DrivePlan | null, DrivePlan | null];
   const result = freeRun(sc, plans, parked, { recordDt: 0.02 });
   // distances are told from the start of the drawn path

@@ -21,6 +21,10 @@ describe('the description can be filled in any order', () => {
   });
   it('one click on the map after another: only what a click can place', () => {
     const c = emptyCase();
+    // solved along the paths nothing but the wrecks is placed by a click
+    expect(nextOnMap('car1', c)).toBeNull();
+    expect(nextBlank('car1', { ...c, vehicles: c.vehicles.map((v) => ({ ...v, modelId: 'toyota-yaris-4' })) as typeof c.vehicles }, 'solve')).toBe('path0');
+    c.rails = false;
     expect(nextOnMap('impact', c)).toBe('from0');
     // a car without a model cannot be placed where it stopped
     expect(nextOnMap('from1', c)).toBeNull();

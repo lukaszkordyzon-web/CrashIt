@@ -11,11 +11,10 @@ import { replayStart, speedAt } from './playback';
 import { Icon } from './components/icons';
 import { Popover } from './components/ui';
 import { ToolDock } from './map/ToolDock';
-import { emptyCase, type SimpleCase } from './simple/case';
+import { type SimpleCase } from './simple/case';
 import { demoCase } from './simple/demo';
-import { Welcome } from './simple/Welcome';
 import { CarsHere } from './simple/FreeBoard';
-import { chooseMode } from './simple/mode';
+import { chooseMode, startNew } from './simple/mode';
 import { useUi } from './store-extra';
 import { StoryPanel } from './simple/Story';
 import { SolverPanel } from './solver/SolverPanel';
@@ -38,7 +37,7 @@ function download(name: string, data: unknown) {
 
 export function App() {
   const app = useStill();
-  const { mode, setMode, scenario, setScenario, caseData, setCase, welcome } = app;
+  const { mode, setMode, scenario, setScenario, caseData, setCase } = app;
   const fileRef = useRef<HTMLInputElement>(null);
   const simple = mode === 'simple';
 
@@ -57,6 +56,11 @@ export function App() {
       app.setSolver({ error: `Nie można wczytać pliku: ${e}` });
     }
   };
+
+  // the first visit starts on the board, with two cars to try
+  useEffect(() => {
+    if (useApp.getState().firstVisit) startNew();
+  }, []);
 
   // Ctrl+Z / Ctrl+Shift+Z outside text fields (there the browser undoes the typing)
   useEffect(() => {
@@ -131,15 +135,14 @@ export function App() {
                         label="Nowa sprawa"
                         confirmLabel="Usunąć obecną? Kliknij ponownie"
                         onConfirm={item(() => {
-                          setCase(emptyCase());
-                          app.setStep('place');
-                          app.setWelcome(true);
+                          startNew();
                         })}
                       />
                       <hr />
                       <button onClick={item(() => setMode('expert'))} data-testid="mode-expert">
                         Tryb ekspercki
                       </button>
+                      <p className="muted small menu-note">Obliczenia odbywają się w Twojej przeglądarce. Na zewnątrz trafiają tylko zapytania o mapę i dane miejsca.</p>
                     </>
                   )}
                 </>
@@ -175,7 +178,6 @@ export function App() {
           </div>
         </aside>
       )}
-      {simple && welcome && <Welcome />}
     </div>
   );
 }
@@ -187,7 +189,7 @@ export function openDemo() {
   st.setCase(demoCase());
   st.setStep('result');
   st.setAutoSolve(true);
-  st.setWelcome(false);
+  st.setFirstVisit(false);
 }
 
 function ExpertLeft() {
@@ -277,7 +279,7 @@ function Timeline() {
       const act = getActive();
       if (!act) return;
       const end = replayEnd(act.outcome);
-      const t = st.time + (rate * Math.min(100, now - last)) / 1000;
+      const t = st.time + (rate * Math.min(500, now - last)) / 1000;
       last = now;
       if (t >= end) {
         st.setTime(end);

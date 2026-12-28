@@ -1,7 +1,7 @@
 import { bodyCorners, layoutGeometry, NEUTRAL_VALUES, type Obstacle, OBSTACLE_PROPS, type Pose } from '@crashit/physics-core';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { EVIDENCE_COLOR, VEH_COLORS } from '../colors';
-import { crushProgress, posesAt, smoothPath, toWorld, wheelPaths } from '../playback';
+import { crushProgress, posesAt, steerAt, smoothPath, toWorld, wheelPaths } from '../playback';
 import { driveOf, leadIn, pathCheck } from '../simple/freerun';
 import { caseRoadGeometry, caseVehicleParams, CONTACT_EFFECT, SURFACES, damageSpec, layoutPreview, REST_ATTITUDE, SKID_KINDS, vehicleName, onRails } from '../simple/case';
 import { type Corner, makeRoad, onStrip, polyLen, rebuildRoad, ROAD_KINDS } from '../simple/roads';
@@ -617,7 +617,7 @@ export function MapPlan() {
   const hint = !simple
     ? null
     : pathDraw !== null
-      ? `Klikaj kolejne punkty toru P${pathDraw + 1}${free ? '' : ', a na końcu miejsce zderzenia'}`
+      ? `Klikaj kolejne punkty toru P${pathDraw + 1}${free ? '' : onRails(caseData) ? ', dalej przez miejsce zderzenia' : ', a na końcu miejsce zderzenia'}`
       : tap === 'impact' && !caseData.impact
         ? 'Kliknij miejsce zderzenia'
         : tap === 'from' && caseData.vehicles[askCar!].heading === null
@@ -785,7 +785,7 @@ export function MapPlan() {
             const from = free && !editing ? leadIn(v, i) : null;
             // stretches the car cannot drive at the speed in play (free run: the set speed; solved: the found one)
             const cv = caseValues;
-            const speed = free ? driveOf(v, i).speed / 3.6 : cv ? (i === 0 ? cv.v1 : cv.v2) : 0;
+            const speed = free ? (driveOf(v, i).flatOut ? driveOf(v, i).speed / 3.6 : 0) : cv ? (i === 0 ? cv.v1 : cv.v2) : 0;
             const chk = pathDraw === i ? null : pathCheck(all, speed, cv?.muRoad ?? SURFACES[caseData.surface].mu, vparams[i], SURFACES[caseData.surface].peak);
             return (
               <g key={`path${i}`} opacity={replay ? 0.45 : 0.9} data-testid={`path${i}`}>
@@ -989,7 +989,7 @@ export function MapPlan() {
               ))}
             {poses &&
               poses.map((p, i) => (
-                <CarTop key={`cur${i}`} v={sc.vehicles[i]} pose={p} color={VEH_COLORS[i]} crush={replayFields[i]} progress={crushProgress(t, out)} sx={sx} sy={sy} k={view.k} testId={`car${i}`} />
+                <CarTop key={`cur${i}`} v={sc.vehicles[i]} pose={p} color={VEH_COLORS[i]} crush={replayFields[i]} progress={crushProgress(t, out)} steer={steerAt(sc, out, t, i)} sx={sx} sy={sy} k={view.k} testId={`car${i}`} />
               ))}
             {out.status !== 'NO_CONTACT' && !simple && (
               <g>

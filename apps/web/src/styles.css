@@ -412,15 +412,6 @@ ul.parts li b { font-weight: 600; }
   border-radius: 50%;
 }
 
-/* ============================ welcome ============================ */
-.modal-bg { position: fixed; inset: 0; background: #17181a80; display: grid; place-items: center; z-index: 50; padding: 16px; overflow: auto; }
-.modal { background: var(--surface-1); border-radius: 24px; box-shadow: 0 24px 80px #0006; overflow: hidden; }
-.welcome { display: grid; grid-template-columns: 1fr 1fr; width: min(900px, 100%); }
-.welcome-pic { width: 100%; height: 100%; min-height: 200px; display: block; }
-.welcome-text { padding: 36px 34px; display: flex; flex-direction: column; gap: 12px; }
-.welcome h1 { margin: 26px 0 0; font-size: 38px; line-height: 1.05; letter-spacing: -0.035em; font-weight: 650; }
-.welcome .lead { font-size: 16px; margin-bottom: 14px; }
-.welcome p.muted { margin-top: 10px; }
 
 /* live computation log */
 .live { border-radius: 14px; background: #0f1114; overflow: hidden; }
@@ -499,10 +490,6 @@ ul.parts li b { font-weight: 600; }
   .view3d-bar > .push { margin-left: 0; }
   .timeline { gap: 10px; flex-wrap: wrap; }
   .timeline .speed, .timeline .time { min-width: 0; }
-  .welcome { grid-template-columns: 1fr; }
-  .welcome-pic { height: 190px; }
-  .welcome-text { padding: 22px 20px; }
-  .welcome h1 { margin-top: 8px; font-size: 32px; }
   .menu .pop { right: -100px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
@@ -559,13 +546,8 @@ ul.parts li b { font-weight: 600; }
 .free-result.hit { color: #a33a08; }
 .cars-here { position: absolute; z-index: 6; left: 50%; bottom: 24px; transform: translateX(-50%); padding: 12px 20px; box-shadow: var(--shadow); }
 .searching { display: flex; flex-direction: column; gap: 14px; }
-.choice { display: grid; grid-template-columns: 1fr auto; gap: 2px 12px; align-items: center; text-align: left; padding: 15px 17px; border-radius: 14px; border-width: 1.5px; width: 100%; }
-.choice b { font-size: 16px; font-weight: 620; }
-.choice span { color: var(--text-secondary); grid-column: 1; }
-.choice .icon { grid-column: 2; grid-row: 1 / 3; }
-.choice.on, .welcome .choice:hover { border-color: var(--accent); }
-.choice.on { box-shadow: inset 0 0 0 1px var(--accent); }
 .wizard-nav .quiet { padding: 12px 10px; }
 @media (max-width: 900px) {
   .free-foot { position: sticky; bottom: 0; z-index: 3; }
 }
+.menu .menu-note { max-width: 250px; padding: 6px 10px; margin: 0; }

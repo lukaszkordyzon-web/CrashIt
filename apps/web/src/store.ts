@@ -58,7 +58,7 @@ interface AppState {
   /** Solved parameter values for the case (null = not solved yet). */
   caseValues: ParamValues | null;
   built: Built | null;
-  welcome: boolean;
+  firstVisit: boolean;
   /** Start computing as soon as the result step is shown (example case). */
   autoSolve: boolean;
   // expert mode
@@ -84,7 +84,7 @@ interface AppState {
   /** Change the case without touching the reconstruction (analysis assumptions, notes). */
   updateCaseMeta: (fn: (draft: SimpleCase) => void) => void;
   applyCaseSolution: (values: ParamValues) => void;
-  setWelcome: (w: boolean) => void;
+  setFirstVisit: (w: boolean) => void;
   setAutoSolve: (a: boolean) => void;
   setScenario: (sc: Scenario, keepResult?: boolean) => void;
   update: (fn: (draft: Scenario) => void) => void;
@@ -141,7 +141,7 @@ export const useApp = create<AppState>((set, get) => ({
   step: stepOf(saved?.step),
   caseValues: saved?.caseValues ?? null,
   built: build(initialCase, saved?.caseValues ?? null),
-  welcome: !saved,
+  firstVisit: !saved,
   autoSolve: false,
   scenario: initialExpert,
   outcome: run(initialExpert),
@@ -211,7 +211,7 @@ export const useApp = create<AppState>((set, get) => ({
     const c = get().caseData;
     set({ caseValues: values, built: build(c, values), freeRun: null, time: -PRE_IMPACT_T });
   },
-  setWelcome: (welcome) => set({ welcome }),
+  setFirstVisit: (firstVisit) => set({ firstVisit }),
   setAutoSolve: (autoSolve) => set({ autoSolve }),
   setScenario: (sc, keepResult = false) =>
     set({

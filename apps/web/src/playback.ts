@@ -91,6 +91,24 @@ export function rollAt(o: SimOutcome, t: number, i: number): number {
   return a + ((b - a) * (t - tr[lo].t)) / (tr[hi].t - tr[lo].t || 1);
 }
 
+/**
+ * Steering angle of the front wheels [rad, + = left]: the driver's own in a free run, otherwise where the front axle is
+ * going. After the impact nobody steers: the wheels stay as they were.
+ */
+export function steerAt(sc: Scenario, o: SimOutcome, t: number, i: number): number {
+  const tb = Math.min(t, 0);
+  if (o.pre?.length) return sampleAt(o.pre, tb, i)[7] ?? 0;
+  const ap = approaches(sc, o)[i];
+  const h = 0.05;
+  const a = ap.at(tb - h);
+  const b = ap.at(tb);
+  const psi = (a.psi + b.psi) / 2;
+  const [dx, dy] = [b.x - a.x, b.y - a.y];
+  const u = Math.cos(psi) * dx + Math.sin(psi) * dy;
+  if (u < 0.02) return 0;
+  return Math.max(-0.6, Math.min(0.6, Math.atan2(Math.cos(psi) * dy - Math.sin(psi) * dx + wrap(b.psi - a.psi) * sc.vehicles[i].lf, u)));
+}
+
 /** Speed (m/s) of vehicle i at time t. */
 export function speedAt(sc: Scenario, o: SimOutcome, t: number, i: number): number {
   if (o.pre?.length && (t < 0 || !o.post?.trajectory?.length)) {

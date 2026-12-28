@@ -72,8 +72,8 @@ function ModeTabs() {
     <div className="tabs mode-tabs" data-testid="sim-mode">
       {(
         [
-          ['solve', 'Jak szybko jechały?', 'Znasz skutki, program odtworzy prędkości'],
           ['free', 'Co by się stało?', 'Wybierasz tory i prędkości, program pokaże skutek'],
+          ['solve', 'Jak szybko jechały?', 'Znasz skutki, program odtworzy prędkości'],
         ] as const
       ).map(([m, label, title]) => (
         <button key={m} className={`tab ${mode === m ? 'active' : ''}`} aria-pressed={mode === m} title={title} onClick={() => mode !== m && chooseMode(m)} data-testid={`goal-${m}`}>
@@ -275,22 +275,43 @@ function PathTools({ i }: { i: 0 | 1 }) {
   );
 }
 
+/** Did the car move at all? One that stood has no path: the case is then solved from the impact point. */
+function Moving({ i }: { i: 0 | 1 }) {
+  const { caseData, updateCase } = useStill();
+  return (
+    <Chips<'go' | 'stood'>
+      testId={`moving${i}`}
+      value={caseData.vehicles[i].stationary ? 'stood' : 'go'}
+      onChange={(m) => {
+        updateCase((c) => {
+          // directions already drawn as paths are kept
+          if (onRails(c)) c.vehicles.forEach((v) => (v.heading = pathHeading(v) ?? v.heading));
+          c.vehicles[i].stationary = m === 'stood';
+        });
+        go(`${onRails(useApp.getState().caseData) ? 'path' : 'from'}${i}`);
+      }}
+      options={[
+        ['go', 'jechało'],
+        ['stood', 'stało w miejscu', 'np. czekało na skręt'],
+      ]}
+    />
+  );
+}
+
 function FromQuestion({ i }: { i: 0 | 1 }) {
   const { caseData, updateCase } = useStill();
   const { pathDraw, setPathDraw } = useUi();
   const v = caseData.vehicles[i];
-  if (!caseData.impact) return <ImpactFirst />;
+  if (!caseData.impact)
+    return (
+      <div className="stack">
+        <Moving i={i} />
+        <ImpactFirst />
+      </div>
+    );
   return (
     <div className="stack">
-      <Chips<'go' | 'stood'>
-        testId={`moving${i}`}
-        value={v.stationary ? 'stood' : 'go'}
-        onChange={(m) => updateCase((c) => void (c.vehicles[i].stationary = m === 'stood'))}
-        options={[
-          ['go', 'jechało'],
-          ['stood', 'stało w miejscu', 'np. czekało na skręt'],
-        ]}
-      />
+      <Moving i={i} />
       {v.stationary ? (
         <p className="muted">Kliknij na mapie za autem: po tej stronie miało tył.</p>
       ) : (
@@ -320,8 +341,13 @@ function FromQuestion({ i }: { i: 0 | 1 }) {
 function PathQuestion({ i }: { i: 0 | 1 }) {
   const { caseData } = useStill();
   const missing = missingIn(caseData, 'solve').find((m) => m.ask === 'path0' && m.text.startsWith('popraw'));
+  // nothing drawn yet: the first click on the map already draws
+  useEffect(() => {
+    if (!useApp.getState().caseData.vehicles[i].path?.length) useUi.getState().setPathDraw(i);
+  }, [i]);
   return (
     <div className="stack">
+      <Moving i={i} />
       <PathTools i={i} />
       {missing && <div className="hint-box warn">Na tych torach auta się nie spotykają. Popraw linie tak, żeby się przecinały albo biegły tuż obok siebie.</div>}
       {(caseData.vehicles[i].path?.length ?? 0) > 1 && (

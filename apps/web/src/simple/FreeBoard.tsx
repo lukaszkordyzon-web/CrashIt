@@ -1,3 +1,4 @@
+import { bendSpeeds, pathCurve } from '@crashit/physics-core';
 import { useEffect, useRef } from 'react';
 import { VEH_COLORS } from '../colors';
 import { Icon } from '../components/icons';
@@ -133,7 +134,10 @@ function CarCard({ i }: { i: 0 | 1 }) {
   const L = polyLen(pts);
   const s = SURFACES[caseData.surface];
   const setDrive = (x: Partial<VehicleDrive>) => updateCase((c) => void (c.vehicles[i].drive = { ...driveOf(c.vehicles[i], i), ...x }));
-  const chk = pts.length > 1 ? pathCheck(pts, d.speed / 3.6, s.mu, caseVehicleParams(v), s.peak) : null;
+  const chk = pts.length > 1 ? pathCheck(pts, d.flatOut ? d.speed / 3.6 : 0, s.mu, caseVehicleParams(v), s.peak) : null;
+  // the slowest bend, as the driver takes it
+  const ease = pts.length > 2 ? Math.round(Math.min(...bendSpeeds(pathCurve(pts), d.speed / 3.6, s.mu)) * 3.6) : d.speed;
+  const slow = ease < d.speed - 1 ? ease : 0;
   const drawing = pathDraw === i;
   return (
     <section className="free-car" style={{ borderColor: VEH_COLORS[i] }} data-testid={`drive${i}`}>
@@ -196,6 +200,19 @@ function CarCard({ i }: { i: 0 | 1 }) {
           </>
         )}
       </div>
+      {slow > 0 && (
+        <div className="free-field" data-testid={`bends${i}`}>
+          <span>Zakręty</span>
+          <Chips<'ease' | 'flat'>
+            value={d.flatOut ? 'flat' : 'ease'}
+            onChange={(m) => setDrive({ flatOut: m === 'flat' })}
+            options={[
+              ['ease', `zwalnia do ok. ${slow} km/h`],
+              ['flat', `jedzie dalej ${d.speed} km/h`],
+            ]}
+          />
+        </div>
+      )}
       {chk && (chk.tooTight || chk.runs.length > 0) && (
         <div className="status status-warning" data-testid={`drive-warn${i}`}>
           {chk.tooTight ? 'Jeden z łuków jest ciaśniejszy, niż pozwala skręt kół. Auto go nie pokona.' : `Przy ${d.speed} km/h auto nie utrzyma się na łuku (najwyżej ok. ${(chk.vmax * 3.6).toFixed(0)} km/h). To miejsce jest na mapie czerwone.`}

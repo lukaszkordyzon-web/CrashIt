@@ -3,7 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { type Paint, VEH_COLORS } from '../colors';
-import { brakingAt, crushProgress, posesAt, skidsBefore, rollAt, staticAttitude, suspensionTrack } from '../playback';
+import { brakingAt, crushProgress, posesAt, steerAt, skidsBefore, rollAt, staticAttitude, suspensionTrack } from '../playback';
 import { caseCurbs } from '../simple/case';
 import { getActive, replayEnd, useActive, useApp } from '../store';
 import { carBody, type MatName } from './carBody';
@@ -149,7 +149,7 @@ function wheelMotion(sc: Scenario, o: SimOutcome, i: number, tStart: number) {
   ];
   const spin = new Float32Array(4 * n);
   const steer = new Float32Array(n);
-  let st = 0;
+  steer[0] = steerAt(sc, o, tStart, i);
   for (let k = 1; k < n; k++) {
     const t = tStart + k * dt;
     const a = posesAt(sc, o, t - dt)[i];
@@ -158,11 +158,8 @@ function wheelMotion(sc: Scenario, o: SimOutcome, i: number, tStart: number) {
     const [c, s] = [Math.cos(psi), Math.sin(psi)];
     const [dx, dy] = [b.x - a.x, b.y - a.y];
     const u = c * dx + s * dy;
-    const w = -s * dx + c * dy;
     const dpsi = b.psi - a.psi;
-    // before the impact the front wheels point where the front axle is going
-    if (t < 0 && u > 0.02) st += (Math.max(-0.6, Math.min(0.6, Math.atan2(w + dpsi * v.lf, u))) - st) * 0.15;
-    steer[k] = st;
+    steer[k] = steerAt(sc, o, t, i);
     for (let j = 0; j < 4; j++) {
       const cfg = sc.wheels[i][j];
       const locked = skidsBefore(sc, o, t, i) || (t > 0 && (cfg.mode === 'locked' || o.damage?.[i].wheels[j].state === 'jammed'));

@@ -85,13 +85,14 @@ try {
   );
   await page.goto(`http://localhost:${PORT}`, { waitUntil: 'networkidle' });
   check(await page.locator('[data-testid=plan2d]').isVisible(), 'map rendered');
-  check(await page.locator('[data-testid=welcome]').isVisible(), 'welcome screen shown on first visit');
+  await page.waitForSelector('[data-testid=free-summary]');
+  check((await page.locator('.modal-bg').count()) === 0 && /Zderzenie/.test(await page.locator('[data-testid=free-summary]').innerText()), 'the first visit starts on the board: two cars, their paths and what would happen');
   const state = () => page.evaluate(() => (window as unknown as { __crashit: { getState(): any } }).__crashit.getState());
 
   let st: any;
   if (part === 'case') {
   // ---------- 1a. new case through the wizard ----------
-  await page.click('[data-testid=welcome-new]');
+  await page.click('[data-testid=goal-solve]');
   const pic = async () => (await page.locator('[data-testid=plan2d]').boundingBox())!;
   const tap = async (x: number, y: number) => {
     const m = await pic();
@@ -113,6 +114,28 @@ try {
   }
   st = await state();
   check(st.caseData.vehicles.every((v: any) => v.modelId && !v.rest), 'models picked from the database; nothing is placed by a guess');
+  // a new case is solved along the paths: they are drawn at once, through the crossing
+  await asked('path0');
+  for (const [x, y] of [[0.1, 0.55], [0.45, 0.55], [0.8, 0.55]]) await tap(x, y);
+  await page.click('[data-testid=next]');
+  await asked('path1');
+  if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/path1.png` });
+  for (const [x, y] of [[0.45, 0.9], [0.45, 0.5], [0.45, 0.2]]) await tap(x, y);
+  await page.click('[data-testid=next]');
+  await asked('rest0');
+  st = await state();
+  check(st.caseData.rails && !st.caseData.impact && st.caseData.vehicles.every((v: any) => v.path?.length === 3), 'a new case asks for the paths, not for the impact point');
+  // a car that stood: solved from the impact point, asked in the same place
+  await page.click('[data-testid=ask-path1]');
+  await page.locator('[data-testid=moving1] button').nth(1).click();
+  await asked('from1');
+  await page.locator('[data-testid=moving1] button').first().click();
+  await asked('path1');
+  check(true, 'a car that stood can be marked, and unmarked');
+  // the other way: from a marked impact point
+  await page.locator('[data-testid=method] button').nth(1).click();
+  await page.evaluate(() => (window as any).__crashit.getState().updateCase((c: any) => c.vehicles.forEach((v: any) => (delete v.path, (v.heading = null)))));
+  await page.click('[data-testid=ask-impact]');
   await asked('impact');
   await tap(0.45, 0.55);
   st = await state();
@@ -263,7 +286,7 @@ try {
   }
 
   if (part === 'example') {
-  await page.click('[data-testid=welcome-new]');
+  await page.click('[data-testid=goal-solve]');
   // ---------- 1b. example case solved in the browser ----------
   await page.click('[data-testid=menu]');
   await page.click('[data-testid=menu-demo]');
@@ -338,11 +361,12 @@ try {
   }
 
   if (part === 'place') {
+  await page.click('[data-testid=goal-solve]');
   await page.evaluate(async (m: string) => {
     const { demoCase } = await import(/* @vite-ignore */ m);
     const s = (window as any).__crashit.getState();
     s.setCase(demoCase(), null);
-    s.setWelcome(false);
+    s.setFirstVisit(false);
   }, '/src/simple/demo.ts');
   // the real place: orthophoto and heights (Geoportal), buildings and trees (OpenStreetMap), all answered here
   const cors = { 'access-control-allow-origin': '*' };
@@ -529,6 +553,9 @@ try {
     }),
   );
   await page.waitForTimeout(300);
+  check((await page.locator('[data-testid=drive-warn1]').count()) === 0 && /zwalnia do ok\. \d+ km\/h/.test(await page.locator('[data-testid=bends1]').innerText()), 'the driver slows down for the bend unless told otherwise');
+  await page.click('[data-testid=bends1] button >> nth=1');
+  await page.waitForTimeout(300);
   check((await page.locator('[data-testid=drive-warn1]').count()) === 1 && (await page.locator('[data-testid=path-bad1]').count()) > 0, 'too sharp a bend for the set speed flagged in the panel and in red on the map');
   await page.click('[data-testid=free-run]');
   await page.waitForSelector('[data-testid=free-summary]', { timeout: 30000 });
@@ -547,7 +574,7 @@ try {
       r.fulfill({ headers: cors, json: r.request().url().includes('/reverse') ? { display_name: 'Długa, Stare Miasto, Kraków, Polska' } : [{ display_name: 'Rynek Główny, Kraków, Polska', lat: '50.0617', lon: '19.9373' }] }),
     );
     await p3.goto(`http://localhost:${PORT}`, { waitUntil: 'domcontentloaded' });
-    await p3.click('[data-testid=welcome-new]');
+    await p3.click('[data-testid=goal-solve]');
     await p3.evaluate(async (m: string) => {
       const { demoCase } = await import(/* @vite-ignore */ m);
       (window as any).__crashit.getState().setCase(demoCase(), null);
@@ -592,7 +619,7 @@ try {
     p2.on('pageerror', (e: Error) => crashes.push(e.message));
     await p2.route(/tile\.openstreetmap|arcgisonline/, (r: any) => r.abort());
     await p2.goto(`http://localhost:${PORT}`, { waitUntil: 'domcontentloaded' });
-    await p2.click('[data-testid=welcome-new]');
+    await p2.click('[data-testid=goal-solve]');
     await p2.evaluate(() => {
       const g = (window as any).__crashit.getState();
       g.updateCase((c: any) => void (c.basemap = 'osm'));

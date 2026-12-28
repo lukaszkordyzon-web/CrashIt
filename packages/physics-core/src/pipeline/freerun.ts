@@ -1,5 +1,5 @@
 import { polygonPenetration } from '../dynamics/contact';
-import { type DriverLog, type DrivePlan, pathDriver } from '../dynamics/drive';
+import { bendSpeeds, type DriverLog, type DrivePlan, type PathCurve, pathDriver } from '../dynamics/drive';
 import { type DriveState, simulatePostImpact, type TrajectorySample } from '../dynamics/post-impact';
 import type { ParamValues, Pose, Scenario } from '../model/scenario';
 import { bodyCorners } from '../model/vehicle';
@@ -38,6 +38,13 @@ export interface FreeRunOptions {
   tMax?: number;
 }
 
+/** Time to drive the whole path without braking [s]. */
+function drivingTime(c: PathCurve, p: DrivePlan, mu: number): number {
+  if (!p.easeBends) return c.length / Math.max(1, p.speed);
+  const v = bendSpeeds(c, p.speed, mu);
+  return c.s.reduce((t, s, i) => (i ? t + (2 * (s - c.s[i - 1])) / Math.max(0.5, v[i] + v[i - 1]) : 0), 0);
+}
+
 const outline = (sc: Scenario, i: number, st: DriveState) => {
   const c = Math.cos(st.psi);
   const s = Math.sin(st.psi);
@@ -57,17 +64,17 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
     const c = d.curve;
     const a = c.p[0];
     const b = c.p[Math.min(c.p.length - 1, 4)];
-    return [a.x, a.y, Math.atan2(b.y - a.y, b.x - a.x), plans[i]!.speed, 0, 0];
+    return [a.x, a.y, Math.atan2(b.y - a.y, b.x - a.x), d.v0, 0, 0];
   }) as [number[], number[]];
   // long enough to drive the longer path and some more
   const tMax =
     opts.tMax ??
     Math.min(
       40,
-      3 +
+      8 +
         Math.max(
           0,
-          ...drivers.map((d, i) => (d ? d.curve.length / Math.max(1, plans[i]!.speed) : 0)),
+          ...drivers.map((d, i) => (d && plans[i]!.speed > 0.3 ? drivingTime(d.curve, plans[i]!, mu) : 0)),
         ),
     );
   let minGap = Infinity;
@@ -75,6 +82,11 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
   const stopWhen = (_t: number, st: [DriveState, DriveState]) => {
     const dc = Math.hypot(st[0].x - st[1].x, st[0].y - st[1].y);
     const reach = (sc.vehicles[0].length + sc.vehicles[1].length) / 2 + 0.5;
+    // both past the end of their lines and standing: nothing more happens
+    if (_t > 1 && st.every((q, i) => Math.hypot(q.u, q.v) < 0.4 && (!drivers[i] || plans[i]!.speed < 0.3 || drivers[i]!.log.s >= drivers[i]!.curve.length - 0.6 || drivers[i]!.log.lost))) {
+      minGap = Math.min(minGap, Math.max(0, dc - reach));
+      return true;
+    }
     if (dc > reach + 1) {
       minGap = Math.min(minGap, dc - reach);
       return false;
@@ -84,6 +96,8 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
     if (pen.depth > 0) met = true;
     return met;
   };
+  // steering angle of the front wheels, kept for the replay (sample index 7, after the roll angle)
+  const steers: [number, number][][] = [[], []];
   // before the impact the wheels roll (the configured wheel modes describe the car after it)
   const run = simulatePostImpact(sc.vehicles, [allWheels('rolling'), allWheels('rolling')], init, {
     dt: sc.sim.dt,
@@ -94,10 +108,22 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
     recordDt: opts.recordDt ?? 0.04,
     curbs: sc.curbs,
     obstacles: sc.obstacles,
-    control: (t, i, st) => drivers[i]?.control(t, st) ?? null,
+    control: (t, i, st) => {
+      const cmd = drivers[i]?.control(t, st) ?? null;
+      if (cmd) steers[i].push([t, cmd.steer]);
+      return cmd;
+    },
     stopWhen,
   });
-  const approach = run.trajectory ?? [];
+  const at = [0, 0];
+  const approach = (run.trajectory ?? []).map((q) => ({
+    t: q.t,
+    s: q.s.map((x, i) => {
+      const h = steers[i];
+      while (at[i] < h.length - 1 && h[at[i] + 1][0] <= q.t + 1e-9) at[i]++;
+      return [...x.slice(0, 6), x[6] ?? 0, h[at[i]]?.[1] ?? 0];
+    }) as TrajectorySample['s'],
+  }));
   const tEnd = approach.length ? approach[approach.length - 1].t : 0;
   const logs = drivers.map((d) => d?.log ?? null) as [DriverLog | null, DriverLog | null];
   const fin = run.final;
