@@ -48,6 +48,11 @@ dwóch brył sztywnych zderzenie jest liczone **w czasie** (krok 0,4 ms) od pier
   blachy), części twarde (silnik, lampy, lusterka, fotele) przesuwają się jako bryły; pod poszyciem jest typowa konstrukcja
   auta (`ui-3d/carStructure.ts`: klatka, podłużnice, pas przedni, silnik, chłodnica, zawieszenie, wydech), widoczna przez
   rozdarcia i w widoku „Konstrukcja”. To ilustracja: obliczenia korzystają tylko z modelu opisanego wyżej.
+- **naprężenia w nadwoziu** (`physics-core/src/structure/frame.ts`, `ui-3d/carFrame.ts`, `stress.ts`): siły ze zderzenia
+  obciążają szkielet z ok. 265 węzłów połączonych belkami (podłużnice, progi, słupki, dach, poprzeczki) o typowych
+  przekrojach i gatunkach stali, liniowo-sprężyście w kolejnych chwilach kontaktu. Widok „Konstrukcja” barwi elementy
+  naprężeniem względem granicy plastyczności, panel „Naprężenia” pokazuje listę i wykres. To ocena dla auta tej wielkości,
+  nie dane modelu, i nie wpływa na wynik zderzenia. Iskry są ilustracją.
 
 ### Jazda swobodna
 

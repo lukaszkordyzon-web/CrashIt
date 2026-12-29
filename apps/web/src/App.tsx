@@ -288,7 +288,7 @@ function FocusBar() {
           Miejsce zderzenia
         </button>
       )}
-      <button className={`apart ${forces ? 'on' : ''}`} aria-pressed={forces} onClick={() => useUi.setState({ forces: !forces })} title="Siły na częściach auta i kołach, wykres i lista uszkodzeń" data-testid="forces-open">
+      <button className={`apart ${forces ? 'on' : ''}`} aria-pressed={forces} onClick={() => useUi.setState({ forces: !forces, stress: false })} title="Siły na częściach auta i kołach, wykres i lista uszkodzeń" data-testid="forces-open">
         Siły
       </button>
     </div>

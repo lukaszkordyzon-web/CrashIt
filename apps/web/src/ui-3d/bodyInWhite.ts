@@ -25,8 +25,14 @@ export function layout(d: Design) {
   /** Foremost / rearmost X inside the skin. */
   const endX = (y: number, z: number, e: 1 | -1, gap: number) => {
     let X = e > 0 ? L : 0;
-    for (let k = 0; k < 160 && f(X, y, z) > -gap; k++) X -= e * 0.01;
-    return X;
+    for (let k = 0; k < 40 && f(X, y, z) > -gap; k++) X -= e * 0.04;
+    let [a, b] = [X, X + e * 0.04];
+    for (let k = 0; k < 6; k++) {
+      const m = (a + b) / 2;
+      if (f(m, y, z) > -gap) b = m;
+      else a = m;
+    }
+    return a;
   };
   const zs = clear + 0.115; // middle of the sill
   const zl = Math.max(wr + 0.12, clear + 0.27); // longitudinals
@@ -123,37 +129,49 @@ export function bodyInWhite(d: Design, _v: VehicleParams, add: Add): void {
     const high = X - (xa + 0.055 + 2.2 * Math.max(0, z - (beltAt(xa) - 0.16)));
     return Math.min(low, Math.max(high, low - 0.5));
   };
+  /** Half width of the skin at (X, z), from tables (each value is a root search). */
+  const table = (gx: number, gz: number, value: (X: number, z: number) => number) => {
+    const memo = new Map<number, number>();
+    const at = (a: number, b: number) => {
+      const k = (a + 50) * 1000 + b;
+      let y = memo.get(k);
+      if (y === undefined) memo.set(k, (y = value(a * gx, b * gz)));
+      return y;
+    };
+    return (X: number, z: number) => {
+      const [i, j] = [Math.floor(X / gx), Math.floor(z / gz)];
+      const [p, q] = [X / gx - i, z / gz - j];
+      return (at(i, j) * (1 - p) + at(i + 1, j) * p) * (1 - q) + (at(i, j + 1) * (1 - p) + at(i + 1, j + 1) * p) * q;
+    };
+  };
+  const flank = table(0.03, 0.02, (X, z) => inside(X, Math.min(z, edge(X) - 0.004), 0.012));
+  // under the edge of the roof the skin turns in quickly: that part follows the edge
+  const rim = table(0.04, 0.015, (X, s) => inside(X, edge(X) - 0.004 - s, 0.012));
+  const wide = (X: number, z: number) => {
+    const s = edge(X) - z;
+    const w = step01((s - 0.12) / 0.12);
+    return (w > 0 ? w * flank(X, z) : 0) + (w < 1 ? (1 - w) * rim(X, Math.max(0, s)) : 0);
+  };
   const xT = xRear + 0.07;
   const tail = (X: number, z: number) => {
-    const xz = Math.max(xT, endX(0.6, Math.min(z, edge(0.3) - 0.02), -1, 0.05));
-    return xz - X;
+    const h = Math.min(z, edge(0.3) - 0.02);
+    return Math.max(xT, endX(Math.min(0.6, wide(Xr + 0.3, h) - 0.08), h, -1, 0.05)) - X;
   };
   const tails = new Map<number, number>();
   const tailC = (X: number, z: number) => {
-    const k = Math.round(z * 100);
-    let q = tails.get(k);
-    if (q === undefined) tails.set(k, (q = tail(0, k / 100)));
-    return q - X;
+    const at = (k: number) => {
+      let q = tails.get(k);
+      if (q === undefined) tails.set(k, (q = tail(0, k / 50)));
+      return q;
+    };
+    const k = Math.floor(z * 50);
+    return at(k) + (at(k + 1) - at(k)) * (z * 50 - k) - X;
   };
   const low = (X: number, z: number) => clear + 0.02 + 0.2 * step01((Xr + 0.1 - X) / 0.25) - z;
   const frame = (X: number, z: number) =>
-    Math.max(smax(smax(over(X, z), front(X, z), 0.04), Math.max(low(X, z), tailC(X, z)), 0.04), -holes(X, z), arch(X, z, Xr, archR + 0.012));
-  const widths = new Map<number, number>();
-  const wide = (X: number, z: number) => {
-    // the skin's half width on a grid (each point is a root search)
-    const G = 0.02;
-    const [i, j] = [Math.floor(X / G), Math.floor(z / G)];
-    const at = (a: number, b: number) => {
-      const k = (a + 50) * 1000 + b;
-      let y = widths.get(k);
-      if (y === undefined) widths.set(k, (y = inside(a * G, b * G, 0.012)));
-      return y;
-    };
-    const [p, q] = [X / G - i, z / G - j];
-    return (at(i, j) * (1 - p) + at(i + 1, j) * p) * (1 - q) + (at(i, j + 1) * (1 - p) + at(i + 1, j + 1) * p) * q;
-  };
+    Math.max(smax(smax(over(X, z) + 0.04, front(X, z), 0.04), Math.max(low(X, z), tailC(X, z)), 0.04), -holes(X, z), arch(X, z, Xr, archR + 0.012));
   const isSill = (X: number, z: number) => step01((sillTop - z) / 0.03) * step01((X - Xr - archR) / 0.1);
-  const range = { u: [X0, xw + 0.35] as [number, number], v: [clear, d.H] as [number, number], step: 0.021 };
+  const range = { u: [X0, xw + 0.35] as [number, number], v: [clear, d.H] as [number, number], step: 0.03 };
   // outer pressing, with a rib along the sill
   const outer = pressed({
     ...range,
@@ -188,10 +206,21 @@ export function bodyInWhite(d: Design, _v: VehicleParams, add: Add): void {
     both('steel', soft);
   }
 
+  // roof rail and windscreen pillar in one tube, from the scuttle to the tailgate, bent under the edge of the roof
+  const rail: P3[] = [];
+  const railEnd = xw + 0.12;
+  const railBack = d.upright ? Math.max(xRear + 0.16, d.roofEnd[0] + 0.12) : Math.max(d.deck[0] - 0.05, xRear + 0.3);
+  for (let k = 0; k <= 30; k++) {
+    const X = railBack + ((railEnd - railBack) * k) / 30;
+    let [z, y] = [0, 0];
+    for (const q of [-0.06, -0.03, 0, 0.03, 0.06]) (z += edge(X + q) / 5), (y += wide(X + q, edge(X + q) - 0.034) / 5);
+    rail.push([X, y - 0.026, z - 0.034]);
+  }
+  pair('boron', (g) => section(rail.map(([a, b, c]) => [a, g * b, c]), 0.058, 0.062, { r: 0.02, step: 0.05, lip: 0.012, lipAt: -1 }));
+
   // ---- door shells inside the openings: pressed inner panel with access holes, window frame, impact beams
   const shell = (open: (X: number, z: number) => number, x0: number, x1: number, r0: number) => {
     const xm = (x0 + x1) / 2;
-    const win = (X: number, z: number) => smax(open(X, z) + 0.05, beltAt(X) + 0.005 - z, 0.03);
     const zc = (sillTop + beltAt(xm)) / 2 - 0.02;
     const hh = (beltAt(xm) - sillTop) / 2 - 0.12;
     const wx = (x1 - x0) / 2 - 0.16;
@@ -201,19 +230,36 @@ export function bodyInWhite(d: Design, _v: VehicleParams, add: Add): void {
       return Math.hypot(Math.max(0, qx), Math.max(0, qz)) + Math.min(0, Math.max(qx, qz)) - 0.05;
     };
     const sd = (X: number, z: number) => {
-      let q = Math.max(open(X, z) + 0.012, -win(X, z));
+      let q = Math.max(open(X, z) + 0.012, z - beltAt(X) - 0.005);
       if (wx > 0.12) q = Math.max(q, -smax(slot(X, z, xm + wx * 0.52, wx * 0.44), open(X, z) + 0.1, 0.03), -smax(slot(X, z, xm - wx * 0.52, wx * 0.44), open(X, z) + 0.1, 0.03));
       return q;
     };
-    void r0;
-    both('door', pressed({ u: [x0 - 0.1, x1 + 0.1], v: [sillTop - 0.02, d.H], step: 0.022, sd, at: (X, z, h) => [X, wide(X, z) - 0.05 - h, z], depth: () => 0.022, flange: 0.01, wall: 0.016, face: [0, 1, 0] }));
+    // window frame: a thin rolled section along the upper edge of the opening
+    const xc = r0 > 0 ? x0 + 0.3 * (x1 - x0) : xm;
+    const zw = beltAt(xc) + 0.12;
+    const bow: P3[] = [];
+    for (let k = 0; k <= 26; k++) {
+      const a = ((-28 + (236 * k) / 26) * Math.PI) / 180;
+      const [c, sn] = [Math.cos(a), Math.sin(a)];
+      let [lo, hi] = [0, 1.6];
+      for (let i = 0; i < 14; i++) {
+        const m = (lo + hi) / 2;
+        const z = zw + m * sn;
+        if (open(xc + m * c, z) < -0.026 && z > beltAt(xc + m * c) - 0.03) lo = m;
+        else hi = m;
+      }
+      const [X, z] = [xc + lo * c, zw + lo * sn];
+      bow.push([X, wide(X, z) - 0.055, z]);
+    }
+    pair('door', (g) => section(bow.map(([a, b, c]) => [a, g * b, c]), 0.03, 0.032, { r: 0.008, step: 0.04 }));
+    both('door', pressed({ u: [x0 - 0.1, x1 + 0.1], v: [sillTop - 0.02, d.H], step: 0.03, sd, at: (X, z, h) => [X, wide(X, z) - 0.05 - h, z], depth: () => 0.022, flange: 0.01, wall: 0.016, face: [0, 1, 0] }));
     const beamAt = (X: number, z: number): P3 => [X, wide(X, z) - 0.026, z];
     pair('boron', (g) => {
       const l = [0, 0.5, 1].map((t) => beamAt(x0 + 0.05 + (x1 - x0 - 0.1) * t, zc + hh * (0.55 - 0.75 * t)));
       return section(l.map(([a, b, c]) => [a, g * b, c]), 0.032, 0.032, { r: 0.015 });
     });
   };
-  shell(frontDoor, d.Xb + bw, xa - 0.055, 0);
+  shell(frontDoor, d.Xb + bw, xa - 0.055, 1);
   if (!van) shell(rearDoor, Math.max(d.Xc, Xr + 0.1), d.Xb - bw, 0);
 
   // ---- floor in one panel: tunnel, ribs, kick-up over the rear axle, boot floor with the spare-wheel well
@@ -229,7 +275,7 @@ export function bodyInWhite(d: Design, _v: VehicleParams, add: Add): void {
     // toe board
     z += 0.34 * step01((X - (xw - 0.26)) / 0.3) * (1 - 0.4 * step01((0.16 - Math.abs(y)) / 0.08));
     for (const q of [0.27, 0.37, 0.57, 0.67]) z += 0.009 * step01(1 - Math.abs(Math.abs(y) - q) / 0.016) * step01((X - Xr - 0.65) / 0.06) * step01((xw - 0.34 - X) / 0.06);
-    if (!van) z -= 0.13 * step01((well[1] - Math.hypot(X - well[0], y)) / 0.045);
+    if (!van) z -= 0.13 * step01((well[1] - Math.hypot(X - well[0], y)) / 0.08);
     if (van) z += 0.012 * step01(1.6 * Math.cos(y * 38) - 0.4) * step01((d.Xb - 0.3 - X) / 0.05);
     return z;
   };
@@ -359,7 +405,7 @@ export function bodyInWhite(d: Design, _v: VehicleParams, add: Add): void {
     u: [-hw, hw], v: [clear + 0.1, zk + 0.02], step: 0.034,
     sd: (y, z) => smax(Math.abs(y) - Math.min(hw - 0.16, inside(xT, z, 0.06)), Math.max(clear + 0.16 - z, z - zk), 0.05),
     at: (y, z, h) => [faceR(0.3, zl) + 0.02 + 0.07 * (y / hw) ** 2 - h, y, z],
-    depth: (y, z) => 0.03 * step01((0.075 - Math.abs(z - zk + 0.06)) / 0.02) + 0.016 * step01(1.6 * Math.cos(y * 15) - 0.3) * step01((zk - 0.16 - z) / 0.03),
+    depth: (y, z) => 0.03 * step01((0.075 - Math.abs(z - zk + 0.06)) / 0.02) + 0.016 * step01(0.5 + 0.8 * Math.cos(y * 15)) * step01((zk - 0.16 - z) / 0.03),
     face: [-1, 0, 0],
   })));
   pair('steel', (g) => {

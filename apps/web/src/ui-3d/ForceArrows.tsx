@@ -14,17 +14,22 @@ const head = new THREE.ConeGeometry(0.065, 0.16, 14).translate(0, -0.08, 0);
 const ink = new THREE.MeshBasicMaterial({ color: '#ff3b30', depthTest: false, transparent: true, opacity: 0.95 });
 const UP = new THREE.Vector3(0, 1, 0);
 
+/** Layer of the lettering. */
+export const WORDS = 1;
+
 /** A word on a dark plate, facing the camera; redrawn when the text changes. */
-function makeWord() {
+export function makeWord() {
   const cv = document.createElement('canvas');
-  cv.width = 512;
+  cv.width = 1024;
   cv.height = 64;
   const tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.SRGBColorSpace;
   const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true, sizeAttenuation: false });
   const sprite = new THREE.Sprite(mat);
-  sprite.scale.set(0.19, 0.19 / 8, 1);
-  sprite.center.set(-0.03, 0.5);
+  sprite.scale.set(0.38, 0.38 / 16, 1);
+  // seen by the camera only, not mirrored in the floor of the studio
+  sprite.layers.set(WORDS);
+  sprite.center.set(-0.015, 0.5);
   sprite.renderOrder = 11;
   let now = '';
   return {
@@ -33,11 +38,11 @@ function makeWord() {
       if (text === now) return;
       now = text;
       const g = cv.getContext('2d')!;
-      g.clearRect(0, 0, 512, 64);
+      g.clearRect(0, 0, 1024, 64);
       g.font = '600 34px system-ui, sans-serif';
       g.fillStyle = 'rgba(23,24,26,0.88)';
       g.beginPath();
-      g.roundRect(0, 4, Math.min(512, g.measureText(text).width + 32), 56, 14);
+      g.roundRect(0, 4, Math.min(1024, g.measureText(text).width + 32), 56, 14);
       g.fill();
       g.fillStyle = '#fff';
       g.textBaseline = 'middle';
@@ -59,7 +64,8 @@ export function ForceArrows({ index }: { index: number }) {
   const words = useMemo(() => Array.from({ length: N }, makeWord), []);
   useEffect(() => () => words.forEach((w) => w.dispose()), [words]);
   const dir = useMemo(() => new THREE.Vector3(), []);
-  useFrame(() => {
+  useFrame(({ camera }) => {
+    camera.layers.enable(WORDS);
     const act = getActive();
     const t = useApp.getState().time;
     /** Arrow from (x, y, z) with its tip `len` further along (dx, dy). */

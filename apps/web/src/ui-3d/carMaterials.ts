@@ -228,11 +228,39 @@ export const crackMaterial = () =>
   }));
 
 let ghost: THREE.Material | null = null;
-/** The skin in the view of the structure: a thin shell through which everything is seen. */
-export const ghostMaterial = () => (ghost ??= tearable(P({ color: '#a9c2d6', roughness: 0.25, transparent: true, opacity: 0.13, depthWrite: false, side: THREE.FrontSide })));
+/** The skin in the view of the structure: a thin shell through which everything is seen, lit up along its outline. */
+export const ghostMaterial = () => {
+  if (ghost) return ghost;
+  const m = tearable(P({ color: '#a9c2d6', roughness: 0.18, transparent: true, opacity: 0.035, depthWrite: false, side: THREE.FrontSide }));
+  const before = m.onBeforeCompile;
+  m.onBeforeCompile = (s, r) => {
+    before.call(m, s, r);
+    s.fragmentShader = s.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `float rim = pow(1.0 - clamp(abs(dot(normalize(vNormal), normalize(vViewPosition))), 0.0, 1.0), 2.6);
+      outgoingLight += vec3(0.42, 0.72, 1.0) * rim * 0.5;
+      diffuseColor.a = min(0.75, diffuseColor.a + 0.32 * rim);
+      #include <opaque_fragment>`,
+    );
+  };
+  m.customProgramCacheKey = () => 'ghost';
+  return (ghost = m);
+};
 
 /** Reflections of the sky on polished surfaces are stronger than the ambient light that the same panorama gives. */
 const POLISHED: MatName[] = ['glass', 'privacy', 'lens', 'tailLens', 'gloss', 'chrome', 'satin', 'mirror'];
+/** Bare metal of the structure mirrors the lamps of a studio: an even sky would leave it flat. */
+const BARE: MatName[] = ['steel', 'boron', 'crash', 'door', 'alloy', 'iron', 'exhaust', 'cooler', 'spring', 'tank'];
+export function polish(scene: THREE.Scene, env: THREE.Texture, own: Partial<Record<MatName, THREE.Material>>): void {
+  const { m } = carMaterials();
+  for (const q of [...BARE.map((k) => m[k as keyof typeof m]), ...Object.values(own)] as THREE.MeshPhysicalMaterial[]) {
+    if (q.envMap === env) continue;
+    q.envMap = env;
+    q.envMapRotation.copy(scene.environmentRotation);
+    q.envMapIntensity = 0.85;
+    q.needsUpdate = true;
+  }
+}
 export function reflect(scene: THREE.Scene, paint: THREE.Material): void {
   const env = scene.environment;
   const { m, rim } = carMaterials();

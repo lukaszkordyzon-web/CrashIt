@@ -90,6 +90,8 @@ export const useUi = create<{
   focus: 0 | 1 | 'impact' | null;
   /** Panel with the forces on the parts of a car. */
   forces: boolean;
+  /** That panel and the view of the structure show the stress in the body instead of the forces. */
+  stress: boolean;
   /** Speed of the replay (1 = real time). */
   rate: number;
   setSimMode: (m: 'solve' | 'free') => void;
@@ -100,6 +102,7 @@ export const useUi = create<{
 }>((set) => ({
   focus: null,
   forces: false,
+  stress: true,
   rate: 1,
   ask: null,
   seen: [],

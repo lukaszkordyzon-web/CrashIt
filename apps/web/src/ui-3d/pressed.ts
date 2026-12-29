@@ -76,27 +76,47 @@ export function pressed(o: Pressing): Sheet {
   };
   const node = new Int32Array(U.length).fill(-1);
   const at = (k: number) => (node[k] < 0 ? (node[k] = put(U[k], V[k])) : node[k]);
+  // the mesh follows the edges of the pressing as well as the edge of the panel: flange, foot, middle and top of the wall
+  const levels = [0, -flange, -flange - wall / 2, -flange - wall];
   const cut = new Map<number, number>();
-  const cross = (k: number, l: number) => {
-    const key = Math.min(k, l) * U.length + Math.max(k, l);
+  const cross = (k: number, l: number, m: number) => {
+    const key = (Math.min(k, l) * U.length + Math.max(k, l)) * 4 + m;
     let q = cut.get(key);
     if (q === undefined) {
-      const t = S[k] / (S[k] - S[l]);
+      const t = (S[k] - levels[m]) / (S[k] - S[l]);
       cut.set(key, (q = put(U[k] + t * (U[l] - U[k]), V[k] + t * (V[l] - V[k]))));
     }
     return q;
   };
+  // walk round a cell: [vertex, upper and lower band it belongs to]
+  const ring: Array<[number, number, number]> = [];
+  const band = (s: number) => {
+    let b = 0;
+    while (b < levels.length && s <= levels[b]) b++;
+    return b; // 0 outside, 1 flange, 2 and 3 wall, 4 bottom
+  };
   for (let j = 0; j < nv; j++)
     for (let i = 0; i < nu; i++) {
       const q = [j * W + i, j * W + i + 1, (j + 1) * W + i + 1, (j + 1) * W + i];
-      if (q.every((k) => S[k] > 0) || !q.some((k) => S[k] < 0)) continue;
-      const poly: number[] = [];
-      for (let k = 0; k < 4; k++) {
-        const [m, n] = [q[k], q[(k + 1) % 4]];
-        if (S[m] <= 0) poly.push(at(m));
-        if (S[m] * S[n] < 0) poly.push(cross(m, n));
+      const b = q.map((k) => band(S[k]));
+      const hi = Math.max(...b);
+      if (hi === 0 || q.every((k) => S[k] >= 0)) continue;
+      if (hi === Math.min(...b)) {
+        const [m, n, o1, p] = q.map(at);
+        out.idx.push(m, n, o1, m, o1, p);
+        continue;
       }
-      for (let k = 1; k + 1 < poly.length; k++) out.idx.push(poly[0], poly[k], poly[k + 1]);
+      ring.length = 0;
+      for (let k = 0; k < 4; k++) {
+        const [m, n, bm, bn] = [q[k], q[(k + 1) % 4], b[k], b[(k + 1) % 4]];
+        if (bm > 0) ring.push([at(m), bm, S[m] === levels[bm - 1] ? bm - 1 : bm]);
+        if (bn > bm) for (let l = bm; l < bn; l++) S[n] !== levels[l] && ring.push([cross(m, n, l), l + 1, l]);
+        else for (let l = bm - 1; l >= bn; l--) S[m] !== levels[l] && ring.push([cross(m, n, l), l + 1, l]);
+      }
+      for (let l = 1; l <= hi; l++) {
+        const poly = ring.filter((r) => r[1] === l || r[2] === l);
+        for (let k = 1; k + 1 < poly.length; k++) out.idx.push(poly[0][0], poly[k][0], poly[k + 1][0]);
+      }
     }
   return out;
 }

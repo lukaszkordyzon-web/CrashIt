@@ -313,6 +313,17 @@ try {
     /Zderzenie, 40 ms: razem \d+ kN/.test(await page.locator('[data-testid=forces-now]').innerText()) && (await page.locator('[data-testid=forces-chart] path').count()) === 4 && (await page.locator('[data-testid=forces-damage] tbody tr').count()) > 1,
     'forces: live on the parts during the impact, a chart and the damaged parts',
   );
+  // stress in the body: colours on the parts, a list and a chart
+  await page.click('[data-testid=tab-stress]');
+  await page.waitForSelector('[data-testid=stress-chart]');
+  check(
+    /Zderzenie, 40 ms/.test(await page.locator('[data-testid=stress-now]').innerText()) && /MPa/.test(await page.locator('[data-testid=stress-now]').innerText()) && (await page.locator('[data-testid=stress-chart] path').count()) === 3,
+    'stress: values of the parts of the body during the impact and their chart',
+  );
+  await page.locator('.stress-row[aria-pressed=false]').first().click();
+  check((await page.locator('[data-testid=stress-chart] path').count()) === 3 && (await page.locator('.stress-row[aria-pressed=true]').count()) >= 1, 'stress: a part picked from the list goes on the chart');
+  await page.click('[data-testid=tab-forces]');
+  check((await page.locator('[data-testid=forces-now]').count()) === 1, 'stress: switch to the forces');
   await page.click('[data-testid=forces-open]');
   await page.evaluate(() => (window as any).__crashit.getState().setTime(-0.5));
   await page.evaluate(() => (window as any).__crashit.getState().setPlaying(true));
@@ -425,7 +436,7 @@ try {
   st = await state();
   const osmRoads = (st.caseData.roads ?? []).filter((r: any) => r.src === 'osm');
   const rbt = osmRoads.find((r: any) => r.kind === 'roundabout');
-  check(osmRoads.length === 9 && rbt?.opts.arms.length === 4 && rbt.opts.arms.filter((x: any) => x.splitter).length === 1, `roads imported from OpenStreetMap: ${osmRoads.length} roads, roundabout with 4 arms (dual carriageway arm with a splitter)`);
+  check(osmRoads.length === 9 && rbt?.opts.arms.length === 1 && rbt.opts.arms[0].splitter, `roads imported from OpenStreetMap: ${osmRoads.length} roads, roundabout with streets up to its ring and a splitter on the dual carriageway`);
   const sx0 = osmRoads[1].ctrl[0].x;
   await page.locator('[data-testid=osm-shift] button').nth(3).click();
   st = await state();
@@ -437,8 +448,9 @@ try {
   check(st.caseData.roads.filter((r: any) => r.src === 'osm').length === 9, 'the same roads loaded from a saved Overpass file');
 
   // a road outlined on the aerial photo by one click: painted here as 6 m of asphalt in grass, 4 % off the axis, 30 m north
-  const k = Math.cos((place.lat * Math.PI) / 180);
-  const merc = { x: (6378137 * place.lon * Math.PI) / 180, y: 6378137 * Math.log(Math.tan(Math.PI / 4 + (place.lat * Math.PI) / 360)) };
+  const here = (await state()).caseData.site; // loading the example's place put it in the middle of the map
+  const k = Math.cos((here.lat * Math.PI) / 180);
+  const merc = { x: (6378137 * here.lon * Math.PI) / 180, y: 6378137 * Math.log(Math.tan(Math.PI / 4 + (here.lat * Math.PI) / 360)) };
   await page.route(/mapy\.geoportal\.gov\.pl/, (r: any) => {
     const q = new URL(r.request().url()).searchParams;
     const [x0, , x1, y1] = q.get('BBOX')!.split(',').map(Number);

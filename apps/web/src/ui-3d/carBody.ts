@@ -590,7 +590,9 @@ function build(v: VehicleParams): CarBody {
     for (const y of [yS, -yS]) add('seat', new RoundedBoxGeometry(0.08, 0.24, 0.13, 4, 0.04), at(xr - 0.42, y, zc + 0.78, 0, -0.2));
     // parcel shelf
     const zsb = d.belt(Xr) - 0.06;
-    add('interior', new THREE.BoxGeometry(Math.max(0.2, xr - 0.5 - 0.2), 2 * (hw - 0.2), 0.02), at((xr - 0.5 + 0.2) / 2, 0, zsb));
+    let xs0 = 0.1;
+    while (xs0 < xr - 0.7 && (d.f(xs0, 0, zsb) > -0.06 || d.f(xs0, hw - 0.25, zsb) > -0.06)) xs0 += 0.02;
+    add('interior', new THREE.BoxGeometry(Math.max(0.2, xr - 0.5 - xs0), 2 * (hw - 0.25), 0.02), at((xr - 0.5 + xs0) / 2, 0, zsb));
   } else add('interior', new THREE.BoxGeometry(0.03, 2 * (hw - 0.16), H - 0.55), at(d.Xb - 0.25, 0, H / 2 + 0.12));
   const xd = d.cowl[0] - (van ? 0.42 : 0.33);
   const zd = Math.min(d.belt(xd), d.cowl[1]) - 0.1;

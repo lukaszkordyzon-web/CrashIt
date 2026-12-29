@@ -8,6 +8,9 @@ interface ViewState {
   /** Skin shown as a thin transparent shell, with the structure under it. */
   xray: boolean;
   setXray: (x: boolean) => void;
+  /** Dark studio with a mirror floor in place of the surroundings (view of the structure). */
+  studio: boolean;
+  setStudio: (s: boolean) => void;
   setCamera: (c: CameraMode) => void;
   setQuality: (q: 'high' | 'eco') => void;
 }
@@ -27,6 +30,8 @@ export const useView3D = create<ViewState>((set) => ({
   quality: stored(),
   xray: false,
   setXray: (xray) => set({ xray }),
+  studio: false,
+  setStudio: (studio) => set({ studio }),
   setCamera: (camera) => set({ camera }),
   setQuality: (quality) => {
     try {

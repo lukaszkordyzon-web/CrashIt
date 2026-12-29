@@ -22,5 +22,6 @@ export * from './damage/wheels';
 export * from './safety/occupant';
 export * from './structure/body';
 export * from './structure/shape';
+export * from './structure/frame';
 export * from './impact/deformable';
 export * from './timespace';

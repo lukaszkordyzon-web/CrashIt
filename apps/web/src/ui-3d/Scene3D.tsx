@@ -24,6 +24,8 @@ import { Rain } from './Rain';
 import { RoadObjects3D } from './RoadObjects3D';
 import { Roads3D } from './Roads3D';
 import { PhotoGround, PhotoTile, Surroundings3D } from './Surroundings3D';
+import { Sparks } from './Sparks';
+import { Studio } from './Studio';
 import { useView3D } from './viewState';
 
 function Ghost({ pose, v }: { pose: Pose; v: VehicleParams }) {
@@ -303,7 +305,8 @@ export function Scene3D() {
   const wx = simple ? c.weather : undefined;
   const night = wx?.light === 'night' || wx?.light === 'nightLit';
   const dusk = wx?.light === 'dusk';
-  const { quality, camera: camMode } = useView3D();
+  const { quality, camera: camMode, xray, studio: darkRoom } = useView3D();
+  const studio = xray && darkRoom;
   const high = quality === 'high';
   const overcast = wx?.sky === 'cloudy' || wx?.sky === 'rain' || wx?.sky === 'heavyRain' || wx?.sky === 'snow' || wx?.sky === 'fog';
   const fogFar = wx?.sky === 'fog' ? Math.max(25, (wx.visibility ?? 100) * 1.3) : wx?.sky === 'heavyRain' ? 160 : wx?.sky === 'snow' ? 260 : 900;
@@ -351,15 +354,15 @@ export function Scene3D() {
         camera={{ position: [center.x - 0.62 * d, center.y - 0.8 * d, 0.27 * d + 0.4], up: [0, 0, 1], fov: 34, near: 0.08, far: 2000 }}
         data-testid="scene3d"
       >
-        <SkyDome light={light} fog={haze} />
-        {!haze && basemap !== 'osm' && basemap !== 'satellite' && <Horizon light={light} />}
-        <fog attach="fog" args={[fogColor, fogNear, fogFar]} />
-        <SkyLight light={light} dim={wx?.light === 'nightLit' ? 1.6 : 1} />
+        {studio ? <Studio x={center.x} y={center.y} high={high} /> : <SkyDome light={light} fog={haze} />}
+        {!studio && !haze && basemap !== 'osm' && basemap !== 'satellite' && <Horizon light={light} />}
+        {!studio && <fog attach="fog" args={[fogColor, fogNear, fogFar]} />}
+        {!studio && <SkyLight light={light} dim={wx?.light === 'nightLit' ? 1.6 : 1} />}
         {night && <NightLights obstacles={c.obstacles ?? []} focus={focus} lit={wx?.light === 'nightLit'} />}
         <directionalLight
           key={high ? 'h' : 'e'}
           position={[center.x + sun.x * 70, center.y + sun.y * 70, sun.z * 70]}
-          intensity={L.power}
+          intensity={studio ? 1.1 : L.power}
           color={L.color}
           castShadow
           shadow-mapSize={high ? [4096, 4096] : [1024, 1024]}
@@ -371,7 +374,7 @@ export function Scene3D() {
         </directionalLight>
         <SunTarget x={center.x} y={center.y} />
         <GroundFirst>
-          {isPhoto ? (
+          {studio ? null : isPhoto ? (
             <PhotoGround site={c.site} src={photo} centre={photoAt} z={ground} wet={wet} high={high} />
           ) : roads.length > 0 ? (
             <Roads3D roads={roads} radii={c.corners} snow={snow} wet={wet} grass={high ? { x: center.x, y: center.y } : null} obstacles={obstacles} />
@@ -383,9 +386,9 @@ export function Scene3D() {
             <GridGround />
           )}
         </GroundFirst>
-        {sur && off && <Surroundings3D s={sur} off={off} z={ground} obstacles={obstacles} />}
-        <RoadObjects3D obstacles={obstacles} focus={focus} active={replay ? active : null} />
-        {(basemap !== 'schema' ? curbs : drawnKerbs).length > 0 && <KerbStones curbs={basemap !== 'schema' ? curbs : drawnKerbs} />}
+        {!studio && sur && off && <Surroundings3D s={sur} off={off} z={ground} obstacles={obstacles} />}
+        <RoadObjects3D obstacles={studio ? [] : obstacles} focus={focus} active={replay ? active : null} />
+        {!studio && (basemap !== 'schema' ? curbs : drawnKerbs).length > 0 && <KerbStones curbs={basemap !== 'schema' ? curbs : drawnKerbs} />}
         {replay && active && <Marks sc={active.scenario} out={active.outcome} />}
         {replay && active && active.scenario.evidence.rest.map((r, i) => r && <Ghost key={i} pose={r} v={active.scenario.vehicles[i]} />)}
         {replay && active && (
@@ -396,7 +399,8 @@ export function Scene3D() {
         )}
         {specs.map((s, i) => s && <Car3D key={`${i}-${replay}`} spec={s} index={i} tStart={tStart} lights={night || dusk || wx?.sky === 'fog' || wet} hideTag={camMode === `driver${i}`} />)}
         {replay && active && active.outcome.status !== 'NO_CONTACT' && <Debris sc={active.scenario} out={active.outcome} />}
-        {(wx?.sky === 'rain' || wx?.sky === 'heavyRain' || wx?.sky === 'snow') && <Rain kind={wx.sky} center={center} />}
+        {replay && active && <Sparks sc={active.scenario} out={active.outcome} />}
+        {!studio && (wx?.sky === 'rain' || wx?.sky === 'heavyRain' || wx?.sky === 'snow') && <Rain kind={wx.sky} center={center} />}
         <EffectComposer multisampling={high ? 4 : 2} enableNormalPass={false}>
           {high ? <N8AO aoRadius={0.75} intensity={2.4} distanceFalloff={0.5} halfRes quality="medium" /> : <></>}
           <Bloom luminanceThreshold={1.6} luminanceSmoothing={0.3} intensity={0.45} mipmapBlur radius={0.6} />

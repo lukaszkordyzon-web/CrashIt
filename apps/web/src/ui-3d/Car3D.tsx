@@ -1,14 +1,19 @@
 import { cogHeightOf, type Pose, rollCogHeight, type Scenario, type SimOutcome, type VehicleParams, type WheelDamage } from '@crashit/physics-core';
-import { useFrame } from '@react-three/fiber';
+import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { type Paint, VEH_COLORS } from '../colors';
+import { carStress } from '../stress';
+import { useUi } from '../store-extra';
 import { ForceArrows } from './ForceArrows';
+import { StressWords } from './StressWords';
+import { bindBars, LOADED, SOFT, stressLook } from './stressLook';
+import { studioLight } from './Studio';
 import { brakingAt, crushProgress, posesAt, steerAt, skidsBefore, rollAt, staticAttitude, suspensionTrack } from '../playback';
 import { caseCurbs } from '../simple/case';
 import { getActive, replayEnd, useActive, useApp } from '../store';
 import { carBody, type MatName } from './carBody';
-import { carMaterials, crackMaterial, ghostMaterial, paintMaterial, plateMaterial, reflect } from './carMaterials';
+import { carMaterials, crackMaterial, ghostMaterial, paintMaterial, plateMaterial, polish, reflect } from './carMaterials';
 import { wheelGeometry } from './carWheel';
 import { useCustomModel } from './customModel';
 import { type CrushField, fieldsOf, shatter, tornAt, wheelPush } from './deformation';
@@ -79,7 +84,7 @@ function deformed({ geom: src, mat, material }: Source, { pos: base, nrm: baseN 
   const geom = new THREE.BufferGeometry();
   geom.setAttribute('position', new THREE.BufferAttribute(base.slice(), 3));
   geom.setAttribute('normal', new THREE.BufferAttribute(baseN.slice(), 3));
-  for (const k of ['uv', 'uv1', 'color']) if (src.attributes[k]) geom.setAttribute(k, src.attributes[k]);
+  for (const k of ['uv', 'uv1', 'color', 'bar']) if (src.attributes[k]) geom.setAttribute(k, src.attributes[k]);
   geom.setIndex(src.index);
   for (const g of src.groups) geom.addGroup(g.start, g.count, g.materialIndex);
   const part: Part = { mat, geom, material, morph: { base, baseN, delta: m.delta, normal: m.normal } };
@@ -217,13 +222,27 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
   const beams = useRef<THREE.Group>(null);
   /** The headlamps were hit (they go out when the glass bursts). */
   const lampsHit = parts.some((p) => p.mat === 'beam' && p.brokenIndex);
+  const gl = useThree((s) => s.gl);
+  const lamps = useMemo(() => (xray ? studioRoom(gl) : null), [xray, gl]);
+  // stress in the body: colours on the sheet metal
+  const strained = useUi((q) => q.stress) && xray && !spec.staticPose;
+  const stress = useMemo(() => (strained && active ? carStress(active.scenario, active.outcome, index) : null), [strained, active, index]);
+  const look = useMemo(() => {
+    if (!stress) return null;
+    for (const p of parts) if ((LOADED as string[]).includes(p.mat) && !p.geom.attributes.bar) bindBars(p.geom, p.morph?.base ?? (p.geom.attributes.position.array as Float32Array), stress.frame);
+    return stressLook(stress);
+  }, [stress, parts]);
+  useEffect(() => () => look?.dispose(), [look]);
   const last = useRef<{ p: number; parts: Part[] | null }>({ p: -1, parts: null });
   const hc = cogHeightOf(spec.v);
   const wg = wheelGeometry(body3d.wheels[0].r, body3d.wheelStyle, body3d.lowProfile);
 
-  useFrame(({ scene }) => {
+  useFrame(({ scene, camera }) => {
+    camera.layers.enable(1); // tags and lettering
     reflect(scene, paint);
+    if (lamps) polish(scene, lamps, look?.materials ?? {});
     const st = useApp.getState();
+    look?.show(st.time);
     const act = getActive();
     const pose = spec.staticPose ?? (act ? posesAt(act.scenario, act.outcome, st.time)[index] : null);
     if (group.current && pose) {
@@ -326,9 +345,10 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
                   <mesh
                     key={`${p.mat}${k}`}
                     geometry={p.geom}
-                    material={p.mat === 'custom' ? p.material : xray && GHOST.has(p.mat) ? ghostMaterial() : p.mat === 'paint' ? paint : p.mat === 'plate' ? plate : p.mat === 'tailLed' ? tail : M.m[p.mat as keyof typeof M.m]}
+                    material={p.mat === 'custom' ? p.material : xray && GHOST.has(p.mat) ? ghostMaterial() : look?.materials[p.mat as MatName] ? look.materials[p.mat as MatName]! : p.mat === 'paint' ? paint : p.mat === 'plate' ? plate : p.mat === 'tailLed' ? tail : M.m[p.mat as keyof typeof M.m]}
                     castShadow={!CLEAR.has(p.mat) && !(xray && GHOST.has(p.mat))}
                     receiveShadow={!CLEAR.has(p.mat)}
+                    visible={!(look && SOFT.has(p.mat))}
                     renderOrder={CLEAR.has(p.mat) || (xray && GHOST.has(p.mat)) ? 3 : 0}
                   />
                 ))}
@@ -353,7 +373,7 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
           <group ref={beams}>{lights && !custom && <Beams spec={spec} />}</group>
         </group>
       </group>
-      {xray && !spec.staticPose && <ForceArrows index={index} />}
+      {xray && !spec.staticPose && (stress ? <StressWords s={stress} index={index} /> : <ForceArrows index={index} />)}
       {!hideTag && <CarTag index={index} z={spec.v.height + 0.6} />}
     </group>
   );
@@ -362,6 +382,13 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
 const SKIN = new Set<Part['mat']>(['paint', 'trim', 'gloss', 'seal', 'seam', 'slat', 'satin', 'chrome', 'lampBase', 'tailBase', 'dark']);
 const GHOST = new Set<Part['mat']>([...SKIN, 'glass', 'privacy']);
 const CLEAR = new Set<Part['mat']>(['glass', 'privacy', 'lens', 'tailLens']);
+
+let room: { gl: THREE.WebGLRenderer; rt: THREE.WebGLRenderTarget } | null = null;
+/** Lamps mirrored in the bare metal (one picture for both cars). */
+const studioRoom = (gl: THREE.WebGLRenderer) => {
+  if (room?.gl !== gl) room = { gl, rt: studioLight(gl) };
+  return room.rt.texture;
+};
 
 /** Low beams on the road. */
 function Beams({ spec }: { spec: CarSpec }) {
@@ -403,7 +430,7 @@ function CarTag({ index, z }: { index: number; z: number }) {
     return t;
   }, [index]);
   return (
-    <sprite position={[0, 0, z]} scale={[0.06, 0.026, 1]} renderOrder={10}>
+    <sprite layers={1} position={[0, 0, z]} scale={[0.06, 0.026, 1]} renderOrder={10}>
       <spriteMaterial map={tex} sizeAttenuation={false} depthTest={false} transparent toneMapped={false} />
     </sprite>
   );

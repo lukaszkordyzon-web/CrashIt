@@ -1,9 +1,12 @@
 import type { Scenario, SimOutcome } from '@crashit/physics-core';
 import { useMemo, useState } from 'react';
+import { type CarStress, carStress, stressStep } from '../stress';
 import { VEH_COLORS } from '../colors';
+import { STRESS_RAMP } from '../ui-3d/stressLook';
 import { contactIndex, crushedParts, type PartLoad, partLoads, reachedInside, wheelLoads } from '../forces';
 import { useActive, useApp } from '../store';
 import { useUi } from '../store-extra';
+import { useView3D } from '../ui-3d/viewState';
 import { WHEEL_NAME, wheelText } from './Safety';
 
 /** Replay speed that makes the tenth of a second of the impact last a few seconds. */
@@ -28,6 +31,8 @@ function Body({ sc, out, view }: { sc: Scenario; out: SimOutcome; view: string }
   const time = useApp((s) => s.time);
   const loads = useMemo(() => partLoads(sc, out, i), [sc, out, i]);
   const hit = out.status !== 'NO_CONTACT';
+  const tab = useUi((s) => s.stress) && hit;
+  const stress = useMemo(() => (tab ? carStress(sc, out, i) : null), [tab, sc, out, i]);
   const k = contactIndex(out, time);
   const wheels = k === null ? wheelLoads(sc, out, time, i) : null;
   const total = k === null ? 0 : Math.hypot(out.detail!.samples[k].F.x, out.detail!.samples[k].F.y);
@@ -54,8 +59,26 @@ function Body({ sc, out, view }: { sc: Scenario; out: SimOutcome; view: string }
           Zamknij
         </button>
       </header>
+      {hit && (
+        <div className="seg" role="group" aria-label="co pokazać">
+          <button className={tab ? 'on' : ''} aria-pressed={tab} onClick={() => (useUi.setState({ stress: true }), view === '3d' && useView3D.getState().setXray(true))} data-testid="tab-stress">
+            Naprężenia
+          </button>
+          <button className={tab ? '' : 'on'} aria-pressed={!tab} onClick={() => useUi.setState({ stress: false })} data-testid="tab-forces">
+            Siły
+          </button>
+        </div>
+      )}
       <div className="forces-body">
-        <div className="forces-now" data-testid="forces-now">
+        {tab && (
+          <>
+            <button onClick={slow} data-testid="stress-slow">
+              Pokaż zderzenie w zwolnieniu
+            </button>
+            {stress ? <StressView key={i} s={stress} now={stressStep(stress, time)} /> : <p className="muted small">Naprężenia można policzyć tylko dla zderzenia obliczonego modelem szczegółowym.</p>}
+          </>
+        )}
+        {!tab && <><div className="forces-now" data-testid="forces-now">
           <b>{k !== null ? `Zderzenie, ${(time * 1000).toFixed(0)} ms: razem ${kN(total)}` : time < 0 || !hit ? 'Jazda: siły na kołach' : 'Po zderzeniu: siły na kołach'}</b>
           {k !== null ? (
             loads.slice(0, 7).map((p) => <Bar key={p.name} name={p.name} value={p.series[k]} max={loads[0].peak} peak={p.peak} />)
@@ -82,6 +105,7 @@ function Body({ sc, out, view }: { sc: Scenario; out: SimOutcome; view: string }
             <Chart out={out} loads={loads} now={k} />
           </>
         )}
+        </>}
         <Damaged sc={sc} out={out} i={i} loads={loads} />
       </div>
     </section>
@@ -103,33 +127,46 @@ function Bar({ name, value, max, peak }: { name: string; value: number; max: num
 
 /** Force between the cars and on the three most loaded parts over the impact. */
 function Chart({ out, loads, now }: { out: SimOutcome; loads: PartLoad[]; now: number | null }) {
-  const [hover, setHover] = useState<number | null>(null);
   const d = out.detail!;
+  const lines = useMemo(
+    () => [{ name: 'razem', color: '#17181a', y: Float32Array.from(d.samples, (s) => Math.hypot(s.F.x, s.F.y)) }, ...loads.slice(0, 3).map((p, j) => ({ name: p.name, color: LINES[j], y: p.series }))],
+    [d, loads],
+  );
+  const last = Math.max(1, Math.min(d.samples.length - 1, Math.round(d.duration / d.sampleDt)));
+  return <Lines title="Siła w czasie zderzenia" label="wykres sił w czasie zderzenia" testId="forces-chart" lines={lines} last={last} dt={d.sampleDt} now={now} scale={1000} show={kN} />;
+}
+
+interface Line {
+  name: string;
+  color: string;
+  y: ArrayLike<number>;
+}
+/** Courses over the impact with a legend; pointing reads the values, a click takes the replay there. */
+function Lines({ title, label, testId, lines, last: n, dt, now, scale, show }: { title: string; label: string; testId: string; lines: Line[]; last: number; dt: number; now: number | null; scale: number; show: (v: number) => string }) {
+  const [hover, setHover] = useState<number | null>(null);
   const [w, h] = [300, 160];
   const m = { l: 34, r: 8, t: 8, b: 20 };
   const [W, H] = [w - m.l - m.r, h - m.t - m.b];
-  const { paths, top, n } = useMemo(() => {
-    const total = d.samples.map((s) => Math.hypot(s.F.x, s.F.y));
-    const last = Math.max(1, Math.min(d.samples.length - 1, Math.round(d.duration / d.sampleDt)));
-    const peak = Math.max(...total) / 1000;
+  const { paths, top, peaks } = useMemo(() => {
+    const peaks = lines.map((l) => Array.from({ length: n + 1 }, (_, k) => l.y[k]).reduce((a, b) => Math.max(a, b), 0));
+    const peak = Math.max(1, ...peaks) / scale;
     const step = [50, 100, 200, 250, 500, 1000].find((s) => peak / s <= 4) ?? 2000;
     const up = Math.ceil(peak / step) * step;
-    const line = (ys: ArrayLike<number>) => Array.from({ length: last + 1 }, (_, k) => `${k ? 'L' : 'M'}${(m.l + (k / last) * W).toFixed(1)},${(m.t + H - (ys[k] / 1000 / up) * H).toFixed(1)}`).join('');
-    return { paths: [line(total), ...loads.slice(0, 3).map((p) => line(p.series))], top: up, n: last, step };
+    return { peaks, top: up, paths: lines.map((l) => Array.from({ length: n + 1 }, (_, k) => `${k ? 'L' : 'M'}${(m.l + (k / n) * W).toFixed(1)},${(m.t + H - (l.y[k] / scale / up) * H).toFixed(1)}`).join('')) };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [d, loads]);
+  }, [lines, n, scale]);
   const X = (k: number) => m.l + (k / n) * W;
   const at = hover ?? now;
-  const names = ['razem', ...loads.slice(0, 3).map((p) => p.name)];
-  const colors = ['#17181a', ...LINES];
-  const value = (j: number, k: number) => (j ? loads[j - 1].series[k] : Math.hypot(d.samples[k].F.x, d.samples[k].F.y));
   return (
-    <figure className="forces-chart" data-testid="forces-chart">
-      <figcaption>Siła w czasie zderzenia{at !== null ? `, ${(at * d.sampleDt * 1000).toFixed(0)} ms` : ''}</figcaption>
+    <figure className="forces-chart" data-testid={testId}>
+      <figcaption>
+        {title}
+        {at !== null ? `, ${(at * dt * 1000).toFixed(0)} ms` : ''}
+      </figcaption>
       <svg
         viewBox={`0 0 ${w} ${h}`}
         role="img"
-        aria-label="wykres sił w czasie zderzenia"
+        aria-label={label}
         onPointerMove={(e) => {
           const r = e.currentTarget.getBoundingClientRect();
           const k = Math.round((((e.clientX - r.left) / r.width) * w - m.l) / (W / n));
@@ -139,7 +176,7 @@ function Chart({ out, loads, now }: { out: SimOutcome; loads: PartLoad[]; now: n
         onClick={() => {
           if (hover === null) return;
           useApp.getState().setPlaying(false);
-          useApp.getState().setTime(hover * d.sampleDt);
+          useApp.getState().setTime(hover * dt);
         }}
       >
         {[0, 0.5, 1].map((f) => (
@@ -151,31 +188,80 @@ function Chart({ out, loads, now }: { out: SimOutcome; loads: PartLoad[]; now: n
           </g>
         ))}
         {paths.map((p, j) => (
-          <path key={j} d={p} fill="none" stroke={colors[j]} strokeWidth={2} strokeLinejoin="round" />
+          <path key={j} d={p} fill="none" stroke={lines[j].color} strokeWidth={2} strokeLinejoin="round" />
         ))}
         {at !== null && at <= n && (
           <g pointerEvents="none">
             <line x1={X(at)} x2={X(at)} y1={m.t} y2={m.t + H} stroke="#17181a" strokeOpacity={0.45} />
-            {names.map((_, j) => (
-              <circle key={j} cx={X(at)} cy={m.t + H - (value(j, at) / 1000 / top) * H} r={3.5} fill={colors[j]} stroke="#fff" strokeWidth={1.5} />
+            {lines.map((l, j) => (
+              <circle key={j} cx={X(at)} cy={m.t + H - (l.y[at] / scale / top) * H} r={3.5} fill={l.color} stroke="#fff" strokeWidth={1.5} />
             ))}
           </g>
         )}
         {[0, 0.5, 1].map((f) => (
           <text key={f} x={m.l + f * W} y={h - 5} textAnchor={f === 1 ? 'end' : f ? 'middle' : 'start'} fontSize={10.5} fill="#63656a">
-            {`${(f * n * d.sampleDt * 1000).toFixed(0)}${f === 1 ? ' ms' : ''}`}
+            {`${(f * n * dt * 1000).toFixed(0)}${f === 1 ? ' ms' : ''}`}
           </text>
         ))}
       </svg>
       <ul>
-        {names.map((nm, j) => (
-          <li key={nm}>
-            <i className="sw" style={{ background: colors[j] }} /> {nm}
-            <b>{at !== null && at <= n ? kN(value(j, at)) : `do ${kN(j ? loads[j - 1].peak : Math.max(...d.samples.map((s) => Math.hypot(s.F.x, s.F.y))))}`}</b>
+        {lines.map((l, j) => (
+          <li key={l.name}>
+            <i className="sw" style={{ background: l.color }} /> {l.name}
+            <b>{at !== null && at <= n ? show(l.y[at]) : `do ${show(peaks[j])}`}</b>
           </li>
         ))}
       </ul>
     </figure>
+  );
+}
+
+const MPa = (v: number) => `${Math.round(v)} MPa`;
+const plain = (n: string) => n.replace(/ (lew[aye]|praw[aye])$/, '');
+
+/** Stress in the load-bearing parts of the body: now, over the impact, and which of them yielded. */
+function StressView({ s, now }: { s: CarStress; now: number | null }) {
+  const time = useApp((q) => q.time);
+  const [picked, setPicked] = useState<string[] | null>(null);
+  // to begin with: the most strained parts of three different kinds
+  const start = useMemo(() => {
+    const kinds = new Set<string>();
+    return s.members.filter((m) => !kinds.has(plain(m.name)) && kinds.add(plain(m.name))).slice(0, 3).map((m) => m.name);
+  }, [s]);
+  const chosen = picked ?? start;
+  const lines = useMemo(() => chosen.map((c, j) => ({ name: c, color: LINES[j], y: s.members.find((m) => m.name === c)?.series ?? new Float32Array(s.steps) })), [chosen, s]);
+  const toggle = (n: string) => setPicked(chosen.includes(n) ? chosen.filter((c) => c !== n) : [...chosen.slice(chosen.length > 2 ? 1 : 0), n]);
+  const yielded = s.members.filter((m) => m.yields);
+  const after = time > 0 && now === null;
+  return (
+    <>
+      <div className="stress-scale" data-testid="stress-scale">
+        <div style={{ background: `linear-gradient(90deg, ${STRESS_RAMP.join(', ')})` }} />
+        <span>bez obciążenia</span>
+        <span>granica plastyczności</span>
+      </div>
+      <div className="forces-now" data-testid="stress-now">
+        <b>{now !== null ? `Zderzenie, ${(time * 1000).toFixed(0)} ms` : after ? 'Po zderzeniu: największe naprężenia' : 'Przed zderzeniem. Pokazane wartości największe.'}</b>
+        {s.members.slice(0, 12).map((m) => {
+          const v = now === null ? m.peak : m.series[now];
+          const j = chosen.indexOf(m.name);
+          return (
+            <button key={m.name} className="force-row stress-row" aria-pressed={j >= 0} title={`granica plastyczności ${MPa(m.limit)}; kliknij, aby pokazać lub ukryć na wykresie`} onClick={() => toggle(m.name)}>
+              <span>
+                <i className="sw" style={{ background: j >= 0 ? LINES[j] : 'transparent' }} /> {m.name}
+              </span>
+              <b>{v >= m.limit ? `płynie, ${MPa(m.limit)}` : MPa(v)}</b>
+              <div className="force-bar">
+                <i style={{ width: `${(100 * v) / m.limit}%`, background: '#5a2a8f' }} />
+              </div>
+            </button>
+          );
+        })}
+      </div>
+      {lines.length > 0 && <Lines title="Naprężenie w czasie zderzenia (MPa)" label="wykres naprężeń w czasie zderzenia" testId="stress-chart" lines={lines} last={s.steps - 1} dt={s.dt} now={now} scale={1} show={MPa} />}
+      <p>{yielded.length ? `Trwale odkształcone: ${yielded.map((m) => m.name).join(', ')}.` : 'Żaden element nośny nie przekroczył granicy plastyczności.'}</p>
+      <p className="muted small">Obliczone na szkielecie z belek o typowych przekrojach i gatunkach stali, obciążonym siłami z symulacji. To ocena dla auta tej wielkości, nie dane tego modelu.</p>
+    </>
   );
 }
 

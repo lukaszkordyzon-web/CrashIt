@@ -116,7 +116,7 @@ const VIEWS: Array<[CameraMode, string, string]> = [
 ];
 
 export function ViewControls({ replay }: { replay: boolean }) {
-  const { camera, setCamera, quality, setQuality, xray, setXray } = useView3D();
+  const { camera, setCamera, quality, setQuality, xray, setXray, studio, setStudio } = useView3D();
   useEffect(() => {
     if (!replay && camera !== 'orbit' && camera !== 'top') setCamera('orbit');
   }, [replay, camera, setCamera]);
@@ -129,9 +129,14 @@ export function ViewControls({ replay }: { replay: boolean }) {
           </button>
         ))}
       </div>
-      <button className={`push ${xray ? 'on' : ''}`} aria-pressed={xray} title="Przezroczyste nadwozie: silnik, klatka, zawieszenie, chłodnica, wydech (układ typowy dla takiego auta)" onClick={() => (setXray(!xray), replay && useUi.setState({ forces: !xray }))} data-testid="xray">
+      <button className={`push ${xray ? 'on' : ''}`} aria-pressed={xray} title="Przezroczyste nadwozie: silnik, klatka, zawieszenie, chłodnica, wydech (układ typowy dla takiego auta)" onClick={() => (setXray(!xray), replay && useUi.setState({ forces: !xray, stress: true }))} data-testid="xray">
         Konstrukcja
       </button>
+      {xray && (
+        <button className={`push ${studio ? 'on' : ''}`} aria-pressed={studio} title="Ciemne studio z lustrzaną podłogą zamiast drogi" onClick={() => setStudio(!studio)} data-testid="studio">
+          Studio
+        </button>
+      )}
       <button className={quality === 'high' ? 'on' : ''} title="Pełna jakość obrazu; wyłącz, jeśli obraz się zacina" onClick={() => setQuality(quality === 'high' ? 'eco' : 'high')} data-testid="quality3d">
         {quality === 'high' ? 'Jakość: pełna' : 'Jakość: szybka'}
       </button>
