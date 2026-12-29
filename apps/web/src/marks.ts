@@ -56,7 +56,9 @@ export function groundMarks(sc: Scenario, o: SimOutcome, i: number): GroundMark[
           const [vx, vy] = [u - r * p.b, w + r * p.a];
           const across = Math.abs(-Math.sin(a) * vx + Math.cos(a) * vy);
           const speed = Math.hypot(vx, vy);
-          if (speed > 0.4 && (cfg.mode === 'locked' || dmg?.state === 'jammed' || (across > SLOW && across > SLIP * speed))) kind = 'tyre';
+          const turning = q.a?.[i];
+          if (turning) kind = (turning[7] >> j) & 1 ? 'tyre' : null;
+          else if (speed > 0.4 && (cfg.mode === 'locked' || dmg?.state === 'jammed' || (across > SLOW && across > SLIP * speed))) kind = 'tyre';
         }
       }
       put(`w${j}`, kind, toWorld(pose, p.a, p.b), q.t);

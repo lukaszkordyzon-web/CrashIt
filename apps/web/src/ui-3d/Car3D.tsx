@@ -14,20 +14,22 @@ import { ForceArrows } from './ForceArrows';
 import { StressWords } from './StressWords';
 import { bindBars, LOADED, SOFT, stressLook } from './stressLook';
 import { studioLight } from './Studio';
-import { brakingAt, crushProgress, posesAt, steerAt, skidsBefore, rollAt, staticAttitude, suspensionTrack } from '../playback';
+import { brakingAt, firstCrush, laterCrush, posesAt, steerAt, skidsBefore, rollAt, staticAttitude, suspensionTrack, wheelAngles } from '../playback';
 import { caseCurbs } from '../simple/case';
 import { getActive, replayEnd, useActive, useApp } from '../store';
 import { carBody, type MatName } from './carBody';
 import { carMaterials, crackMaterial, ghostMaterial, paintMaterial, plateMaterial, polish, reflect } from './carMaterials';
 import { wheelGeometry } from './carWheel';
 import { useCustomModel } from './customModel';
-import { type CrushField, fieldsOf, shatter, tornAt, wheelPush } from './deformation';
+import { roofShape, type CrushField, fieldsOf, shatter, tornAt, wheelPush } from './deformation';
 import { type Crushed, crushAssembly, type PartKind, type SheetMesh } from './sheet';
 import { useView3D } from './viewState';
 
 export interface CarSpec {
   v: VehicleParams;
   field: CrushField | null;
+  /** Crush after the first impact, when later ones added to it (undefined: they did not). */
+  first?: CrushField | null;
   /** Fixed pose (wreck view before solving); null = animated from the active outcome. */
   staticPose: Pose | null;
   paint: Paint;
@@ -45,7 +47,7 @@ interface Part {
   geom: THREE.BufferGeometry;
   material?: THREE.Material | THREE.Material[];
   /** Undeformed and final shape; null = not touched by the crush. */
-  morph: { base: Float32Array; baseN: Float32Array; delta: Float32Array; normal: Float32Array } | null;
+  morph: { base: Float32Array; baseN: Float32Array; delta: Float32Array; normal: Float32Array; first?: { delta: Float32Array; normal: Float32Array }; roof?: [Float32Array | null, Float32Array | null] } | null;
   /** Index without the shattered pieces, used once the crush has developed. */
   whole?: THREE.BufferAttribute;
   brokenIndex?: THREE.BufferAttribute;
@@ -70,7 +72,43 @@ interface Source {
   mat: Part['mat'];
   material?: Part['material'];
 }
-function deformAll(src: Source[], field: CrushField | null, height: number): Part[] {
+/** How far each edge of the roof is pushed in, blow by blow (roll-over). */
+interface RoofCrush {
+  left: number;
+  right: number;
+  width: number;
+  /** Rear and front end of the cabin. */
+  x0: number;
+  x1: number;
+}
+function addRoof(parts: Part[], roof: RoofCrush, height: number): Part[] {
+  return parts.map((p) => {
+    if (p.mat === 'crack' || p.mat === 'custom') return p;
+    const pos = p.morph?.base ?? (p.geom.attributes.position.array as Float32Array);
+    const of = (side: 'left' | 'right') => {
+      if (!(roof[side] > 0)) return null;
+      const d = roofShape(pos, height, roof.width, side, roof.x0, roof.x1);
+      return d.some((q) => q !== 0) ? d : null;
+    };
+    const [l, r] = [of('left'), of('right')];
+    if (!l && !r) return p;
+    if (p.morph) {
+      p.morph.roof = [l, r];
+      return p;
+    }
+    // untouched by the crush so far: its own copy, that can move
+    const base = Float32Array.from(pos);
+    const baseN = Float32Array.from(p.geom.attributes.normal.array as Float32Array);
+    const geom = new THREE.BufferGeometry();
+    for (const [k, a] of Object.entries(p.geom.attributes)) geom.setAttribute(k, a);
+    geom.setAttribute('position', new THREE.BufferAttribute(base.slice(), 3));
+    geom.setIndex(p.geom.index);
+    for (const g of p.geom.groups) geom.addGroup(g.start, g.count, g.materialIndex);
+    return { ...p, geom, morph: { base, baseN, delta: new Float32Array(base.length), normal: baseN, roof: [l, r] } };
+  });
+}
+
+function deformAll(src: Source[], field: CrushField | null, height: number, first?: CrushField | null): Part[] {
   const whole = (p: Source): Part => ({ mat: p.mat, geom: p.geom, material: p.material, morph: null });
   if (!field) return src.map(whole);
   const meshes: SheetMesh[] = src.map(({ geom, mat }) => {
@@ -79,9 +117,18 @@ function deformAll(src: Source[], field: CrushField | null, height: number): Par
     return { pos, nrm: Float32Array.from(geom.attributes.normal.array as Float32Array), index: geom.index?.array ?? Uint32Array.from({ length: pos.length / 3 }, (_, i) => i), kind: LONG.has(mat) ? 'sheet' : (KIND[mat] ?? 'sheet'), onTop: mat === 'plate' };
   });
   const res = crushAssembly(field, meshes, height, src);
+  const before = first ? crushAssembly(first, meshes, height, src) : null;
   return src.flatMap((p, k) => {
     const m = res[k];
-    return m ? deformed(p, meshes[k], m, field, height) : [whole(p)];
+    if (!m) return [whole(p)];
+    const out = deformed(p, meshes[k], m, field, height);
+    // null: the first impact did not touch this car at all
+    if (first !== undefined) {
+      const b = before?.[k];
+      const f = b ? { delta: b.delta, normal: b.normal } : { delta: new Float32Array(m.delta.length), normal: meshes[k].nrm };
+      for (const q of out) if (q.morph) q.morph.first = f;
+    }
+    return out;
   });
 }
 
@@ -140,7 +187,7 @@ function cutLoose(sc: Scenario, o: SimOutcome, i: number, parts: Part[], body: R
   const list = looseParts(sc, o, i);
   const crushed = [0, 1].map((k) => o.detail!.profile[k].map((e) => ({ x: e.x - e.nx * e.crush, y: e.y - e.ny * e.crush })));
   const loose = list.map((part, no): Loose => {
-    const k = crushProgress(part.t0, o);
+    const k = firstCrush(part.t0, o);
     const pieces: Loose['pieces'] = [];
     const box = new THREE.Box3();
     if (!part.key.startsWith('wheel'))
@@ -167,9 +214,10 @@ function cutLoose(sc: Scenario, o: SimOutcome, i: number, parts: Part[], body: R
             let m = to.get(v);
             if (m === undefined) {
               to.set(v, (m = pos.length / 3));
+              const S = p.morph?.first ?? p.morph;
               for (let c = 0; c < 3; c++) {
-                pos.push(base[3 * v + c] + k * (p.morph?.delta[3 * v + c] ?? 0));
-                nrm.push(N0[3 * v + c] + k * ((p.morph?.normal[3 * v + c] ?? N0[3 * v + c]) - N0[3 * v + c]));
+                pos.push(base[3 * v + c] + k * (S?.delta[3 * v + c] ?? 0));
+                nrm.push(N0[3 * v + c] + k * ((S?.normal[3 * v + c] ?? N0[3 * v + c]) - N0[3 * v + c]));
               }
               if (src) uv.push(src.getX(v), src.getY(v));
               box.expandByPoint(new THREE.Vector3(pos[3 * m], pos[3 * m + 1], pos[3 * m + 2]));
@@ -228,6 +276,13 @@ function cracked(p: Part, index: number[]): Part {
   return { mat: 'crack', geom, morph: null };
 }
 
+/** When a wheel lost its air or was dented in the impacts: in the first one, or a later one that added to it [s]. */
+function hurtAt(o: SimOutcome | undefined, i: number, j: number): number {
+  const st = o?.stages ?? [];
+  const s = st.find((q) => q.wheels[i][j].flat || (q.wheels[i][j].rim ?? 0) > 0.008);
+  return (s?.t ?? 0) + 0.03;
+}
+
 /** How far the wheel has folded at time t (a tenth of a second from the strike). */
 const broke = (b: { t: number }, t: number) => Math.max(0, Math.min(1, (t - b.t) / 0.1));
 
@@ -243,6 +298,9 @@ function wheelMotion(sc: Scenario, o: SimOutcome, i: number, tStart: number) {
     [-v.lr, v.track / 2],
     [-v.lr, -v.track / 2],
   ];
+  if (wheelAngles(o, 0, i))
+    // the wheels turn, lock and spin on their own
+    return (t: number) => ({ steer: steerAt(sc, o, t, i), spin: wheelAngles(o, t, i)! });
   const spin = new Float32Array(4 * n);
   const steer = new Float32Array(n);
   steer[0] = steerAt(sc, o, tStart, i);
@@ -278,9 +336,20 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
   const tail = useMemo(() => M.m.tailLed.clone() as THREE.MeshBasicMaterial, [M]);
   useEffect(() => () => tail.dispose(), [tail]);
   const custom = useCustomModel(spec.model3d, spec.v);
+  // roll-over: every blow on the ground pushes the edge of the roof further in
+  const blows = useMemo(() => (spec.staticPose ? [] : (spec.outcome?.post?.roofHits ?? []).filter((h) => h.vehicle === index && h.crush > 0.01)), [spec.staticPose, spec.outcome, index]);
+  const roof = useMemo((): RoofCrush | null => {
+    if (!blows.length) return null;
+    const most = (s: string) => blows.reduce((a, h) => (h.side === s ? Math.max(a, h.crush) : a), 0);
+    const van = spec.v.bodyType === 'van';
+    return { left: most('left'), right: most('right'), width: spec.v.width, x0: -spec.v.lr - (van ? 0.6 : 0.1), x1: spec.v.lf - (van ? 0.2 : 0.9) };
+  }, [blows, spec.v]);
   const parts = useMemo(
-    () => deformAll(custom ? custom.meshes.map((m) => ({ geom: m.geometry, mat: 'custom', material: m.paintable ? paint : m.material })) : body3d.parts, spec.field, spec.v.height),
-    [body3d, custom, spec.field, spec.v.height, paint],
+    () => {
+      const p = deformAll(custom ? custom.meshes.map((m) => ({ geom: m.geometry, mat: 'custom', material: m.paintable ? paint : m.material })) : body3d.parts, spec.field, spec.v.height, spec.first);
+      return roof ? addRoof(p, roof, spec.v.height) : p;
+    },
+    [body3d, custom, spec.field, spec.first, spec.v.height, paint, roof],
   );
   const xray = useView3D((q) => q.xray) && !custom;
   useEffect(() => () => parts.forEach((p) => p.morph && p.geom.dispose()), [parts]);
@@ -320,7 +389,7 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
     return stressLook(stress);
   }, [stress, parts]);
   useEffect(() => () => look?.dispose(), [look]);
-  const last = useRef<{ p: number; parts: Part[] | null; gone: string }>({ p: -1, parts: null, gone: '' });
+  const last = useRef<{ p: string; parts: Part[] | null; gone: string }>({ p: '', parts: null, gone: '' });
   const hc = cogHeightOf(spec.v);
   const wg = wheelGeometry(body3d.wheels[0].r, body3d.wheelStyle, body3d.lowProfile);
   const cut = useMemo(() => {
@@ -351,7 +420,9 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
         for (let k = 0; k < base.length; k += 3) {
           // mirrors fold or break, they do not carry the car
           if (mine?.[k / 3] || (Math.abs(base[k + 1]) > spec.v.width / 2 && (body3d.inPart('mirrorL', p.mat, base[k], base[k + 1], base[k + 2]) || body3d.inPart('mirrorR', p.mat, base[k], base[k + 1], base[k + 2])))) continue;
-          add(base[k] + (D?.[k] ?? 0), base[k + 1] + (D?.[k + 1] ?? 0), base[k + 2] + (D?.[k + 2] ?? 0) - hc);
+          const [l, r] = p.morph?.roof ?? [null, null];
+          const more = (c: number) => (D?.[k + c] ?? 0) + (roof && l ? roof.left * l[k + c] : 0) + (roof && r ? roof.right * r[k + c] : 0);
+          add(base[k] + more(0), base[k + 1] + more(1), base[k + 2] + more(2) - hc);
         }
       }
       body3d.wheels.forEach((w, j) => {
@@ -364,14 +435,14 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
     const over = Math.abs(Math.atan2(Math.sin(end), Math.cos(end))) > 0.5;
     const from = tr.filter((q) => Math.abs((q.s[index][6] ?? 0) - end) > 0.15).at(-1)?.t ?? 0;
     return { points, from, lie: over ? lieDown(points, end) : null, end };
-  }, [custom, active, index, cut, parts, body3d, spec.v, hc]);
+  }, [custom, active, index, cut, parts, body3d, spec.v, hc, roof]);
   // flat tyres and dented rims, each from the moment of its blow
   const hurt = useMemo((): Array<(HurtWheel & { t: number }) | null> => {
     if (custom || spec.staticPose) return [];
     return body3d.wheels.map((w, j) => {
       const kerb = breaks.find((b) => b.wheel === j);
       const crash = spec.wheelDmg?.[j];
-      const all = [kerb && { d: kerb.damage, t: kerb.t }, crash && { d: crash, t: 0.03 }].filter((q) => !!q).filter((q) => q.d.flat || (q.d.rim ?? 0) > 0.008);
+      const all = [kerb && { d: kerb.damage, t: kerb.t }, crash && { d: crash, t: hurtAt(spec.outcome, index, j) }].filter((q) => !!q).filter((q) => q.d.flat || (q.d.rim ?? 0) > 0.008);
       if (!all.length) return null;
       const t = Math.min(...all.map((q) => q.t));
       const d = { flat: all.some((q) => q.d.flat), rim: Math.max(...all.map((q) => q.d.rim ?? 0)), state: kerb?.damage.state === 'broken' ? ('broken' as const) : all[0].d.state };
@@ -434,7 +505,11 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
       body.current.rotation.set(att.roll + sag[1], att.pitch + sag[2], 0, 'YXZ');
       wheels.current.forEach((w, j) => w && (w.position.z = body3d.wheels[j].r + att.wheelZ[j] - (soft[j] ?? 0)));
     }
-    const progress = spec.staticPose ? 1 : crushProgress(st.time, spec.outcome);
+    const progress = spec.staticPose ? 1 : firstCrush(st.time, spec.outcome);
+    const later = spec.staticPose ? 1 : laterCrush(st.time, spec.outcome);
+    // glass and lamps go with the first impact that reaches this car
+    const burst = spec.first === null ? later : progress;
+    const roofNow = blows.length ? (['left', 'right'] as const).map((s) => blows.reduce((a, h) => (h.side === s ? Math.max(a, h.crush * Math.max(0, Math.min(1, (st.time - h.t + 0.02) / 0.08))) : a), 0)) : null;
     const mo = motion?.(st.time);
     const brakes = !spec.staticPose && !!act && brakingAt(act.scenario, act.outcome, st.time, index);
     tail.color.copy((M.m.tailLed as THREE.MeshBasicMaterial).color).multiplyScalar(brakes ? 3 : 1);
@@ -445,14 +520,22 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
       const w0 = body3d.wheels[j];
       w.position.x = w0.x;
       w.position.y = w0.y;
-      if (d && spec.field)
-        for (const f of fieldsOf(spec.field)) {
-          const push = wheelPush(f, w0.x, w0.y, w0.r) * progress;
-          w.position.x -= f.outward.x * push;
-          w.position.y -= f.outward.y * push;
-        }
-      let lean = d ? d.camber * progress : 0;
-      let toe = d ? d.toe * progress : 0;
+      const drive = (field: CrushField | null | undefined, k: number) => {
+        if (d && field && k)
+          for (const f of fieldsOf(field)) {
+            const push = wheelPush(f, w0.x, w0.y, w0.r) * k;
+            w.position.x -= f.outward.x * push;
+            w.position.y -= f.outward.y * push;
+          }
+      };
+      if (spec.first === undefined) drive(spec.field, progress);
+      else {
+        drive(spec.first, progress * (1 - later));
+        drive(spec.field, later);
+      }
+      const d0 = spec.outcome?.stages?.[0].wheels[index][j] ?? d;
+      let lean = d && d0 ? d0.camber * progress + (d.camber - d0.camber) * later : 0;
+      let toe = d && d0 ? d0.toe * progress + (d.toe - d0.toe) * later : 0;
       // bent by a kerb, or broken off its arm and folded under the car
       for (const b of breaks) {
         if (b.wheel !== j) continue;
@@ -488,19 +571,20 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
       const j = WHEEL_KEYS.indexOf(l.part.key);
       if (j >= 0 && wheels.current[j]) wheels.current[j]!.visible = !gone[k];
     });
-    const state = `${gone.join('')}${progress > BURST}`;
+    const state = `${gone.join('')}${burst > BURST}`;
     if (last.current.gone !== state || last.current.parts !== parts) {
       for (const [p, l] of cut?.label ?? []) {
         p.whole ??= p.geom.index!;
-        const I = ((progress > BURST && p.brokenIndex) || p.whole).array;
+        const I = ((burst > BURST && p.brokenIndex) || p.whole).array;
         const left: number[] = [];
         for (let k = 0; k < I.length; k += 3) if (!(gone[l[I[k]] - 1] && l[I[k]] === l[I[k + 1]] && l[I[k]] === l[I[k + 2]])) left.push(I[k], I[k + 1], I[k + 2]);
         p.geom.setIndex(left);
       }
       last.current.gone = state;
     }
-    if (progress !== last.current.p || last.current.parts !== parts) {
-      last.current = { p: progress, parts, gone: state };
+    const shape = `${progress},${spec.first === undefined ? 0 : later},${roofNow ?? ''}`;
+    if (shape !== last.current.p || last.current.parts !== parts) {
+      last.current = { p: shape, parts, gone: state };
       for (const p of parts) {
         const m = p.morph;
         if (!m) continue;
@@ -508,21 +592,32 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
         const nor = p.geom.attributes.normal as THREE.BufferAttribute;
         const a = pos.array as Float32Array;
         const n = nor.array as Float32Array;
-        for (let k = 0; k < a.length; k++) {
-          a[k] = m.base[k] + progress * m.delta[k];
-          n[k] = m.baseN[k] + progress * (m.normal[k] - m.baseN[k]);
-        }
+        if (m.first) {
+          const f = m.first;
+          for (let k = 0; k < a.length; k++) {
+            a[k] = m.base[k] + progress * f.delta[k] + later * (m.delta[k] - f.delta[k]);
+            n[k] = m.baseN[k] + progress * (f.normal[k] - m.baseN[k]) + later * (m.normal[k] - f.normal[k]);
+          }
+        } else
+          for (let k = 0; k < a.length; k++) {
+            a[k] = m.base[k] + progress * m.delta[k];
+            n[k] = m.baseN[k] + progress * (m.normal[k] - m.baseN[k]);
+          }
+        m.roof?.forEach((r, s) => {
+          const q = roofNow?.[s] ?? 0;
+          if (r && q) for (let k = 0; k < a.length; k++) a[k] += q * r[k];
+        });
         pos.needsUpdate = nor.needsUpdate = true;
         if (p.tear) {
           const q = p.geom.attributes.tear as THREE.BufferAttribute;
           (q.array as Float32Array).set(p.tear);
-          if (progress <= BURST) (q.array as Float32Array).fill(0);
+          if (burst <= BURST) (q.array as Float32Array).fill(0);
           q.needsUpdate = true;
         }
-        if (p.brokenIndex && !cut?.label.has(p)) p.geom.setIndex(progress > BURST ? p.brokenIndex : p.whole!);
+        if (p.brokenIndex && !cut?.label.has(p)) p.geom.setIndex(burst > BURST ? p.brokenIndex : p.whole!);
       }
-      if (cracks.current) cracks.current.visible = progress > BURST;
-      if (beams.current) beams.current.visible = !(lampsHit && progress > BURST);
+      if (cracks.current) cracks.current.visible = burst > BURST;
+      if (beams.current) beams.current.visible = !(lampsHit && burst > BURST);
     }
   });
 

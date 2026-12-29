@@ -1,12 +1,12 @@
 import { bendSpeeds, pathCurve } from '@crashit/physics-core';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { VEH_COLORS } from '../colors';
 import { Icon } from '../components/icons';
 import { Chips, Fold } from '../components/ui';
 import { useApp, useStill } from '../store';
 import { useUi } from '../store-extra';
 import { caseVehicleParams, SURFACES } from './case';
-import { driveOf, freeMissing, freeSummary, lagOf, meetingLag, pathCheck, setLag, skidWord, type VehicleDrive } from './freerun';
+import { driveOf, espCompare, freeMissing, freeSummary, lagOf, laterText, meetingLag, pathCheck, setLag, skidWord, type VehicleDrive } from './freerun';
 import { refreshFreeRun, startFreeRun } from './mode';
 import { pathsTo } from './place';
 import { Conditions, Num } from './Questions';
@@ -47,7 +47,8 @@ export function FreeBoard() {
     const n = new Set((freeRun?.result.outcome.wheelBreaks ?? []).filter((b) => b.vehicle === i && b.damage.flat && b.damage.state !== 'broken').map((b) => b.wheel)).size;
     if (n) lost.push(`P${i + 1}: ${n > 1 ? `przebite opony (${n})` : 'przebita opona'} na krawężniku.`);
   }
-  const lines = freeRun ? freeSummary(freeRun.result) : [];
+  const later = freeRun ? laterText(freeRun.result.outcome) : [];
+  const lines = freeRun ? freeSummary(freeRun.result).filter((l) => !later.includes(l)) : [];
   return (
     <>
       <div className="scroll free-board" data-testid="free-board">
@@ -67,7 +68,7 @@ export function FreeBoard() {
       </div>
       <div className="free-foot">
         <div className={`free-result ${freeRun?.result.contact ? 'hit' : ''}`} aria-live="polite" data-testid={freeRun ? 'free-summary' : undefined}>
-          {missing.length ? `Jeszcze: ${missing.map((m) => m.text).join(', ')}.` : pathDraw !== null ? 'Rysujesz tor. Wynik pojawi się, gdy skończysz.' : lines[0] ? [lines[0], ...lost].join(' ') : 'Liczę…'}
+          {missing.length ? `Jeszcze: ${missing.map((m) => m.text).join(', ')}.` : pathDraw !== null ? 'Rysujesz tor. Wynik pojawi się, gdy skończysz.' : lines[0] ? [lines[0], ...later, ...lost].join(' ') : 'Liczę…'}
         </div>
         <button className="primary big-btn" disabled={!!missing.length || pathDraw !== null} onClick={letGo} data-testid="free-run">
           {playing ? 'Zatrzymaj' : 'Puść auta'}
@@ -216,6 +217,33 @@ function CarCard({ i }: { i: 0 | 1 }) {
           />
         </div>
       )}
+      <div className="speed-row">
+        <span className="brief-label">ESP</span>
+        <Chips<'off' | 'on'>
+          testId={`esp${i}`}
+          value={d.esp ? 'on' : 'off'}
+          onChange={(m) => setDrive({ esp: m === 'on' })}
+          options={[
+            ['off', 'nie ma'],
+            ['on', 'działa'],
+          ]}
+        />
+      </div>
+      {!!freeRun && !!(freeRun.result.logs[i]?.skids.length || d.esp) && <EspCompare i={i} />}
+      {!!freeRun?.result.contact && (
+        <div className="free-field" data-testid={`after${i}`}>
+          <span>Po zderzeniu kierowca</span>
+          <Chips<'none' | 'brake' | 'recover'>
+            value={d.after ?? 'none'}
+            onChange={(m) => setDrive({ after: m })}
+            options={[
+              ['none', 'nie reaguje'],
+              ['brake', 'hamuje'],
+              ['recover', 'próbuje opanować auto'],
+            ]}
+          />
+        </div>
+      )}
       {!!freeRun?.result.logs[i]?.skids.length && (
         <div className="free-field" data-testid={`skid-do${i}`}>
           <span>W poślizgu</span>
@@ -236,6 +264,23 @@ function CarCard({ i }: { i: 0 | 1 }) {
         </div>
       )}
     </section>
+  );
+}
+
+/** The same run with and without ESP, side by side in words. */
+function EspCompare({ i }: { i: 0 | 1 }) {
+  const { caseData } = useStill();
+  const [of, setOf] = useState<{ c: unknown; text: string | null } | null>(null);
+  if (of?.c === caseData && of.text)
+    return (
+      <p className="small" data-testid={`esp-text${i}`}>
+        {of.text}
+      </p>
+    );
+  return (
+    <button onClick={() => setOf({ c: caseData, text: espCompare(caseData, i) })} data-testid={`esp-compare${i}`}>
+      Porównaj jazdę z ESP i bez
+    </button>
   );
 }
 

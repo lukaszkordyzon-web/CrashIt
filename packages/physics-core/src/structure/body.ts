@@ -66,6 +66,9 @@ export const ELASTIC_RANGE = 0.02;
  * full front of a mid-size car.
  */
 const COLLAPSE: Record<Face, number> = { front: 1.4, rear: 1.4, left: 2, right: 2 };
+/** The stiff fronts and sides of cars of the last fifteen years or so reach about the same load much earlier. */
+const collapseDepth = (face: Face, B: number): number =>
+  face === 'front' ? Math.max(0.45, 1.4 - (0.95 * Math.max(0, B - 450e3)) / 450e3) : face === 'rear' ? COLLAPSE.rear : Math.max(0.7, 2 - (1.3 * Math.max(0, B - 170e3)) / 160e3);
 /** Slope left after the collapse, as a share of B. */
 const COLLAPSE_SLOPE = 1;
 
@@ -96,6 +99,8 @@ function localLaw(v: VehicleParams, face: Face, s: number, corner: boolean): { k
     const comp = front ? (v.crumpleFront ?? 0.85 * over) : (v.crumpleRear ?? over + 0.25);
     knees.push([comp, 3 * B]);
     if (corner) return { k: 0.5, part: 'corner', knees };
+    // a rail folded up to its root tears there and carries on with half of its stiffness; the engine takes over
+    if (front && Math.abs(a - yr) < 0.09) knees.push([0.45, -0.95 * B]);
     if (Math.abs(a - yr) < 0.09) return { k: front ? 1.9 : 1.6, part: 'rail', knees };
     if (a < yr) return { k: front ? 0.95 : 0.9, part: 'bumper', knees };
     return { k: 0.55, part: 'fender', knees };
@@ -190,7 +195,7 @@ export function buildStructure(v: VehicleParams, spacing = 0.12): Structure {
       e.A /= kA;
       e.B /= kB;
       e.knees = e.knees.map(([d, k]) => [d, k / kB]);
-      const fs = e.A + e.B * COLLAPSE[face];
+      const fs = e.A + e.B * collapseDepth(face, B);
       let lo = 0;
       let hi = 5;
       for (let k = 0; k < 40; k++) {
@@ -273,17 +278,40 @@ export class CrushState {
   fm = 0;
   private _ku = Infinity;
   private dirty = false;
+  /** Work already in the metal when this impact began [J/m]. */
+  private before = 0;
+  /**
+   * @param gain stiffness against the plain law of the element (structures that miss each other in height, a bumper beam
+   * that brings in the far rail)
+   * @param crushed permanent crush left by an earlier impact [m]: there is no force until it is reached again
+   */
   constructor(
     public el: CrushElement,
     private e2: number,
-  ) {}
+    private gain = 1,
+    crushed = 0,
+  ) {
+    if (crushed > 0.005) {
+      this.commit(this.memoryOf(crushed));
+      this.before = this.dissipatedAll;
+    }
+  }
+  /** Largest crush that leaves the permanent crush p. */
+  private memoryOf(p: number): number {
+    let c = p;
+    for (let k = 0; k < 4; k++) {
+      const f = this.gain * loadForce(this.el, c);
+      c = p + f / Math.max(this.gain * loadSlope(this.el, c), (f * f) / (2 * this.e2 * Math.max(this.gain * loadWork(this.el, c), 1e-9)));
+    }
+    return c;
+  }
 
   /** Unloading stiffness [N/m²] (computed when first needed after the memory grew). */
   get ku(): number {
     if (this.dirty) {
       this.dirty = false;
-      const W = loadWork(this.el, this.cm);
-      this._ku = Math.max(loadSlope(this.el, this.cm), (this.fm * this.fm) / (2 * this.e2 * Math.max(W, 1e-9)));
+      const W = this.gain * loadWork(this.el, this.cm);
+      this._ku = Math.max(this.gain * loadSlope(this.el, this.cm), (this.fm * this.fm) / (2 * this.e2 * Math.max(W, 1e-9)));
     }
     return this._ku;
   }
@@ -291,7 +319,7 @@ export class CrushState {
   /** Force per width at crush c without changing the memory. */
   force(c: number): number {
     if (c <= 0) return 0;
-    if (c >= this.cm) return loadForce(this.el, c);
+    if (c >= this.cm) return this.gain * loadForce(this.el, c);
     return Math.max(0, this.fm - this.ku * (this.cm - c));
   }
 
@@ -299,7 +327,7 @@ export class CrushState {
   commit(c: number, f?: number): void {
     if (c <= this.cm) return;
     this.cm = c;
-    this.fm = f ?? loadForce(this.el, c);
+    this.fm = f ?? this.gain * loadForce(this.el, c);
     this.dirty = true;
   }
 
@@ -310,15 +338,19 @@ export class CrushState {
 
   /** Work dissipated per width once fully unloaded [J/m]. */
   get dissipated(): number {
-    return this.cm <= 0 ? 0 : loadWork(this.el, this.cm) - (this.fm * this.fm) / (2 * this.ku);
+    return Math.max(0, this.dissipatedAll - this.before);
+  }
+  private get dissipatedAll(): number {
+    return this.cm <= 0 ? 0 : this.gain * loadWork(this.el, this.cm) - (this.fm * this.fm) / (2 * this.ku);
   }
 
   /** Change of element (the column slid along the other body): keep the crush memory. */
-  retarget(el: CrushElement): void {
-    if (el === this.el) return;
+  retarget(el: CrushElement, gain = this.gain, crushed = 0): void {
+    if (el === this.el && gain === this.gain) return;
     this.el = el;
-    if (this.cm > 0) {
-      const c = this.cm;
+    this.gain = gain;
+    const c = Math.max(this.cm, crushed > 0.005 ? this.memoryOf(crushed) : 0);
+    if (c > 0) {
       this.cm = 0;
       this.commit(c);
     }

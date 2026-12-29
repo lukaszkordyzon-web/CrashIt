@@ -277,14 +277,20 @@ export function Scene3D() {
       return [0, 1].map((i) => {
         let field: CrushField | null = null;
         const dmg = out.damage?.[i];
-        if (dmg?.profile) field = fieldFromProfile(sc.vehicles[i], dmg);
+        const met = out.detail ? { match: out.detail.height, car: i } : undefined;
+        // later impacts crushed it further: the shape after the first one is needed as well
+        const st = out.stages;
+        const more = !!st && st.length > 1 && st[st.length - 1].crush[i].some((q, k) => q - st[0].crush[i][k] > 0.01);
+        let first: CrushField | null | undefined;
+        if (dmg?.profile && more) first = fieldFromProfile(sc.vehicles[i], { ...dmg, profile: out.detail!.profile[i] }, met);
+        if (dmg?.profile) field = fieldFromProfile(sc.vehicles[i], dmg, met);
         else if (sc.layout ?? sc.evidence.struck?.map((q) => q!.main)) field = fieldFromDamage(sc.vehicles[i], (sc.layout?.damage ?? sc.evidence.struck?.map((q) => q!.main))![i]!);
         else if (out.status !== 'NO_CONTACT') {
           const S = out.impact.S;
           field = crushFieldFor(sc.vehicles[i], out.poi[i], out.contactPoint, i === 0 ? { x: -S.x, y: -S.y } : S, out.energy[i]);
         }
         const cv = simple ? c.vehicles[i] : undefined;
-        return { v: sc.vehicles[i], field, staticPose: null, paint: paintOf(cv?.paint, i), model3d: cv?.model3d, wheelDmg: out.damage?.[i].wheels, outcome: out };
+        return { v: sc.vehicles[i], field, first, staticPose: null, paint: paintOf(cv?.paint, i), model3d: cv?.model3d, wheelDmg: out.damage?.[i].wheels, outcome: out };
       });
     }
     return c.vehicles.map((cv, i) => {

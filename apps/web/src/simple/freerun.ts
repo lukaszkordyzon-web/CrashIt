@@ -1,4 +1,5 @@
 import {
+  type AfterImpact,
   bendSpeeds,
   bodyCorners,
   type DriverLog,
@@ -33,6 +34,10 @@ export interface VehicleDrive {
   ease?: boolean;
   /** What the driver does in a skid (default: lifts off). */
   inSkid?: 'lift' | 'brake' | 'gas';
+  /** ESP and traction control on (default: off). */
+  esp?: boolean;
+  /** After the impact (default: no reaction). */
+  after?: AfterImpact;
 }
 
 export const defaultDrive = (i: number): VehicleDrive => ({ speed: i === 0 ? 50 : 40, brakeAt: null, brake: 'abs' });
@@ -207,7 +212,7 @@ function setUp(c: SimpleCase) {
     values: { ...NEUTRAL_VALUES, v1: 0, v2: 0, muRoad: surface.mu },
     unknowns: [],
     evidence: { rest: [null, null], ees: [null, null], pdof: [null, null] },
-    sim: { dt: 0.004, tMax: 15, impactModel: 'deformable' },
+    sim: { dt: 0.004, tMax: 15, impactModel: 'deformable', full: true },
     muPeak: surface.peak,
   };
   const curbs = caseCurbs(c);
@@ -225,7 +230,7 @@ function setUp(c: SimpleCase) {
   const plans = c.vehicles.map((v, i): DrivePlan | null => {
     const d = driveOf(v, i);
     const from = leadIn(v, i);
-    return { path: from ? [from, ...v.path!] : v.path!, speed: Math.max(0, d.speed) / 3.6, brakeAt: d.brakeAt === null ? null : d.brakeAt + lead[i], brake: 1, easeBends: !!d.ease, inSkid: d.inSkid, lockBrake: d.brake === 'locked' };
+    return { path: from ? [from, ...v.path!] : v.path!, speed: Math.max(0, d.speed) / 3.6, brakeAt: d.brakeAt === null ? null : d.brakeAt + lead[i], brake: 1, easeBends: !!d.ease, inSkid: d.inSkid, esp: d.esp, after: d.after, lockBrake: d.brake === 'locked' };
   }) as [DrivePlan | null, DrivePlan | null];
   return { sc, plans, lead, parked };
 }
@@ -285,12 +290,44 @@ export function skidWord(l: DriverLog): string | null {
 }
 const SKID_TEXT = { under: 'przód się ślizga i auto wyjeżdża na zewnątrz mimo skręconych kół (podsterowność)', over: 'tył traci przyczepność i wyprzedza przód (nadsterowność)' } as const;
 
+/** Impacts after the first one that left something, and roll-overs. */
+export function laterText(o: SimOutcome): string[] {
+  const out: string[] = [];
+  (o.stages ?? []).slice(1).forEach((s) => {
+    if (s.energy[0] + s.energy[1] < 1000) return;
+    out.push(`Kolejne uderzenie po ${s.t.toFixed(1).replace('.', ',')} s: prędkość P1 zmieniła się o ${kmh(s.dv[0])}, P2 o ${kmh(s.dv[1])}, zgniot pochłonął ${Math.max(1, Math.round((s.energy[0] + s.energy[1]) / 1000))} kJ.`);
+  });
+  o.post?.roll.forEach((q, i) => {
+    if (!q.quarterTurns) return;
+    const deep = o.post!.roofHits.filter((h) => h.vehicle === i).reduce((a, h) => Math.max(a, h.crush), 0);
+    out.push(`P${i + 1} przewrócił się i zatrzymał ${q.rest === 'roof' ? 'na dachu' : q.rest === 'side' ? 'na boku' : 'na kołach'}${deep > 0.02 ? `, dach wgnieciony do ${Math.round(deep * 100)} cm` : ''}.`);
+  });
+  return out;
+}
+
+/** The same run with the ESP of car i switched over: what it changes, in one sentence. */
+export function espCompare(c: SimpleCase, i: 0 | 1): string | null {
+  const other = structuredClone(c);
+  const on = !!driveOf(c.vehicles[i], i).esp;
+  other.vehicles[i].drive = { ...driveOf(c.vehicles[i], i), esp: !on };
+  const [a, b] = [runFree(c)?.result, runFree(other)?.result];
+  if (!a || !b) return null;
+  const say = (r: FreeRunResult) => {
+    const l = r.logs[i];
+    const car = !l ? 'stało' : l.spun ? 'obróciło się' : l.lost ? `wypadło z toru (do ${l.maxOff.toFixed(1).replace('.', ',')} m)` : l.skids.length ? 'wpadło w poślizg, ale utrzymało się na torze' : 'jechało po torze';
+    return `auto ${car}, ${r.contact ? `zderzenie przy ${kmh(r.speeds[0])} i ${kmh(r.speeds[1])}` : 'bez zderzenia'}`;
+  };
+  const [w, wo] = on ? [a, b] : [b, a];
+  return say(w) === say(wo) ? `Z ESP i bez ESP tak samo: ${say(w)}.` : `Z ESP: ${say(w)}. Bez ESP: ${say(wo)}.`;
+}
+
 const WHEEL = ['przednie lewe', 'przednie prawe', 'tylne lewe', 'tylne prawe'];
 /** Plain-language lines describing the run. */
 export function freeSummary(r: FreeRunResult): string[] {
   const out: string[] = [];
   if (r.contact) out.push(`Zderzenie po ${r.tContact.toFixed(1)} s: P1 ${kmh(r.speeds[0])}, P2 ${kmh(r.speeds[1])} w chwili kontaktu.`);
   else out.push(`Pojazdy minęły się — najmniejszy odstęp ${r.minGap.toFixed(1)} m.`);
+  out.push(...laterText(r.outcome));
   const after = (l: DriverLog) => (l.crippled ? ' Z wyłamanym kołem już nie pojechał.' : l.halted ? ' Obrócone auto stanęło tyłem do dalszej drogi i tam zostało.' : l.returns.length ? ` Wrócił na tor po ${l.returns.map((q) => q.t.toFixed(1)).join(' i ')} s.` : '');
   r.logs.forEach((l, i) => {
     if (!l) return;

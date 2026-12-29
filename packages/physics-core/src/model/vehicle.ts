@@ -58,6 +58,8 @@ export interface VehicleParams {
   crumpleSide?: number;
   /** CRASH3 stiffness of each face [A N/m, B N/m²] for the detailed structure model; crushA/B when absent. */
   stiffness?: Partial<Record<'front' | 'rear' | 'side', { A: number; B: number }>>;
+  /** Height of the load-bearing structure above the road [m] (see structureBand); from the body height when absent. */
+  bands?: Partial<Record<'front' | 'rear' | 'side', { lo: number; hi: number }>>;
 }
 
 export const wheelbase = (v: VehicleParams): number => v.lf + v.lr;

@@ -1,4 +1,4 @@
-import { cogToFront, cogToRear, type DamageSpec, faceInward, type Pose, smoothstep, toLocal, uniformCrushFromEnergy, type Vec2, type VehicleDamage, type VehicleParams } from '@crashit/physics-core';
+import { type HeightMatch, cogToFront, cogToRear, type DamageSpec, faceInward, type Pose, smoothstep, toLocal, uniformCrushFromEnergy, type Vec2, type VehicleDamage, type VehicleParams } from '@crashit/physics-core';
 
 export type Face = 'front' | 'rear' | 'left' | 'right';
 
@@ -23,6 +23,11 @@ export interface CrushField {
   alpha: number;
   /** Crush along the face from the detailed structure model (s ascending); replaces the flat-top shape. */
   profile?: { s: number[]; depth: number[] };
+  /**
+   * The structures did not meet in height: how much (0–1), the height of the other car's structure [m] and whether the
+   * damage lies above it (this car was ridden over) or below.
+   */
+  ride?: { miss: number; z: number; above: boolean };
   /** The other faces that were pushed in too (a corner hit goes into the front and the side). */
   more?: CrushField[];
 }
@@ -104,7 +109,11 @@ export function crushFieldFor(v: VehicleParams, pose: Pose, P: Vec2, force: Vec2
 }
 
 /** Vertical weighting: full crush in the bumper/sill band, less on the roof and near the ground. */
-export function verticalFactor(z: number, height: number): number {
+export function verticalFactor(z: number, height: number, ride?: CrushField['ride']): number {
+  if (ride) {
+    const off = ride.above ? smoothstep(0, 0.16, ride.z - 0.04 - z) : smoothstep(0, 0.2, z - ride.z - 0.12);
+    return verticalFactor(z, height) * (1 - 0.5 * ride.miss * off);
+  }
   const h = z / height;
   if (h < 0.2) return 0.6 + 0.4 * (h / 0.2);
   if (h <= 0.75) return 1;
@@ -173,7 +182,17 @@ export function fieldFromDamage(v: VehicleParams, d: DamageSpec): CrushField {
 }
 
 /** Crush field from the element crush of the detailed structure model: the most crushed face, the others in `more`. */
-export function fieldFromProfile(v: VehicleParams, dmg: VehicleDamage): CrushField | null {
+export function fieldFromProfile(v: VehicleParams, dmg: VehicleDamage, met?: { match: HeightMatch; car: number }): CrushField | null {
+  const f = facesFromProfile(v, dmg);
+  if (!f || !met) return f;
+  const miss = 1 - Math.min(1, met.match.share / 0.67);
+  if (miss < 0.05) return f;
+  // `over` is told from vehicle 1
+  const over = met.car ? -met.match.over : met.match.over;
+  const ride = { miss, z: met.match.at - over / 2, above: over < 0 };
+  return { ...f, ride, more: f.more?.map((m) => ({ ...m, ride })) };
+}
+function facesFromProfile(v: VehicleParams, dmg: VehicleDamage): CrushField | null {
   const main = faceField(v, dmg, dmg.zone.face);
   if (!main) return null;
   const more = FACES.filter((f) => f.face !== dmg.zone.face)
@@ -280,7 +299,7 @@ function crushByFace(field: CrushField, x: number, y: number, z: number, height:
   const D = Math.max(0.5 * C, 0.15);
   const reach = C + D + 0.3;
   if (d > reach) return false;
-  const vf = verticalFactor(z, height);
+  const vf = verticalFactor(z, height, field.ride);
   // 0 = a dent, 1 = the whole front (rear) structure is used up
   const q = smoothstep(0.35, 0.85, C);
   // heavy damage is uneven: some of the skin stays ahead of the crushed structure (never deeper than it)
@@ -371,4 +390,26 @@ export function shatter(pos: Float32Array, index: ArrayLike<number>, delta: Floa
     } else broken++;
   }
   return { index: out, broken, laminated };
+}
+
+/**
+ * Roof pushed in from one of its edges after a roll-over: the edge goes down and in by about `crush`, the pillars fold
+ * with it; less and less towards the other edge and the bonnet and boot. Displacement of every vertex per metre of crush.
+ * @param x0, x1 rear and front end of the cabin at roof level
+ */
+export function roofShape(pos: ArrayLike<number>, height: number, width: number, side: 'left' | 'right', x0: number, x1: number): Float32Array {
+  const out = new Float32Array(pos.length);
+  const s = side === 'left' ? 1 : -1;
+  for (let k = 0; k < pos.length; k += 3) {
+    const [x, y, z] = [pos[k], pos[k + 1], pos[k + 2]];
+    const up = smoothstep(0.55 * height, 0.93 * height, z);
+    if (up <= 0) continue;
+    const across = smoothstep(-0.45 * width, 0.36 * width, s * y);
+    const along = smoothstep(x0 - 0.5, x0 + 0.25, x) * (1 - smoothstep(x1 - 0.3, x1 + 0.45, x));
+    const q = up * across * along * (1 + 0.18 * vnoise(x * 2.3, y * 2.3, z * 2.3 + 4));
+    // the roof comes down on its edge at about 45°
+    out[k + 1] = -s * 0.55 * q;
+    out[k + 2] = -0.85 * q + 0.12 * up * along * vnoise(x * 4.1 + 9, y * 4.1, 2) * across;
+  }
+  return out;
 }

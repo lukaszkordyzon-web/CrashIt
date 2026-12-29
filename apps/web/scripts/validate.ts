@@ -19,6 +19,7 @@ import {
   type ParamValues,
   pathDriver,
   simulate,
+  simulateDeformable,
   simulatePostImpact,
   type Vec2,
 } from '@crashit/physics-core';
@@ -43,6 +44,22 @@ function rng(seed: number) {
   const n = () => Math.sqrt(-2 * Math.log(u() + 1e-12)) * Math.cos(2 * Math.PI * u());
   return { u, n, in: (lo: number, hi: number) => lo + (hi - lo) * u() };
 }
+
+/** Published crush of cars of the list in the NHTSA frontal test: model, load [kg], name, speed [km/h], crush from–to [cm]. */
+const WALL_TESTS: Array<[string, number, string, number, number, number]> = [
+  ['vw-golf-7', 180, 'VW Golf VII (hatchback 2015 i kombi 2016)', 56.1, 36, 45],
+  ['vw-tiguan-2', 180, 'VW Tiguan II (2018)', 56.6, 40, 40],
+  ['bmw-x5-g05', 180, 'BMW X5 G05 (2019)', 56.3, 41, 41],
+];
+
+const NRD = 'https://nrd-static.nhtsa.dot.gov/reports/vehdb/';
+const SOURCES: Array<[string, string, string]> = [
+  ['VW Golf 3-drzwiowy 2015 (O20155803), 56,1 km/h', '356 mm', ''],
+  ['VW Golf SportWagen 2016 (M20165800), 56,05 km/h', '450 mm', ''],
+  ['VW Tiguan 2018 (NCAP-TRC-18-003), 56,64 km/h', '395 mm', ''],
+  ['BMW X5 2019 (NCAP-TRC-19-003), 56,34 km/h', '410 mm', ''],
+  ['baza raportów', 'NHTSA Vehicle Crash Test Database', NRD],
+];
 
 function physics() {
   const oct = toVehicleParams(findModel('skoda-octavia-3')!, 75, 'front');
@@ -127,10 +144,24 @@ function physics() {
   res.push({
     name: 'Zgniot czołowy przy 56 km/h w sztywną ścianę (1400 kg, szer. 1,6 m, sztywność klasy „mid”)',
     model: `${(lo * 100).toFixed(0)} cm (EES kontrolnie ${(eesFromEnergy(crash3Energy([lo, lo], 1.6, mid.A, mid.B), mass) * 3.6).toFixed(0)} km/h)`,
-    reference: 'ok. 45–70 cm',
-    basis: 'rząd wielkości trwałego zgniotu współczesnych aut w teście czołowym pełnej szerokości',
-    ok: lo > 0.4 && lo < 0.75,
+    reference: '36–45 cm',
+    basis: 'największy zgniot aut z listy w testach NHTSA (tabela niżej)',
+    ok: lo > 0.3 && lo < 0.51,
   });
+  // 6. the same with the structure model, car by car, against the crush measured by NHTSA
+  for (const [id, load, name, v, lo2, hi2] of WALL_TESTS) {
+    const c = toVehicleParams(findModel(id)!, load, 'front');
+    const u = kmh(v);
+    const r = simulateDeformable([c, c], [{ x: -4, y: 0, psi: 0, vx: u, vy: 0, omega: 0 }, { x: 4, y: 0, psi: Math.PI, vx: -u, vy: 0, omega: 0 }], { e: 0.1, muC: 0.5 })!;
+    const m = Math.max(...r.profile[0].filter((e) => e.face === 'front' && Math.abs(e.s) < 0.5).map((e) => e.crush)) * 100;
+    res.push({
+      name: `Test NHTSA, ściana sztywna ${String(v).replace('.', ',')} km/h: ${name}`,
+      model: `${m.toFixed(0)} cm`,
+      reference: lo2 === hi2 ? `${lo2} cm` : `${lo2}–${hi2} cm`,
+      basis: 'największy zgniot trwały podany w raportach NHTSA NCAP; w modelu zgniot środkowej części przodu',
+      ok: m > lo2 - 6 && m < hi2 + 6,
+    });
+  }
   return res;
 }
 
@@ -191,12 +222,17 @@ function report(dir: string, outPath: string) {
   L.push(
     '- **Weryfikacja fizyki** (rozdz. 1): czy model zgadza się z rozwiązaniami w postaci zamkniętej i zasadami zachowania oraz czy jego parametry dają typowe rzędy wielkości.',
     '- **Eksperymenty bliźniacze** (rozdz. 2): czy metoda odwrotna odnajduje znaną „prawdę” i czy jej przedziały 90 % są uczciwe (zawierają prawdę w ok. 90 % przypadków). Dowody generuje sam model, z dodanym szumem pomiarowym.',
-    '- **Czego tu nie ma:** porównania z rzeczywistymi testami zderzeniowymi (np. RICSAC, bazy testów NHTSA). Te dane nie są dołączone do repozytorium i nie były dostępne podczas przygotowania raportu. Eksperyment bliźniaczy nie wykryje błędu modelu fizycznego, który jest wspólny dla generowania i odtwarzania dowodów — to wymaga walidacji na danych rzeczywistych i jest otwartym zadaniem.',
+    '- **Porównanie z testami rzeczywistymi** jest na razie wąskie: największy zgniot trwały trzech aut z listy w czołowym teście NHTSA (ściana sztywna, ok. 56 km/h). Do tych samych testów dobrano sztywność przodów, więc zgodność pokazuje, że model je odtwarza, a nie że przewidział je niezależnie.',
+    '- **Czego tu nie ma:** porównania ruchu po zderzeniu z testami dwóch aut (RICSAC) ani uderzeń w tył. Eksperyment bliźniaczy nie wykryje błędu modelu fizycznego, który jest wspólny dla generowania i odtwarzania dowodów.',
     '',
   );
   L.push('## 1. Weryfikacja fizyki', '', '| wielkość | model | odniesienie | podstawa | wynik |', '|---|---|---|---|---|');
   for (const p of phys) L.push(`| ${p.name} | ${p.model} | ${p.reference} | ${p.basis} | ${p.ok ? '✓' : '⚠ odbiega'} |`);
   L.push('');
+  L.push('Źródła zgniotów w testach NHTSA (wartości z publicznych raportów, odczytane z wyników wyszukiwania — pełnych plików nie dało się pobrać w środowisku, w którym powstał raport):', '');
+  for (const [name, crush, url] of SOURCES) L.push(`- ${name}: ${crush}${url ? ` — <${url}>` : ''}`);
+  L.push('', 'Obciążenie aut w teście (180 kg ponad masę własną) jest przyjęte, nie odczytane z raportów.', '');
+  L.push('Uderzenie w bok barierą NHTSA (ok. 62 km/h) sprawdzono tylko zgrubnie, bo opublikowane zgnioty dotyczą innych aut (Tiguan z 2025 r. 163 mm, Tesla Model 3 176 mm, Mazda 3 198 mm, Hyundai Santa Fe 220 mm, Buick LaCrosse 332 mm). Model daje średnio ok. 23–24 cm, a w najgłębszym miejscu 41–45 cm, czyli w jednym punkcie za dużo. Sztywność tyłu jest orientacyjna i niesprawdzona.', '');
   L.push('## 2. Eksperymenty bliźniacze', '');
   L.push(
     'Scenariusz: zderzenie boczne na skrzyżowaniu (jak przykład w programie). Losowane: v₁ 30–80 km/h, v₂ 20–60 km/h, miejsce zderzenia ±0,6 m, korekty kierunków ±3,4°, restytucja 0,05–0,25, tarcie karoserii 0,3–0,7, μ jezdni 0,8 ± 0,06.',

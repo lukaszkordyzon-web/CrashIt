@@ -1,9 +1,9 @@
-import type { Scenario, SimOutcome } from '@crashit/physics-core';
+import { memberDamage, type Scenario, type SimOutcome } from '@crashit/physics-core';
 import { useMemo, useState } from 'react';
 import { type CarStress, carStress, stressStep } from '../stress';
 import { VEH_COLORS } from '../colors';
 import { STRESS_RAMP } from '../ui-3d/stressLook';
-import { contactIndex, crushedParts, type PartLoad, partLoads, reachedInside, wheelLoads } from '../forces';
+import { contactIndex, crushedParts, memberText, type PartLoad, partLoads, wheelLoads } from '../forces';
 import { useActive, useApp } from '../store';
 import { looseParts } from '../loose';
 import { useUi } from '../store-extra';
@@ -266,6 +266,18 @@ function StressView({ s, now }: { s: CarStress; now: number | null }) {
   );
 }
 
+/** The bumpers and rails of the two cars did not meet in height. */
+function HeightNote({ out, i }: { out: SimOutcome; i: 0 | 1 }) {
+  const h = out.detail?.height;
+  if (!h || h.share > 0.5) return null;
+  const above = (i === 0) === h.over > 0;
+  return (
+    <p data-testid="forces-height">
+      {above ? 'Konstrukcja tego auta trafiła nad podłużnice (próg) drugiego' : 'Drugie auto trafiło nad podłużnice (próg) tego'}: różnica wysokości ok. {Math.round(Math.abs(h.over) * 100)} cm. {above ? 'Dlatego wgniotło drugie głębiej.' : 'Dlatego zgniot jest głębszy i sięga wyżej.'}
+    </p>
+  );
+}
+
 function Damaged({ sc, out, i, loads }: { sc: Scenario; out: SimOutcome; i: 0 | 1; loads: PartLoad[] }) {
   const dmg = out.damage?.[i];
   const kerbed = (out.wheelBreaks ?? []).filter((b) => b.vehicle === i && !out.wheelBreaks!.some((c) => c.vehicle === i && c.wheel === b.wheel && c.t > b.t));
@@ -285,7 +297,8 @@ function Damaged({ sc, out, i, loads }: { sc: Scenario; out: SimOutcome; i: 0 | 
     );
   const off = looseParts(sc, out, i);
   const parts = dmg.profile ? crushedParts(sc.vehicles[i], dmg.profile) : [];
-  const inside = dmg.profile ? reachedInside(sc.vehicles[i], dmg.profile) : [];
+  const members = dmg.profile ? memberDamage(sc.vehicles[i], dmg.profile, out.detail?.samples.map((s) => ({ t: s.t, crush: s.crush?.[i] })), out.post?.roofHits.filter((h) => h.vehicle === i)) : [];
+  const late = (out.stages ?? []).slice(1).filter((s) => s.energy[0] + s.energy[1] >= 1000);
   const wheels = dmg.wheels.map((w, j) => ({ w, j })).filter(({ w }) => w.state !== 'ok');
   return (
     <div className="forces-damage" data-testid="forces-damage">
@@ -333,7 +346,26 @@ function Damaged({ sc, out, i, loads }: { sc: Scenario; out: SimOutcome; i: 0 | 
           <p className="muted small">Mocowania o typowej wytrzymałości, nie dane tego modelu. Odpadłe części nie zmieniają ruchu aut w obliczeniach.</p>
         </div>
       )}
-      {inside.length > 0 && <p>Zgniot sięgnął: {inside.join(', ')}. To ocena dla typowego układu auta, nie dla tego modelu.</p>}
+      {members.length > 0 && (
+        <div data-testid="forces-members">
+          <b>Co ustąpiło pod blachą, po kolei</b>
+          <ol className="loose-list">
+            {members.map((m) => (
+              <li key={m.key}>
+                {m.name}: {memberText(m)}
+                {m.t !== null ? (m.t < 1 ? `, od ${Math.round(m.t * 1000)} ms` : `, po ${m.t.toFixed(1).replace('.', ',')} s`) : late.length ? ', w kolejnym uderzeniu' : ''}
+              </li>
+            ))}
+          </ol>
+          <p className="muted small">Ocena dla typowego układu auta, nie dane tego modelu.</p>
+        </div>
+      )}
+      {late.map((s) => (
+        <p key={s.t}>
+          Kolejne uderzenie po {s.t.toFixed(1).replace('.', ',')} s: prędkość tego auta zmieniła się o {Math.round(s.dv[i] * 3.6)} km/h, zgniot pochłonął {(s.energy[i] / 1000).toFixed(s.energy[i] < 9500 ? 1 : 0).replace('.', ',')} kJ.
+        </p>
+      ))}
+      <HeightNote out={out} i={i} />
     </div>
   );
 }

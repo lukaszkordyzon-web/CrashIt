@@ -11,8 +11,8 @@ describe('inspection measurements as evidence', () => {
 
   it('stiffness: indicative class value unless a sourced one is given', () => {
     expect(caseStiffness(c.vehicles[0])!.source).toMatch(/orientacyjne/);
-    const v = { ...c.vehicles[0], measured: { A: 50_000, B: 500_000, source: 'test X' } };
-    expect(caseStiffness(v)).toEqual({ A: 50_000, B: 500_000, source: 'test X' });
+    const v = { ...c.vehicles[0], measured: { A: 90_000, B: 1_500_000, source: 'test X' } };
+    expect(caseStiffness(v)).toEqual({ A: 90_000, B: 1_500_000, source: 'test X' });
     expect(damageEes(v)!).toBeGreaterThan(damageEes(c.vehicles[0])!);
   });
 

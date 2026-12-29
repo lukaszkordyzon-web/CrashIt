@@ -179,9 +179,11 @@ export interface Scenario {
    * wheelDamage: crush reaching a wheel bends / jams it after the impact (default on).
    * impactModel: 'impulse' — instantaneous Kudlich–Slibar impulse of two rigid bodies (fast, default);
    * 'deformable' — time-domain impact of two bodies with deformable outlines (structure model, ≈ 2× the run time).
+   * full: springs, dampers and turning wheels in the motion, and every later impact of the two cars worked out with the
+   * deformable structures as they are by then (without it the solver finds speeds that are off by several km/h when the cars strike again or tilt).
    * impactDt: time step of the deformable impact [s] (default 4e-4).
    */
-  sim: { dt: number; tMax: number; wheelDamage?: boolean; impactModel?: 'impulse' | 'deformable'; impactDt?: number };
+  sim: { dt: number; tMax: number; wheelDamage?: boolean; impactModel?: 'impulse' | 'deformable'; impactDt?: number; full?: boolean };
   /**
    * Peak over sliding friction of the road surface (μ_peak / μ_slide: dry asphalt ≈ 1.2, wet ≈ 1.15, snow / ice ≈ 1).
    * values.muRoad is the sliding friction (what a locked-wheel skid mark measures). Default 1.

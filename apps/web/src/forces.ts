@@ -1,4 +1,4 @@
-import type { ElementCrush, Scenario, SimOutcome, VehicleParams } from '@crashit/physics-core';
+import type { ElementCrush, MemberDamage, Scenario, SimOutcome, VehicleParams } from '@crashit/physics-core';
 
 /** Forces on the parts of a car: what the replay, the force panel and the 3D arrows show. */
 
@@ -40,19 +40,14 @@ export function crushedParts(v: VehicleParams, profile: ElementCrush[]): Array<{
   return [...best.entries()].map(([name, depth]) => ({ name, depth })).sort((a, b) => b.depth - a.depth);
 }
 
-/**
- * What lies behind the crushed skin and was reached by the crush, for the usual layout of a car (not the drawing of the
- * particular model): distances behind the bumper.
- */
-export function reachedInside(v: VehicleParams, profile: ElementCrush[]): string[] {
-  const deep = (face: 'front' | 'rear', half: number) => Math.max(0, ...profile.filter((e) => e.face === face && Math.abs(e.s) < half).map((e) => e.crush));
-  const out: string[] = [];
-  const f = deep('front', 0.4);
-  if (f > 0.2) out.push('pas przedni');
-  if (f > 0.25) out.push('chłodnica');
-  if (f > 0.42) out.push(v.bodyType === 'van' ? 'silnik i osprzęt' : 'silnik (dosunięty)');
-  if (deep('rear', 0.5) > 0.2) out.push('pas tylny');
-  return out;
+/** What happened to a part, in words: its state and how far. */
+export function memberText(m: MemberDamage): string {
+  const cm = Math.max(1, Math.round(m.depth * 100));
+  const g = /^(engine|pillar|sill|roof|box)/.test(m.key) ? 0 : /^(seat)/.test(m.key) ? 2 : 1;
+  const w = { bent: ['zgięty', 'zgięta', 'zgięte'], folded: ['złożony', 'złożona', 'złożone'], torn: ['pęknięty', 'pęknięta', 'pęknięte'], pushed: ['cofnięty', 'cofnięta', 'przesunięte'] }[m.state][g];
+  if (m.key === 'bulkhead') return `wgnieciona o ${cm} cm`;
+  if (m.key.startsWith('roof')) return `wgnieciony o ${cm} cm`;
+  return m.state === 'torn' ? w : `${w} o ${cm} cm`;
 }
 
 export interface PartLoad {

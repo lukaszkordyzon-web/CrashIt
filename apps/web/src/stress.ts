@@ -48,9 +48,10 @@ function solve(sc: Scenario, d: NonNullable<SimOutcome['detail']>, i: number): C
   const every = Math.max(1, Math.ceil(last / STEPS));
   const steps = Math.floor(last / every) + 1;
   // share of every node in the load on an element of the outline: the hit is spread over the parts next to it
+  const high = Math.max(0.35, Math.min(0.7, d.height.at));
   const share = d.profile[i].map((e) => {
     const ids = skin[e.face];
-    const w = ids.map((k) => Math.exp(-(((nodes[k][0] - e.x) ** 2 + (nodes[k][1] - e.y) ** 2) / 0.09) - ((nodes[k][2] - 0.5) / 0.22) ** 2) + 1e-9);
+    const w = ids.map((k) => Math.exp(-(((nodes[k][0] - e.x) ** 2 + (nodes[k][1] - e.y) ** 2) / 0.09) - ((nodes[k][2] - high) / 0.22) ** 2) + 1e-9);
     const sum = w.reduce((a, b) => a + b, 0);
     return ids.map((k, q) => [k, w[q] / sum] as const).filter(([, q]) => q > 0.01);
   });

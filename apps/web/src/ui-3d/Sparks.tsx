@@ -36,6 +36,19 @@ export function Sparks({ sc, out }: { sc: Scenario; out: SimOutcome }) {
       const v = [0, 1].map((i) => out.impact.post[i]);
       for (const i of [0, 1]) burst(Math.round(Math.min(170, E / 1500)), out.contactPoint, 0.4, { x: v[i].vx, y: v[i].vy }, () => 0.004 + d * r(), 4);
     }
+    // the cars meet again
+    out.post?.secondary.forEach((q) => {
+      if (!q.duration || q.energy < 2000) return;
+      const at = posesAt(sc, out, q.t);
+      const next = posesAt(sc, out, q.t + 0.05);
+      for (const i of [0, 1]) burst(Math.round(Math.min(120, q.energy / 700)), q.point, 0.4, { x: (next[i].x - at[i].x) / 0.05, y: (next[i].y - at[i].y) / 0.05 }, () => q.t + 0.004 + Math.min(0.12, q.duration!) * r(), 3);
+    });
+    // the roof on the road
+    for (const h of out.post?.roofHits ?? []) {
+      const at = posesAt(sc, out, h.t)[h.vehicle];
+      const next = posesAt(sc, out, h.t + 0.05)[h.vehicle];
+      burst(Math.round(Math.min(90, 15 + h.energy / 300)), at, 0.05, { x: (next.x - at.x) / 0.05, y: (next.y - at.y) / 0.05 }, () => h.t + 0.3 * r() ** 2, 2);
+    }
     for (const b of out.wheelBreaks ?? []) {
       const at = posesAt(sc, out, b.t)[b.vehicle];
       const next = posesAt(sc, out, b.t + 0.05)[b.vehicle];

@@ -34,6 +34,13 @@ dwóch brył sztywnych zderzenie jest liczone **w czasie** (krok 0,4 ms) od pier
   ściana grodziowa / poprzeczki podłogi i foteli (koniec strefy kontrolowanego zgniotu) — współczynniki znormalizowane
   tak, by równomierny zgniot całej ściany dawał energię CRASH3;
   powyżej granicy nośności (ok. 1 MN na cały przód) struktura zapada się, zamiast dalej sztywnieć;
+- **sztywność** (`vehicle-db/params.ts`): przody dobrane do zgniotów z testów NHTSA (Golf VII, Tiguan II, X5 G05; ściana, 56 km/h),
+  boki zgrubnie do testów z ruchomą barierą, tyły orientacyjne;
+- **wysokość** (`structure/heights.ts`): gdy podłużnice i zderzaki się mijają (SUV–osobówka, nurkowanie przy hamowaniu), niższe auto
+  jest miększe i gniecie się wyżej; belka zderzaka przenosi część siły na drugą podłużnicę;
+- **kolejne uderzenia**: każdy następny styk aut liczony tym samym modelem, od nadwozi już zgniecionych (`SimOutcome.stages`);
+- **kolejność uszkodzeń** (`structure/members.ts`): belka → crash box → podłużnica (składa się, potem pęka) → silnik → przegroda;
+- **dachowanie**: każde uderzenie o ziemię wgniata krawędź dachu i słupki (`roofHits`, `roofCrush`);
 - **kontakt**: każdy element jednego auta, który wszedł w obrys drugiego, tworzy kolumnę zgniotu wzdłuż normalnej ściany,
   przez którą wszedł; jej długość dzielą dwie konstrukcje połączone szeregowo (równe siły) — o tym, które auto zgniecie się
   bardziej, decyduje lokalna sztywność (np. przód w drzwi, podłużnica w słupek B);
@@ -72,7 +79,10 @@ z ruchu. Tory poprawia się na mapie (przeciągnięcie punktu, plus na linii dod
 ### Fizyka ruchu po zderzeniu
 
 - opony: liniowa sztywność znoszenia + koło Kamma, tryby toczenia / hamowania (ABS) / blokady;
-- **dynamiczny transfer obciążeń** kół (wysokość środka masy, opóźnienie zawieszenia τ = 0,1 s) — hamowanie dociąża przód,
+- **zawieszenie i koła** (`dynamics/chassis.ts`, `sim.full`): sprężyny, amortyzatory i stabilizatory, własny nacisk i prędkość obrotowa każdego
+  koła, ABS, kontrola trakcji i ESP; używane w swobodnej jeździe i przez solwer (bez tego solwer mylił się o kilka km/h);
+- **kierowca po zderzeniu** (`afterImpactDriver`): nie reaguje / hamuje / próbuje opanować auto, po 0,8 s szoku;
+- **dynamiczny transfer obciążeń** kół w modelu uproszczonym (wysokość środka masy, opóźnienie zawieszenia τ = 0,1 s) — hamowanie dociąża przód,
   skręt — koła zewnętrzne;
 - **krawężniki**: koło wolniej niż prędkość wjazdu (rośnie z wysokością krawężnika względem promienia koła) zatrzymuje się,
   szybsze wjeżdża, tracąc energię; bilans energii pozostaje domknięty;

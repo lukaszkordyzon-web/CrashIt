@@ -2,13 +2,18 @@ import { type Face, type VehicleParams } from '@crashit/physics-core';
 import { type BodyType, type VehicleModel, VEHICLES } from './models';
 import { BODY_PROFILES } from './shape';
 
-/** Indicative CRASH3 stiffness [A N/m, B N/m²] by body class and face. */
+/**
+ * CRASH3 stiffness [A N/m, B N/m²] by body class and face. Front: set so that a car run into a rigid wall at 56 km/h is
+ * crushed as in the NHTSA NCAP reports of cars from this list (Golf VII 36 cm, Golf VII estate 45, Tiguan II 40,
+ * X5 G05 41); the older tables gave 60 cm. Sides: against the NHTSA barrier at 62 km/h (Tiguan 16 cm, Model 3 18,
+ * Mazda 3 20, Edge 20, Santa Fe 22, LaCrosse 33). Rear: indicative, not checked against tests.
+ */
 const STIFFNESS: Record<'small' | 'mid' | 'large' | 'suv' | 'van', Record<'front' | 'rear' | 'side', [number, number]>> = {
-  small: { front: [33_000, 380_000], rear: [25_000, 230_000], side: [14_000, 110_000] },
-  mid: { front: [40_000, 450_000], rear: [30_000, 280_000], side: [16_000, 130_000] },
-  large: { front: [45_000, 520_000], rear: [33_000, 320_000], side: [17_000, 145_000] },
-  suv: { front: [50_000, 600_000], rear: [36_000, 360_000], side: [19_000, 160_000] },
-  van: { front: [55_000, 650_000], rear: [40_000, 420_000], side: [20_000, 170_000] },
+  small: { front: [40_000, 910_000], rear: [25_000, 230_000], side: [18_000, 330_000] },
+  mid: { front: [48_000, 1_080_000], rear: [30_000, 280_000], side: [21_000, 390_000] },
+  large: { front: [54_000, 1_250_000], rear: [33_000, 320_000], side: [22_000, 435_000] },
+  suv: { front: [60_000, 1_440_000], rear: [36_000, 360_000], side: [25_000, 480_000] },
+  van: { front: [66_000, 1_560_000], rear: [40_000, 420_000], side: [26_000, 510_000] },
 };
 
 const sizeClass = (body: BodyType, mass: number): keyof typeof STIFFNESS =>

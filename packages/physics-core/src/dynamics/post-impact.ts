@@ -1,10 +1,12 @@
 import type { Vec2 } from '../math/vec2';
+import { Chassis, type ChassisState, esp, type TyreForce, tyreForce } from './chassis';
+import type { RigidState } from '../impact/kudlich-slibar';
 import { Rk4 } from '../math/rk4';
 import { solveImpact } from '../impact/kudlich-slibar';
 import { bodyCorners, type VehicleParams } from '../model/vehicle';
 import { kerbPinch, kerbWheelDamage, type WheelDamage } from '../damage/wheels';
 import { type Penetration, polygonPenetration } from './contact';
-import { type DentedShape, dentedPenetration } from '../structure/shape';
+import { DentedShape, dentedPenetration } from '../structure/shape';
 import { type WheelConfig, staticNormalLoads, wheelPositions } from '../model/wheel';
 import { type Curb, crossedCurb, groundHeight } from '../model/curb';
 import { type Obstacle, type ObstacleEvent, OBSTACLE_PROPS, ditchDepthAt, obstacleOutline, restOrientation, type RollGeom, rollCorners } from '../model/obstacle';
@@ -52,7 +54,9 @@ export interface PostImpactOptions {
    */
   contact?: { e: number; muC: number; tolerance?: number; maxImpulses?: number; relax?: number;
     /** Crushed outlines after the primary impact: then the bodies may fill the dents, but not overlap beyond them. */
-    shapes?: [DentedShape, DentedShape] };
+    shapes?: [DentedShape, DentedShape];
+    /** A further blow of some weight worked out with the deformable structures, crushed as they are by now; null: a mere touch. */
+    detailed?: (states: [RigidState, RigidState], crushed: [Float64Array, Float64Array], pitch: [number, number]) => FurtherImpact | null };
   /**
    * Kerbs. A wheel reaching a kerb face from the low side either climbs it (losing the normal-velocity energy needed
    * to lift the wheel over the face) or, below the climbing speed, is stopped by it (impulse at the wheel, small rebound).
@@ -84,8 +88,30 @@ export interface PostImpactOptions {
    * as stopped.
    */
   control?: (t: number, i: number, st: DriveState) => DriveCommand | null;
+  /** Springs, dampers and turning wheels of both cars (see Chassis) and what they start from; absent: simple load transfer. */
+  chassis?: [ChassisState | null, ChassisState | null];
+  /** Angle [rad] every wheel of each car stands off by (bent), on top of what its driver steers. */
+  toe?: [readonly number[], readonly number[]];
+  /** ESP and traction control, per vehicle (only with `chassis` and a driver). */
+  esp?: [boolean, boolean];
   /** End the run early (e.g. when the two vehicles meet). Called after every step. */
   stopWhen?: (t: number, st: [DriveState, DriveState]) => boolean;
+}
+
+/** A later impact of the same two cars, from the deformable structures. */
+export interface FurtherImpact {
+  duration: number;
+  post: [RigidState, RigidState];
+  crushed: [Float64Array, Float64Array];
+  /** Poses during the contact [x, y, ψ, u, v, r]. */
+  trajectory: Array<{ t: number; s: [number[], number[]] }>;
+  point: Vec2;
+  S: Vec2;
+  energy: number;
+  /** Height above the road at which they met [m]. */
+  height: number;
+  /** Wheels as they are after it. */
+  wheels?: [WheelDamage[], WheelDamage[]];
 }
 
 /** What a driver does in one step. */
@@ -105,6 +131,8 @@ export interface DriveCommand {
   lock?: boolean;
 }
 
+/** Closing speed from which a further contact is worked out with the deformable structures [m/s]. */
+const BLOW = 1.5;
 /** Share of the peak grip an ABS uses for braking (the rest keeps the car steerable). */
 export const ABS_SHARE = 0.93;
 /** Slip-angle scale of the fall from peak to sliding friction past the peak [rad]. */
@@ -168,6 +196,8 @@ export interface SecondaryImpact {
   S: { x: number; y: number };
   /** Energy dissipated [J]. */
   energy: number;
+  /** Worked out with the deformable structures: how long it lasted [s]. */
+  duration?: number;
 }
 
 export interface TrajectorySample {
@@ -176,6 +206,36 @@ export interface TrajectorySample {
   s: [number[], number[]];
   /** Tyre forces of each vehicle, wheel by wheel (FL, FR, RL, RR): forward and to the left in the car's axes, and the load [N]. */
   w?: [number[], number[]];
+  /**
+   * With springs and turning wheels: heave [m], pitch (> 0 nose down), roll (> 0 left side up) [rad], angle of every
+   * wheel [rad], and the wheels that slide (one bit each).
+   */
+  a?: [number[], number[]];
+}
+
+/** One edge of the roof came down on the ground. */
+export interface RoofHit {
+  t: number;
+  vehicle: number;
+  /** The left edge of the roof (+y), or the right one. */
+  side: 'left' | 'right';
+  /** Energy of the blow [J] and how far the edge is pushed in after it, all blows together [m]. */
+  energy: number;
+  crush: number;
+}
+
+/**
+ * Strength of a roof over the weight of the car, and the crush at which it is reached [m]. Regulations ask for 3 (US, since
+ * 2009) within 127 mm; Euro cars reach 3–5. Order of magnitude, not data of a model.
+ */
+export const ROOF_STRENGTH = 3.5;
+const ROOF_YIELD = 0.06;
+/** Crush of a roof edge after it took the energy E in all [m]. */
+export function roofCrush(E: number, mass: number, g = 9.81): number {
+  const F = ROOF_STRENGTH * mass * g;
+  const E0 = 0.5 * F * ROOF_YIELD;
+  // only what goes beyond the elastic part stays
+  return E <= 0.3 * E0 ? 0 : E < E0 ? 0.5 * ROOF_YIELD * (E / E0) ** 2 : Math.min(0.5, 0.5 * ROOF_YIELD + (E - E0) / F);
 }
 
 export type PostImpactStatus = 'OK' | 'NOT_STOPPED';
@@ -203,6 +263,10 @@ export interface PostImpactResult {
   obstacleNear: number[][];
   /** Roll-over of each vehicle. */
   roll: [RollSummary, RollSummary];
+  /** Blows of the roof edges on the ground during the roll-over. */
+  roofHits: RoofHit[];
+  /** Springs and wheels at the end (only with options.chassis). */
+  chassis?: [ChassisState, ChassisState];
 }
 
 /** Pre-computed per-vehicle constants for the hot loop. */
@@ -249,6 +313,13 @@ interface VehCtx {
   ht: number;
   /** Where the tyre forces are written while a sample is recorded. */
   tap: number[] | null;
+  /** Springs and turning wheels, when they are modelled. */
+  ch: Chassis | null;
+  /** Steering angle a damaged wheel stands off by [rad]. */
+  toe: Float64Array;
+  /** Tyre forces of the last look, body axes [N]. */
+  Fx: number;
+  Fy: number;
 }
 
 /** CoG height used when the vehicle does not give one [m]. */
@@ -291,6 +362,10 @@ function makeCtx(v: VehicleParams, wheels: WheelConfig[], mu: number, g: number,
     L,
     ht: v.track / 2,
     tap: null,
+    ch: null,
+    toe: new Float64Array(4),
+    Fx: 0,
+    Fy: 0,
   };
   for (let j = 0; j < 4; j++) {
     const w = wheels[j];
@@ -314,6 +389,8 @@ function makeCtx(v: VehicleParams, wheels: WheelConfig[], mu: number, g: number,
   return ctx;
 }
 
+const TF: TyreForce = { fx: 0, fy: 0, past: 0 };
+
 /**
  * 3-DOF vehicle right-hand side with tyre forces (linear + Kamm circle) per wheel.
  * See docs/02-specyfikacja-fazy-1.md §2.
@@ -332,7 +409,12 @@ function vehicleRhs(c: VehCtx, s: Float64Array, o: number, out: Float64Array, ep
   const eps2 = eps * eps;
   const ax = s[o + IAX];
   const ay = s[o + IAY];
-  if (c.transfer) {
+  if (c.ch) {
+    for (let j = 0; j < 4; j++) {
+      c.N[j] = c.ch.N[j];
+      c.muN[j] = c.muW[j] * c.N[j];
+    }
+  } else if (c.transfer) {
     for (let j = 0; j < 4; j++) {
       const n = c.N0[j] + c.kx[j] * ax + c.ky[j] * ay;
       const nj = n > 0 ? n : 0;
@@ -356,7 +438,11 @@ function vehicleRhs(c: VehCtx, s: Float64Array, o: number, out: Float64Array, ep
     const muN = c.muN[j] * ls; // sliding friction
     let fx: number;
     let fy: number;
-    if ((c.mode[j] === MODE_LOCKED && !c.driven) || (c.driven && c.lock)) {
+    if (c.ch) {
+      const cA = Math.max(0, c.cA0[j] * q * (1 - CA_DEGRESSION * (q - 1)));
+      tyreForce(wx, wy, c.ch.rim[j], cA, muN * c.peak, muN, vEps, TF);
+      ({ fx, fy } = TF);
+    } else if ((c.mode[j] === MODE_LOCKED && !c.driven) || (c.driven && c.lock)) {
       const den = Math.sqrt(wx * wx + wy * wy + eps2);
       fx = (-muN * wx) / den;
       fy = (-muN * wy) / den;
@@ -394,6 +480,8 @@ function vehicleRhs(c: VehCtx, s: Float64Array, o: number, out: Float64Array, ep
     M += aj * fby - bj * fbx;
     P += c.tyre * (fx * wx + fy * wy);
   }
+  c.Fx = Fx;
+  c.Fy = Fy;
   if (c.slide > 0) {
     // on its side / roof: the body slides on the ground
     const sp2 = Math.sqrt(u * u + v * v + eps2);
@@ -462,6 +550,8 @@ export function simulatePostImpact(
       c.gsy = -k * opts.slope.y;
     }
   }
+  if (opts.toe) ctx.forEach((c, i) => c.toe.set(opts.toe![i]));
+  if (opts.chassis) ctx.forEach((c, i) => (c.ch = new Chassis(vehicles[i], opts.chassis![i], g)));
   const dim = 2 * STATE_DIM;
   const s = new Float64Array(dim);
   for (let i = 0; i < 2; i++) {
@@ -507,6 +597,7 @@ export function simulatePostImpact(
     traj?.push({
       t,
       w: [tyres(0), tyres(1)],
+      ...(ctx[0].ch ? { a: ctx.map((c) => [c.ch!.z, c.ch!.pitch, c.ch!.roll, ...c.ch!.angle, c.ch!.sliding]) as [number[], number[]] } : {}),
       s: [[...Array.from(s.subarray(0, 6)), roll[0].phi], [...Array.from(s.subarray(STATE_DIM, STATE_DIM + 6)), roll[1].phi]],
     });
   };
@@ -524,6 +615,7 @@ export function simulatePostImpact(
     return { x: s[o + IX], y: s[o + IY], psi: s[o + IPSI], u: s[o + IU], v: s[o + IV], r: s[o + IR], broken: hurt[i].includes(3) };
   };
   const held = [false, false];
+  const steer = [0, 0];
   const drive = (time: number): void => {
     if (!opts.control) return;
     for (let i = 0; i < 2; i++) {
@@ -540,10 +632,11 @@ export function simulatePostImpact(
       const t = Math.tan(cmd.steer);
       const dl = Math.atan((c.L * t) / (c.L - c.ht * t));
       const dr = Math.atan((c.L * t) / (c.L + c.ht * t));
-      c.cd[0] = Math.cos(dl);
-      c.sd[0] = Math.sin(dl);
-      c.cd[1] = Math.cos(dr);
-      c.sd[1] = Math.sin(dr);
+      c.cd[0] = Math.cos(dl + c.toe[0]);
+      c.sd[0] = Math.sin(dl + c.toe[0]);
+      c.cd[1] = Math.cos(dr + c.toe[1]);
+      c.sd[1] = Math.sin(dr + c.toe[1]);
+      steer[i] = cmd.steer;
     }
   };
   drive(0);
@@ -575,6 +668,8 @@ export function simulatePostImpact(
   const maxImp = cc?.maxImpulses ?? (cc?.shapes ? 5000 : 60);
   const relax = (cc?.relax ?? 1) * h;
   let nextLook = 0;
+  /** Time taken by further impacts in this step [s]. */
+  let jump = 0;
   const checkContact = (time: number): void => {
     if (!cc || secondary.length >= maxImp) return;
     if (cc.shapes) {
@@ -592,6 +687,7 @@ export function simulatePostImpact(
       const [A, B] = cc.shapes;
       const all = dentedPenetration(A, at(0), B, at(1));
       if (!all || all.depth <= tol) return;
+      if (cc.detailed && !roll[0].active && !roll[1].active && time >= nextBlow && furtherImpact(time, all)) return;
       // what is still too deep is pressed apart slowly, the lighter car more
       const share = Math.min(all.depth - tol, 1.5 * h) / (ctx[0].m + ctx[1].m);
       for (const [i, g] of [[0, -ctx[1].m], [1, ctx[0].m]]) {
@@ -618,6 +714,52 @@ export function simulatePostImpact(
       return;
     }
     strike(time, pen);
+  };
+  let nextBlow = 0;
+  const world = (i: number): RigidState => {
+    const o = i * STATE_DIM;
+    const [c, sn] = [Math.cos(s[o + IPSI]), Math.sin(s[o + IPSI])];
+    return { x: s[o + IX], y: s[o + IY], psi: s[o + IPSI], vx: c * s[o + IU] - sn * s[o + IV], vy: sn * s[o + IU] + c * s[o + IV], omega: s[o + IR] };
+  };
+  /** The cars run into each other again with some weight: the structures give way further. */
+  const furtherImpact = (time: number, pen: Penetration): boolean => {
+    const st: [RigidState, RigidState] = [world(0), world(1)];
+    const vel = (k: number) => ({ x: st[k].vx - st[k].omega * (pen.point.y - st[k].y), y: st[k].vy + st[k].omega * (pen.point.x - st[k].x) });
+    const [p, q] = [vel(0), vel(1)];
+    if ((p.x - q.x) * pen.n.x + (p.y - q.y) * pen.n.y < BLOW) return false;
+    // whatever comes of it, not again within a moment
+    nextBlow = time + 0.05;
+    const r = cc!.detailed!(st, [cc!.shapes![0].C, cc!.shapes![1].C], [ctx[0].ch?.pitch ?? 0, ctx[1].ch?.pitch ?? 0]);
+    if (!r) return false;
+    for (let i = 0; i < 2; i++) {
+      const o = i * STATE_DIM;
+      const T0 = kineticOf(ctx[i], s, o);
+      const b = r.post[i];
+      const [u, v] = globalToBodyVelocity(b.vx, b.vy, b.psi);
+      const [c, sn] = [Math.cos(b.psi), Math.sin(b.psi)];
+      const [dx, dy] = [b.vx - st[i].vx, b.vy - st[i].vy];
+      ctx[i].ch?.kick(c * dx + sn * dy, -sn * dx + c * dy, r.height);
+      s[o + IX] = b.x;
+      s[o + IY] = b.y;
+      s[o + IPSI] = b.psi;
+      s[o + IU] = u;
+      s[o + IV] = v;
+      s[o + IR] = b.omega;
+      s[o + IW] += T0 - kineticOf(ctx[i], s, o);
+      frozen[i] = false;
+      quiet[i] = 0;
+      r.wheels?.[i].forEach((d, j) => wheelDamage(i, j, d));
+    }
+    cc!.shapes = cc!.shapes!.map((d, i) => new DentedShape(d.st, vehicles[i], r.crushed[i])) as [DentedShape, DentedShape];
+    secondary.push({ t: time, point: r.point, S: r.S, energy: r.energy, duration: r.duration });
+    if (traj) {
+      const [w, a] = [traj[traj.length - 1]?.w, traj[traj.length - 1]?.a];
+      for (const k of r.trajectory) traj.push({ t: time + k.t, w: w?.map((x) => x.map((f, n) => (n % 3 < 2 ? 0 : f))) as TrajectorySample['w'], ...(a ? { a } : {}), s: k.s.map((x, i) => [...x, roll[i].phi]) as TrajectorySample['s'] });
+      nextRecord = time + r.duration + recordDt;
+    }
+    jump += r.duration;
+    nextBlow = time + r.duration + 0.02;
+    return true;
   };
   /** Impulse at an overlap that is still closing; false when it is not. */
   const strike = (time: number, pen: Penetration): boolean => {
@@ -676,11 +818,20 @@ export function simulatePostImpact(
   const curbEvents: CurbEvent[] = [];
   const wheelBreaks: WheelBreak[] = [];
   /** The wheel's own damage from the kerb: from now on it scrubs, or is dragged along broken. */
+  const wheelDamage = (i: number, j: number, d: WheelDamage): void => {
+    const rank = d.state === 'broken' || d.state === 'jammed' ? 3 : d.state === 'bent' ? 2 : d.state === 'flat' ? 1 : 0;
+    if (rank <= hurt[i][j]) return;
+    hurt[i][j] = rank;
+    applyHurt(i, j, d, rank);
+  };
   const kerbStrike = (time: number, i: number, j: number, point: { x: number; y: number }, speed: number, d: WheelDamage): void => {
     const rank = d.state === 'broken' ? 3 : d.state === 'bent' ? 2 : d.state === 'flat' ? 1 : 0;
     if (rank <= hurt[i][j]) return;
     hurt[i][j] = rank;
     wheelBreaks.push({ t: time, vehicle: i, wheel: j, speed, point, damage: d });
+    applyHurt(i, j, d, rank);
+  };
+  const applyHurt = (i: number, j: number, d: WheelDamage, rank: number): void => {
     const c = ctx[i];
     if (rank === 1) {
       // without air it rolls heavily and steers and grips worse
@@ -699,6 +850,7 @@ export function simulatePostImpact(
         c.kb[j] = Math.max(c.kb[j], d.drag);
       }
       const a = Math.atan2(c.sd[j], c.cd[j]) + d.toe;
+      c.toe[j] += d.toe;
       c.cd[j] = Math.cos(a);
       c.sd[j] = Math.sin(a);
     }
@@ -821,15 +973,24 @@ export function simulatePostImpact(
     frozen[i] = false;
     quiet[i] = 0;
   };
+  const roofHits: RoofHit[] = [];
+  const roofE = [[0, 0], [0, 0]];
+  let rollT = 0;
   const MU_BODY = 0.5;
   const stepRoll = (i: number): void => {
     const R = roll[i];
     const c = ctx[i];
+    if (!R.active && c.ch && rollOn && c.ch.tipping) {
+      // tipped by the tyres alone: from here on it turns about its lower wheels
+      Object.assign(R, { active: true, settled: false, phi: c.ch.roll, p: c.ch.p });
+      c.ch.reset();
+    }
     if (!R.active) {
       c.tyre = 1;
       c.slide = 0;
       return;
     }
+    c.ch?.reset();
     const o = i * STATE_DIM;
     const m = c.m;
     const corners = rollCorners(R.g, R.phi);
@@ -871,7 +1032,17 @@ export function simulatePostImpact(
     let phiNew = phi2;
     if (k2 !== piv && c2[k2].z < c2[piv].z - 1e-6) {
       const wheelsDown = k2 === 0 || k2 === 3;
+      const before = R.p;
       R.p *= wheelsDown ? 0.25 : 0.55;
+      if (!wheelsDown) {
+        // the edge of the roof takes what the car does not keep of its turning
+        const e = 0.5 * Ip * (before * before - R.p * R.p);
+        const side = k2 === 1 ? 'left' : 'right';
+        const n = side === 'left' ? 0 : 1;
+        roofE[i][n] += e;
+        // rocking on the edge at the end is no blow
+        if (e > 300) roofHits.push({ t: rollT, vehicle: i, side, energy: e, crush: roofCrush(roofE[i][n], m, g) });
+      }
       if (Math.abs(R.p) < 0.6) {
         // too slow to vault over the corner: the car comes to rest on this face (snap to the face lying flat)
         const base = [
@@ -1070,16 +1241,62 @@ export function simulatePostImpact(
     }
   };
 
+  // ---- springs and wheels ----
+  const road = new Float64Array(4);
+  const brakes = [0, 0, 0, 0];
+  const chassisStep = (i: number): void => {
+    const c = ctx[i];
+    const ch = c.ch!;
+    const o = i * STATE_DIM;
+    const [u, v, r] = [s[o + IU], s[o + IV], s[o + IR]];
+    if (!roll[i].active) {
+      for (let j = 0; j < 4; j++) {
+        const p = wheelWorld(i, j);
+        road[j] = groundHeight(curbs ?? undefined, p);
+        for (const d of ditches) road[j] -= ditchDepthAt(d, p);
+      }
+      ch.springs(h, c.Fx, c.Fy, Math.hypot(u, v), road);
+    }
+    // what is asked of every wheel: the driver's pedals, the damage, ESP
+    let engine = 1;
+    for (let j = 0; j < 4; j++) brakes[j] = c.driven ? c.brake : 0;
+    ch.helping = false;
+    if (c.driven && opts.esp?.[i] && !c.lock && !roll[i].active) {
+      engine = esp(vehicles[i], u, v, r, steer[i], opts.mu * c.peak * g, brakes);
+      ch.helping = engine < 1;
+    }
+    for (let j = 0; j < 4; j++) {
+      const wbx = u - r * c.b[j];
+      const wby = v + r * c.a[j];
+      const wx = c.cd[j] * wbx + c.sd[j] * wby;
+      const wy = -c.sd[j] * wbx + c.cd[j] * wby;
+      const nj = ch.N[j];
+      const q = nj / c.N0[j];
+      const muN = c.muW[j] * nj * Math.max(0.6, 1 - MU_DEGRESSION * (q - 1));
+      const cA = Math.max(0, c.cA0[j] * q * (1 - CA_DEGRESSION * (q - 1)));
+      let drv = c.driven ? c.drive[j] * engine : 0;
+      // traction control: no more than the tyre can turn into a push
+      if (c.driven && opts.esp?.[i] && drv > 0) drv = Math.min(drv, 0.85 * muN * c.peak);
+      const locked = c.mode[j] === MODE_LOCKED || (c.driven && c.lock);
+      const drag = c.mode[j] === MODE_BRAKED ? Math.min(c.kb[j], 1) : 0;
+      ch.turn(j, h, { wx, wy, cA, muP: muN * c.peak, muN, drive: drv, brake: locked ? Infinity : Math.max(brakes[j], drag), roll: (c.fr + c.soil[j]) * nj });
+    }
+  };
+
   const rk = new Rk4(dim);
   let t = 0;
   let steps = 0;
   const maxSteps = Math.ceil(opts.tMax / h - 1e-9);
   while (!(frozen[0] && frozen[1]) && steps < maxSteps) {
     drive(t);
+    if (ctx[0].ch) for (let i = 0; i < 2; i++) if (!frozen[i]) chassisStep(i);
     rk.step(f, t, s, h);
     t += h;
     steps++;
+    rollT = t;
     checkContact(t);
+    t += jump;
+    jump = 0;
     checkCurbs(t);
     checkObstacles(t);
     checkDitches();
@@ -1122,6 +1339,8 @@ export function simulatePostImpact(
     wheelBreaks,
     obstacleEvents,
     obstacleNear,
+    roofHits,
+    ...(ctx[0].ch ? { chassis: ctx.map((c) => c.ch!.state) as [ChassisState, ChassisState] } : {}),
     roll: roll.map((R) => ({ maxRoll: R.max, quarterTurns: Math.floor(R.max / (Math.PI / 2) + 0.15), rest: restOrientation(R.phi), phi: R.phi, start: R.start })) as [RollSummary, RollSummary],
   };
 }

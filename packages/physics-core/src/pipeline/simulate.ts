@@ -1,11 +1,12 @@
 import { eesFromEnergy, splitEnergy } from '../crush/crash3';
-import { type PostImpactResult, type WheelBreak, type TrajectorySample, globalToBodyVelocity, simulatePostImpact } from '../dynamics/post-impact';
+import { type ChassisState, chassisAtRest, struck } from '../dynamics/chassis';
+import { type FurtherImpact, type PostImpactOptions, type PostImpactResult, type WheelBreak, type TrajectorySample, globalToBodyVelocity, simulatePostImpact } from '../dynamics/post-impact';
 import { type ImpactResult, type RigidState, solveImpact } from '../impact/kudlich-slibar';
 import type { Vec2 } from '../math/vec2';
 import type { ParamValues, Pose, Scenario } from '../model/scenario';
 import { layoutGeometry } from '../model/layout';
 import { railApproach, railImpact } from '../model/rails';
-import { applyWheelDamage, damageFromProfile, type VehicleDamage, vehicleDamage, zoneFromImpact } from '../damage/wheels';
+import { applyWheelDamage, damageFromProfile, type WheelDamage, type VehicleDamage, vehicleDamage, zoneFromImpact } from '../damage/wheels';
 import { DentedShape } from '../structure/shape';
 import { type DeformableResult, simulateDeformable, structureOf } from '../impact/deformable';
 
@@ -16,6 +17,24 @@ export interface SimOptions {
   recordDt?: number;
   /** Override integration step. */
   dt?: number;
+  /** Springs and wheels of both cars at the impact (Scenario.sim.full). */
+  chassis?: [ChassisState, ChassisState];
+  /** Drivers and ESP after the impact; t from its end. */
+  control?: PostImpactOptions['control'];
+  esp?: [boolean, boolean];
+}
+
+/** One impact of the two cars and what it left: the crush of every outline element [m] and the wheels. */
+export interface CrushStage {
+  /** Replay time of its beginning and how long it lasted [s]. */
+  t: number;
+  duration: number;
+  crush: [Float64Array, Float64Array];
+  wheels: [WheelDamage[], WheelDamage[]];
+  /** Deformation energy of each car in it [J]. */
+  energy: [number, number];
+  /** Change of velocity of each car [m/s]. */
+  dv: [number, number];
 }
 
 export interface SimOutcome {
@@ -46,6 +65,8 @@ export interface SimOutcome {
   pre?: TrajectorySample[];
   /** Wheels bent or broken by kerbs, on the replay clock (before the impact: t < 0). */
   wheelBreaks?: WheelBreak[];
+  /** Every impact worked out with the deformable structures, the first one included (Scenario.sim.full). */
+  stages?: CrushStage[];
   /** Impact found by driving along the paths: the way of each vehicle up to it and how far along its path it was [m]. */
   rail?: { approach: [Vec2[], Vec2[]]; s: [number, number] };
 }
@@ -87,6 +108,8 @@ export function contactGeometry(sc: Scenario, pv: ParamValues): { point: Vec2; a
 /** Track sampling for comparing the motion with marks on the road [s]. */
 export const MARK_TRACK_DT = 0.03;
 
+const RANK: Record<WheelDamage['state'], number> = { ok: 0, flat: 1, bent: 2, jammed: 3, broken: 3 };
+
 /** Stand-in for cars that never touched; un = the closest distance [m]. */
 function missed(poi: [Pose, Pose], sc: Scenario, pv: ParamValues, gap: number): SimOutcome {
   const z = { x: 0, y: 0 };
@@ -114,7 +137,7 @@ export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): 
   const detailed = sc.sim.impactModel === 'deformable';
   // marks after the impact are compared with the wheel tracks: keep a coarse track (contact phase included) even while solving
   const trackDt = opts.recordDt ?? (sc.evidence.marks?.some((m) => m.when === 'after') ? MARK_TRACK_DT : undefined);
-  const def = detailed ? simulateDeformable(sc.vehicles, pre, { e: pv.e, muC: pv.muC, recordDt: trackDt, dt: sc.sim.impactDt }) : null;
+  const def = detailed ? simulateDeformable(sc.vehicles, pre, { e: pv.e, muC: pv.muC, recordDt: trackDt, dt: sc.sim.impactDt, ...(sc.sim.full && opts.chassis ? { pitch: [opts.chassis[0].pitch, opts.chassis[1].pitch] as [number, number] } : {}) }) : null;
   const impact = def
     ? def.impact
     : solveImpact(
@@ -166,6 +189,42 @@ export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): 
   ) as Scenario['wheels'];
   const wheels = sc.sim.wheelDamage === false ? base : ([0, 1].map((i) => applyWheelDamage(base[i], damage[i].wheels)) as Scenario['wheels']);
 
+  // springs and wheels go on from where they were, tilted by the blow
+  const full = !!sc.sim.full && !!def;
+  const local = (i: number): [number, number] => {
+    const [a, b] = [impact.pre[i], impact.post[i]];
+    const [c, s] = [Math.cos(b.psi), Math.sin(b.psi)];
+    const [dx, dy] = [b.vx - a.vx, b.vy - a.vy];
+    return [c * dx + s * dy, -s * dx + c * dy];
+  };
+  const before = opts.chassis ?? [chassisAtRest(), chassisAtRest()];
+  const chassis = full ? ([0, 1].map((i) => struck(sc.vehicles[i], before[i], ...local(i), def.height.at)) as [ChassisState, ChassisState]) : undefined;
+  const stages: CrushStage[] = [];
+  if (full)
+    stages.push({ t: 0, duration: def.trajectory.at(-1)?.t ?? def.duration, crush: [0, 1].map((i) => Float64Array.from(def.profile[i], (e) => e.crush)) as CrushStage['crush'], wheels: [damage[0].wheels, damage[1].wheels], energy, dv: [Math.hypot(...local(0)), Math.hypot(...local(1))] });
+  /** The cars meet again: the same model, from the structures as the impacts before have left them. */
+  const again = (states: [RigidState, RigidState], crushed: [Float64Array, Float64Array], pitch: [number, number]): FurtherImpact | null => {
+    const d = simulateDeformable(sc.vehicles, states, { e: pv.e, muC: pv.muC, recordDt: trackDt ?? 0.02, dt: sc.sim.impactDt, crushed, here: true, pitch });
+    if (!d || !d.trajectory.length || d.impact.status === 'NO_CONTACT') return null;
+    const S2 = d.impact.S;
+    const was = stages[stages.length - 1].wheels;
+    const dmg = [0, 1].map((i) => damageFromProfile(sc.vehicles[i], d.profile[i], i ? S2 : { x: -S2.x, y: -S2.y }, d.impact.pre[i].psi)) as [VehicleDamage, VehicleDamage];
+    const crush = [0, 1].map((i) => Float64Array.from(d.profile[i], (e) => e.crush)) as CrushStage['crush'];
+    const duration = d.trajectory[d.trajectory.length - 1].t;
+    stages.push({ t: NaN, duration, crush, wheels: [dmg[0].wheels, dmg[1].wheels], energy: d.energy, dv: [0, 1].map((i) => Math.hypot(d.impact.dv[i].x, d.impact.dv[i].y)) as [number, number] });
+    return {
+      duration,
+      post: d.impact.post,
+      crushed: crush,
+      trajectory: d.trajectory,
+      point: { x: d.impact.pre[0].x + d.impact.r1.x, y: d.impact.pre[0].y + d.impact.r1.y },
+      S: S2,
+      energy: d.energy[0] + d.energy[1] + d.friction,
+      height: d.height.at,
+      // only what this impact added
+      ...(sc.sim.wheelDamage === false ? {} : { wheels: dmg.map((q, i) => q.wheels.map((w, j) => (RANK[w.state] > RANK[was[i][j].state] ? { ...w, toe: w.toe - was[i][j].toe } : { ...w, state: 'ok' as const, toe: 0 }))) as [WheelDamage[], WheelDamage[]] }),
+    };
+  };
   const post = simulatePostImpact(sc.vehicles, wheels, init, {
     dt: opts.dt ?? sc.sim.dt,
     tMax: sc.sim.tMax,
@@ -173,7 +232,8 @@ export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): 
     peak: sc.muPeak,
     slope: sc.slope,
     recordDt: trackDt,
-    contact: { e: pv.e, muC: pv.muC, shapes: def ? ([0, 1].map((i) => new DentedShape(structureOf(sc.vehicles[i]), sc.vehicles[i], def.profile[i].map((q) => q.crush))) as [DentedShape, DentedShape]) : undefined },
+    contact: { e: pv.e, muC: pv.muC, shapes: def ? ([0, 1].map((i) => new DentedShape(structureOf(sc.vehicles[i]), sc.vehicles[i], def.profile[i].map((q) => q.crush))) as [DentedShape, DentedShape]) : undefined, detailed: full ? again : undefined },
+    ...(full ? { chassis, control: opts.control, esp: opts.esp, toe: [0, 1].map((i) => wheels[i].map((w, j) => w.steer - base[i][j].steer)) as [number[], number[]] } : {}),
     curbs: sc.curbs,
     wheelBreaks: sc.sim.wheelDamage !== false,
     obstacles: sc.obstacles,
@@ -181,8 +241,19 @@ export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): 
   if (def && post.trajectory && def.trajectory.length) {
     // replay: contact phase first, then the post-impact motion shifted by its length
     const tc = def.trajectory[def.trajectory.length - 1].t;
-    post.trajectory = [...def.trajectory.slice(0, -1), ...post.trajectory.map((q) => ({ t: q.t + tc, s: q.s, w: q.w }))];
-    for (const ev of [...post.obstacleEvents, ...post.curbEvents, ...post.secondary, ...post.wheelBreaks]) ev.t += tc;
+    // the springs hardly move while the bodies press on each other
+    const att = full ? { a: before.map((c) => [c.z, c.pitch, c.roll, ...c.angle, 0]) as [number[], number[]] } : {};
+    post.trajectory = [...def.trajectory.slice(0, -1).map((q) => ({ ...q, ...att })), ...post.trajectory.map((q) => ({ ...q, t: q.t + tc }))];
+    for (const ev of [...post.obstacleEvents, ...post.curbEvents, ...post.secondary, ...post.wheelBreaks, ...post.roofHits]) ev.t += tc;
+  }
+  // the impacts in the order they came, and what is left in the end
+  post.secondary.filter((q) => q.duration).forEach((q, k) => stages[k + 1] && (stages[k + 1].t = q.t));
+  if (stages.length > 1) {
+    const last = stages[stages.length - 1];
+    for (let i = 0; i < 2; i++) {
+      const d = damageFromProfile(sc.vehicles[i], def!.profile[i].map((e, k) => ({ ...e, crush: last.crush[i][k], dynamic: Math.max(e.dynamic, last.crush[i][k]) })), forces[i], impact.pre[i].psi);
+      damage[i] = { ...d, alpha: damage[i].alpha };
+    }
   }
 
   const rest: [Pose, Pose] = [
@@ -199,5 +270,5 @@ export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): 
     const { trajectory: _t, impact: _i, ...rest2 } = def;
     detail = rest2;
   }
-  return { status, impact, contactPoint, contactAngle, poi: cg.poi, post, rest, energy, ees, damage, detail, wheelBreaks: post.wheelBreaks };
+  return { status, impact, contactPoint, contactAngle, poi: cg.poi, post, rest, energy, ees, damage, detail, wheelBreaks: post.wheelBreaks, ...(full ? { stages } : {}) };
 }

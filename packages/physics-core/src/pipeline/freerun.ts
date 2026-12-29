@@ -1,5 +1,6 @@
 import { polygonPenetration } from '../dynamics/contact';
-import { bendSpeeds, type DriverLog, type DrivePlan, type PathCurve, pathDriver } from '../dynamics/drive';
+import { chassisAtRest } from '../dynamics/chassis';
+import { afterImpactDriver, bendSpeeds, type DriverLog, type DrivePlan, type PathCurve, pathDriver } from '../dynamics/drive';
 import { type DriveState, simulatePostImpact, type TrajectorySample } from '../dynamics/post-impact';
 import type { ParamValues, Pose, Scenario } from '../model/scenario';
 import { bodyCorners } from '../model/vehicle';
@@ -79,6 +80,7 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
   // a car that skidded off and is getting back to its line needs longer
   const tMax = opts.tMax ?? tDrive + 25;
   const back = (i: number) => !!drivers[i] && (drivers[i]!.log.returning || drivers[i]!.log.returns.length > 0);
+  const esp: [boolean, boolean] = [!!plans[0]?.esp, !!plans[1]?.esp];
   let minGap = Infinity;
   let met = false;
   const stopWhen = (_t: number, st: [DriveState, DriveState]) => {
@@ -111,6 +113,7 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
     recordDt: opts.recordDt ?? 0.04,
     curbs: sc.curbs,
     obstacles: sc.obstacles,
+    ...(sc.sim.full ? { chassis: [chassisAtRest(), chassisAtRest()] as [ReturnType<typeof chassisAtRest>, ReturnType<typeof chassisAtRest>], esp } : {}),
     control: (t, i, st) => {
       const cmd = drivers[i]?.control(t, st) ?? null;
       const l = drivers[i]?.log;
@@ -120,9 +123,11 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
     stopWhen,
   });
   const at = [0, 0];
+  const attitude = (q: TrajectorySample) => (q.a ? { a: q.a } : {});
   const approach = (run.trajectory ?? []).map((q) => ({
     t: q.t,
     w: q.w,
+    ...attitude(q),
     s: q.s.map((x, i) => {
       const h = steers[i];
       while (at[i] < h.length - 1 && h[at[i] + 1][0] <= q.t + 1e-9) at[i]++;
@@ -134,7 +139,7 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
   const fin = run.final;
   const speeds = [0, 1].map((i) => Math.hypot(fin[i][3], fin[i][4])) as [number, number];
   const kerbed = run.wheelBreaks.map((b) => ({ ...b, t: b.t - tEnd }));
-  const pre = approach.map((q) => ({ t: q.t - tEnd, s: q.s, w: q.w }));
+  const pre = approach.map((q) => ({ ...q, t: q.t - tEnd }));
   const rigid = (i: number): RigidState => {
     const c = Math.cos(fin[i][2]);
     const s = Math.sin(fin[i][2]);
@@ -232,7 +237,19 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
     }));
   }) as Scenario['wheels'];
   const sc2: Scenario = { ...sc, wheels: wheels2, layout: undefined, poi, contact: { point: pen.point, angle: Math.atan2(pen.n.x, -pen.n.y) }, unknowns: [] };
-  const hit = simulate(sc2, pv, { recordDt: opts.recordDt ?? 0.04 });
+  // what the drivers do once they have been hit; without a reaction the wheels stay as they were
+  const reacts = plans.map((p, i) => {
+    const how = p?.after ?? 'none';
+    if (!p || (how === 'none' && !p.esp)) return null;
+    const ws = wheels2[i];
+    const braked = ws[0].mode === 'braked' && ws[1].mode === 'braked' ? Math.min(ws[0].brakeFactor, ws[1].brakeFactor) : 0;
+    const braking = p.brakeAt !== null && p.brakeAt !== undefined && (drivers[i]?.log.s ?? 0) >= p.brakeAt;
+    return afterImpactDriver(sc.vehicles[i], p, how, { steer: drivers[i]?.log.steer ?? 0, brake: braking ? braked : 0, lock: braking && !!p.lockBrake }, mu, 9.81, sc.muPeak ?? 1);
+  });
+  const hit = simulate(sc2, pv, {
+    recordDt: opts.recordDt ?? 0.04,
+    ...(sc.sim.full && run.chassis ? { chassis: run.chassis, esp, control: (t, i, q) => reacts[i]?.(t, q) ?? null } : {}),
+  });
   const outcome: SimOutcome = { ...hit, pre, wheelBreaks: [...kerbed, ...(hit.wheelBreaks ?? [])] };
   return { approach, contact: true, tContact: tEnd, outcome, logs, minGap: 0, speeds };
 }

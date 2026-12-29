@@ -45,8 +45,13 @@ export function demoCase(truth: ParamValues = DEMO_TRUTH): SimpleCase {
     roads: [makeRoad('cross', [{ x: 0, y: 0 }, { x: 10, y: 0 }], { width: 7, kerb: 0.12 })!],
     weather: { sky: 'cloudy', light: 'day', temp: 12 },
   };
-  const sc = buildScenario(c)!.scenario;
-  const out = simulate(sc, truth, { recordDt: 0.05 });
+  // the severity also sets how deep the cars stand in each other at the impact: work it out until it stays the same
+  let sc = buildScenario(c)!.scenario;
+  let out = simulate(sc, truth, { recordDt: 0.05 });
+  for (let k = 0; k < 4 && setSeverity(c, out.ees); k++) {
+    sc = buildScenario(c)!.scenario;
+    out = simulate(sc, truth, { recordDt: 0.05 });
+  }
   // braking marks of P1's front wheels: 8 m, ending under the wheels at the impact
   const p = out.poi[0];
   const v0 = sc.vehicles[0];
@@ -78,17 +83,26 @@ export function demoCase(truth: ParamValues = DEMO_TRUTH): SimpleCase {
   c.vehicles.forEach((v, i) => {
     const r = out.rest[i];
     v.rest = { x: Math.round(r.x * 10) / 10, y: Math.round(r.y * 10) / 10, psi: Math.atan2(Math.sin(r.psi), Math.cos(r.psi)) };
+  });
+  return c;
+}
+
+/** Severities closest to the simulated deformation energy; true when one of them changed. */
+function setSeverity(c: SimpleCase, ees: [number, number]): boolean {
+  let changed = false;
+  c.vehicles.forEach((v, i) => {
     // Severity closest to the simulated deformation energy.
     let best: Severity = 'medium';
     let err = Infinity;
     for (const s of Object.keys(SEVERITY) as Severity[]) {
       const e = damageEes({ ...v, damage: { ...v.damage!, severity: s } })!;
-      if (Math.abs(e - out.ees[i]) < err) {
-        err = Math.abs(e - out.ees[i]);
+      if (Math.abs(e - ees[i]) < err) {
+        err = Math.abs(e - ees[i]);
         best = s;
       }
     }
+    if (v.damage!.severity !== best) changed = true;
     v.damage!.severity = best;
   });
-  return c;
+  return changed;
 }

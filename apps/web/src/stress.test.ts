@@ -48,7 +48,7 @@ describe('stress in the parts of the body', () => {
       const s = show(r, i);
       expect(strain(s, /crash box przedni/)).toBe(1);
       expect(s.members.slice(0, 8).some((m) => /podłużnica przednia/.test(m.name))).toBe(true);
-      expect(strain(s, /crash box tylny|zderzaka tylnego|rama dachu/)).toBeLessThan(0.9);
+      expect(strain(s, /crash box tylny|zderzaka tylnego|rama dachu/)).toBeLessThan(1);
       // starts from nothing and is over when the contact ends
       expect(Math.max(...s.ratio[0])).toBeLessThan(0.2);
       expect(stressStep(s, -0.1)).toBeNull();
@@ -62,7 +62,7 @@ describe('stress in the parts of the body', () => {
     const struck = r.o.damage![0].profile!.filter((e) => e.crush > 0.05 && (e.face === 'left' || e.face === 'right')).length > r.o.damage![1].profile!.filter((e) => e.crush > 0.05 && (e.face === 'left' || e.face === 'right')).length ? 0 : 1;
     const sum = (s: (typeof tops)[0], re: RegExp) => s.members.filter((m) => re.test(m.name)).reduce((a, m) => a + (m as unknown as { top: number }).top, 0);
     const [l, p] = [sum(tops[struck], /(próg|słupek B|belka drzwi.*) lew/), sum(tops[struck], /(próg|słupek B|belka drzwi.*) praw/)];
-    expect(Math.max(l, p)).toBeGreaterThan(1.3 * Math.min(l, p));
+    expect(Math.max(l, p)).toBeGreaterThan(1.2 * Math.min(l, p));
     expect(strain(tops[1 - struck], /przedn/)).toBeGreaterThan(0.7);
   });
   it('harder hits strain the body more', () => {

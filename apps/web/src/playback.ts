@@ -25,6 +25,26 @@ function sampleAt(tr: Array<{ t: number; s: number[][] }>, t: number, i: number)
   return a.map((x, k) => x + ((b[k] ?? x) - x) * f);
 }
 
+/** Springs and wheels of vehicle i at time t as computed (TrajectorySample.a); null: this run was made without them. */
+function chassisAt(o: SimOutcome, t: number, i: number): number[] | null {
+  const tr = t < 0 || !o.post?.trajectory?.length ? o.pre : o.post.trajectory;
+  if (!tr?.length || !tr[0].a) return null;
+  const at = Math.min(t, tr[tr.length - 1].t);
+  let lo = 0;
+  let hi = tr.length - 1;
+  while (hi - lo > 1) {
+    const m = (lo + hi) >> 1;
+    if (tr[m].t <= at) lo = m;
+    else hi = m;
+  }
+  const [a, b] = [tr[lo].a?.[i], tr[hi].a?.[i]];
+  if (!a || !b) return a ?? b ?? null;
+  const f = Math.max(0, Math.min(1, (at - tr[lo].t) / (tr[hi].t - tr[lo].t || 1)));
+  return a.map((x, k) => (k === 7 ? x : x + (b[k] - x) * f));
+}
+/** Angle every wheel has turned by [rad], when the run has turning wheels. */
+export const wheelAngles = (o: SimOutcome, t: number, i: number): number[] | null => chassisAt(o, t, i)?.slice(3, 7) ?? null;
+
 /** Shortest approach shown [s]. */
 const APPROACH_T = 2.5;
 /** Replay start [s, negative]: long enough to see the approach, the braking and the whole drawn path (max 12 s). */
@@ -132,7 +152,9 @@ export function skidMarks(v: VehicleParams, o: SimOutcome, i: number): Array<{ p
     let run: (typeof out)[number] | null = null;
     for (const q of pre) {
       const s = q.s[i];
-      if ((((s[8] ?? 0) >> (j < 2 ? 0 : 1)) & 1) === 0) {
+      const a = q.a?.[i];
+      // each wheel on its own where they turn, otherwise the whole axle
+      if ((a ? (a[7] >> j) & 1 : ((s[8] ?? 0) >> (j < 2 ? 0 : 1)) & 1) === 0) {
         run = null;
         continue;
       }
@@ -157,6 +179,22 @@ export const toWorld = (p: Pose, lx: number, ly: number) => {
  */
 export const CRUSH_ENGAGE = 0.05;
 export function crushProgress(t: number, o?: SimOutcome | null): number {
+  const st = o?.stages;
+  if (!st || st.length < 2) return firstCrush(t, o);
+  const E = st.map((s) => s.energy[0] + s.energy[1]);
+  const all = E.reduce((a, b) => a + b, 0);
+  return all > 0 ? (E[0] * firstCrush(t, o) + (all - E[0]) * laterCrush(t, o)) / all : 1;
+}
+/** Share of the crush of the impacts after the first one that is there at time t. */
+export function laterCrush(t: number, o?: SimOutcome | null): number {
+  const st = o?.stages?.slice(1) ?? [];
+  const E = st.map((s) => s.energy[0] + s.energy[1] + 1);
+  const all = E.reduce((a, b) => a + b, 0);
+  // most of the work is done in the first half of the contact
+  return all > 0 ? st.reduce((a, s, k) => a + E[k] * Math.max(0, Math.min(1, (t - s.t) / Math.max(0.02, Math.min(0.12, 0.6 * s.duration)))), 0) / all : 0;
+}
+/** Share of the crush of the first impact that is there at time t. */
+export function firstCrush(t: number, o?: SimOutcome | null): number {
   const d = o?.detail;
   if (d && d.samples.length) {
     if (t <= 0) return 0;
@@ -187,6 +225,8 @@ export interface BodyAttitude {
 
 const PITCH_PER_G = (2.2 * Math.PI) / 180;
 const ROLL_PER_G = (4.5 * Math.PI) / 180;
+/** Travel of a wheel down from its place at rest [m]. */
+const DROOP = 0.11;
 const KICK_PITCH = 0.075; // rad/s per m/s of Δu at impact
 const KICK_ROLL = 0.06;
 const KICK_HEAVE = 0.012; // m/s per m/s of |Δv|
@@ -199,6 +239,27 @@ const KICK_HEAVE = 0.012; // m/s per m/s of |Δv|
 export function suspensionTrack(sc: Scenario, o: SimOutcome, i: number, tStart: number): (t: number) => BodyAttitude {
   const v = sc.vehicles[i];
   const wp = wheelPositions(v);
+  if (chassisAt(o, 0, i)) {
+    // computed with springs and dampers: shown as it is; after the end the body settles
+    const end = o.post?.trajectory?.at(-1)?.t ?? 0;
+    return (t) => {
+      const pose = posesAt(sc, o, t)[i];
+      const gz = wp.map((w) => {
+        const q = toWorld(pose, w.a, w.b);
+        return groundHeight(sc.curbs, q) + obstacleGround(sc.obstacles, q);
+      });
+      let [z, pitch, roll] = chassisAt(o, t, i)!;
+      if (t > end) {
+        const k = 1 - Math.exp(-5 * (t - end)) * Math.cos(7 * (t - end));
+        z += ((gz[0] + gz[1] + gz[2] + gz[3]) / 4 - z) * k;
+        pitch += (Math.atan2((gz[2] + gz[3] - gz[0] - gz[1]) / 2, v.lf + v.lr) - pitch) * k;
+        roll += (Math.atan2((gz[0] + gz[2] - gz[1] - gz[3]) / 2, v.track) - roll) * k;
+      }
+      // a wheel hangs on its arm: when the body lifts further than the spring reaches, it leaves the ground
+      const wheelZ = wp.map((w, j) => Math.max(gz[j], z - w.a * pitch + w.b * roll - DROOP)) as BodyAttitude['wheelZ'];
+      return { z, pitch, roll, wheelZ };
+    };
+  }
   const L = v.lf + v.lr;
   const dt = 1 / 240;
   const tr = o.post?.trajectory ?? [];

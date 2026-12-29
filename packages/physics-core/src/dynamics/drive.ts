@@ -134,6 +134,9 @@ const STANLEY = 1.5;
 /** Off the path by more than this (about half a lane less half a car) the car has not followed it [m]. */
 const OFF_LIMIT = 1.2;
 
+/** After an impact: no reaction; stands on the brake; counter-steers, gets back to his line and brakes gently. */
+export type AfterImpact = 'none' | 'brake' | 'recover';
+
 /** What the driver is asked to do on a path. */
 export interface DrivePlan {
   path: readonly Vec2[];
@@ -153,6 +156,10 @@ export interface DrivePlan {
   steerRate?: number;
   /** Driven axle; the vehicle's own when absent (front by default). */
   rearDrive?: boolean;
+  /** What the driver does after an impact (default: nothing, the wheels and pedals stay as they were). */
+  after?: AfterImpact;
+  /** ESP and traction control. */
+  esp?: boolean;
   /** Driver's lag behind the path (perception and neuromuscular) [s]. */
   lag?: number;
 }
@@ -183,6 +190,12 @@ function project(c: PathCurve, p: Vec2, from: number): { i: number; d: number; s
   const side = Math.sign((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x));
   return { i: best, d: Math.sqrt(bd), side };
 }
+
+const nearest = (c: PathCurve, p: Vec2): number => {
+  let best = 0;
+  c.p.forEach((q, i) => Math.hypot(q.x - p.x, q.y - p.y) < Math.hypot(c.p[best].x - p.x, c.p[best].y - p.y) && (best = i));
+  return best;
+};
 
 /** Point at arc length s (beyond the end: straight on along the last direction). */
 function pointAt(c: PathCurve, s: number): Vec2 {
@@ -261,7 +274,7 @@ export interface DriverLog {
  * (ABS, or locked wheels). It does not slow down for curves: a curve too sharp for the speed makes the car run wide
  * (or spin), as it would. Once the skid is over he slows down, steers back onto the path and drives on.
  */
-export function pathDriver(veh: VehicleParams, plan: DrivePlan, mu: number, g = 9.81, peak = 1): { control: (t: number, st: DriveState) => DriveCommand; curve: PathCurve; log: DriverLog; v0: number } {
+export function pathDriver(veh: VehicleParams, plan: DrivePlan, mu: number, g = 9.81, peak = 1, start?: { at: Vec2; steer: number }): { control: (t: number, st: DriveState) => DriveCommand; curve: PathCurve; log: DriverLog; v0: number } {
   const c = pathCurve(plan.path);
   const L = veh.lf + veh.lr;
   const dMax = maxSteer(veh);
@@ -277,10 +290,10 @@ export function pathDriver(veh: VehicleParams, plan: DrivePlan, mu: number, g = 
   const before = c.p[Math.max(0, c.p.length - 2)];
   const el = Math.hypot(end.x - before.x, end.y - before.y) || 1;
   const [ex, ey] = [(end.x - before.x) / el, (end.y - before.y) / el];
-  let delta = 0;
-  let want = 0;
-  let idx = 0;
-  let tPrev = 0;
+  let delta = start?.steer ?? 0;
+  let want = delta;
+  let idx = start ? nearest(c, start.at) : 0;
+  let tPrev: number | null = null;
   let sat = 0;
   let slid = 0;
   const log: DriverLog = { maxOff: 0, maxOffAt: 0, s: 0, lost: false, lostAt: 0, lostSpeed: 0, lostWhy: null, maxBeta: 0, skids: [], slidingFront: false, slidingRear: false, spun: false, returns: [], returning: false, halted: false, crippled: false, steer: 0 };
@@ -295,7 +308,7 @@ export function pathDriver(veh: VehicleParams, plan: DrivePlan, mu: number, g = 
   let calm = 0;
   let turned = false;
   const control = (t: number, st: DriveState): DriveCommand => {
-    const dt = Math.max(0, t - tPrev);
+    const dt = Math.max(0, t - (tPrev ?? (start ? t : 0)));
     tPrev = t;
     const cp = Math.cos(st.psi);
     const sp = Math.sin(st.psi);
@@ -435,4 +448,32 @@ export function pathDriver(veh: VehicleParams, plan: DrivePlan, mu: number, g = 
     return { steer: delta, fx, hold: true, brake: -a / (mu * peak * g) };
   };
   return { control, curve: c, log, v0 };
+}
+
+/** Time from an impact until the driver does anything on purpose [s]. */
+export const SHOCK = 0.8;
+
+/**
+ * Driver after an impact. `held`: steering and braking at the moment of the impact, kept until the shock is over (and for
+ * good by one who does not react). Engine: cut off, as after an airbag has gone off.
+ */
+export function afterImpactDriver(veh: VehicleParams, plan: DrivePlan, how: AfterImpact, held: { steer: number; brake: number; lock: boolean }, mu: number, g = 9.81, peak = 1): (t: number, st: DriveState) => DriveCommand {
+  const none = [0, 0, 0, 0];
+  let back: ReturnType<typeof pathDriver> | null = null;
+  return (t, st) => {
+    const speed = Math.hypot(st.u, st.v);
+    const keep: DriveCommand = { steer: held.steer, fx: none, hold: false, brake: held.brake, lock: held.lock };
+    if (how === 'none' || t < SHOCK || st.broken) return keep;
+    const full: DriveCommand = plan.lockBrake ? { steer: held.steer, fx: none, hold: false, lock: true } : { steer: held.steer, fx: none, hold: false, brake: 1 };
+    if (how === 'brake' || plan.path.length < 2) return full;
+    if (!back) {
+      back = pathDriver(veh, { ...plan, brakeAt: null, easeBends: true, inSkid: 'lift', steerRate: 0.8 }, mu, g, peak, { at: st, steer: held.steer });
+      // off his line from the start: he looks for the way back to it and counter-steers
+      back.log.lost = back.log.returning = true;
+    }
+    const c = back.control(t, st);
+    const sliding = Math.abs(Math.atan2(st.v, Math.abs(st.u))) > 0.35 || st.u < -1;
+    // thrown round: nothing to steer any more, only the brake; else gently to a stop on his line
+    return speed > 3 && sliding ? { ...full, steer: c.steer } : { steer: c.steer, fx: none, hold: false, brake: 0.35 };
+  };
 }
