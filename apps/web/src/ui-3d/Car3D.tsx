@@ -4,7 +4,10 @@ import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { type Paint, VEH_COLORS } from '../colors';
 import { carStress } from '../stress';
+import { type LoosePart, looseParts } from '../loose';
 import { useUi } from '../store-extra';
+import { flight } from './flight';
+import { heightOn, lieDown, outerPoints } from './rest';
 import { ForceArrows } from './ForceArrows';
 import { StressWords } from './StressWords';
 import { bindBars, LOADED, SOFT, stressLook } from './stressLook';
@@ -122,6 +125,88 @@ function deformed({ geom: src, mat, material }: Source, { pos: base, nrm: baseN 
   return out;
 }
 
+interface Loose {
+  part: LoosePart;
+  /** Pieces of the part, one per material, about its middle. */
+  pieces: Array<{ mat: MatName; geom: THREE.BufferGeometry }>;
+  fly: ReturnType<typeof flight>;
+}
+
+/** Parts that come off this car: cut out of the body in the shape they have at that moment, with their motion. */
+function cutLoose(sc: Scenario, o: SimOutcome, i: number, parts: Part[], body: ReturnType<typeof carBody>, wheel: ReturnType<typeof wheelGeometry>): { loose: Loose[]; label: Map<Part, Uint8Array> } {
+  const label = new Map<Part, Uint8Array>();
+  const list = looseParts(sc, o, i);
+  const crushed = [0, 1].map((k) => o.detail!.profile[k].map((e) => ({ x: e.x - e.nx * e.crush, y: e.y - e.ny * e.crush })));
+  const loose = list.map((part, no): Loose => {
+    const k = crushProgress(part.t0, o);
+    const pieces: Loose['pieces'] = [];
+    const box = new THREE.Box3();
+    if (!part.key.startsWith('wheel'))
+      for (const p of parts) {
+        if (p.mat === 'custom' || p.mat === 'crack' || !p.geom.index) continue;
+        const base = p.morph?.base ?? (p.geom.attributes.position.array as Float32Array);
+        const n = base.length / 3;
+        let mine = label.get(p);
+        const own = new Uint8Array(n);
+        let any = false;
+        for (let v = 0; v < n; v++) if (!mine?.[v] && body.inPart(part.key, p.mat, base[3 * v], base[3 * v + 1], base[3 * v + 2])) any = !!(own[v] = 1);
+        if (!any) continue;
+        if (!mine) label.set(p, (mine = new Uint8Array(n)));
+        // the vertices of the piece in the shape at the moment it comes off
+        const I = (p.brokenIndex ?? p.geom.index).array;
+        const to = new Map<number, number>();
+        const [pos, nrm, uv, idx] = [[], [], [], []] as number[][];
+        const N0 = p.morph?.baseN ?? (p.geom.attributes.normal.array as Float32Array);
+        const src = p.geom.attributes.uv as THREE.BufferAttribute | undefined;
+        for (let q = 0; q < I.length; q += 3) {
+          if (!own[I[q]] || !own[I[q + 1]] || !own[I[q + 2]]) continue;
+          for (let a = 0; a < 3; a++) {
+            const v = I[q + a];
+            let m = to.get(v);
+            if (m === undefined) {
+              to.set(v, (m = pos.length / 3));
+              for (let c = 0; c < 3; c++) {
+                pos.push(base[3 * v + c] + k * (p.morph?.delta[3 * v + c] ?? 0));
+                nrm.push(N0[3 * v + c] + k * ((p.morph?.normal[3 * v + c] ?? N0[3 * v + c]) - N0[3 * v + c]));
+              }
+              if (src) uv.push(src.getX(v), src.getY(v));
+              box.expandByPoint(new THREE.Vector3(pos[3 * m], pos[3 * m + 1], pos[3 * m + 2]));
+            }
+            idx.push(m);
+          }
+        }
+        for (let v = 0; v < n; v++) if (own[v]) mine[v] = no + 1;
+        if (!idx.length) continue;
+        const geom = new THREE.BufferGeometry();
+        geom.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+        geom.setAttribute('normal', new THREE.Float32BufferAttribute(nrm, 3));
+        if (src) geom.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+        geom.setIndex(idx);
+        pieces.push({ mat: p.mat, geom });
+      }
+    const mid = box.isEmpty() ? new THREE.Vector3(...part.c) : box.getCenter(new THREE.Vector3());
+    for (const p of pieces) p.geom.translate(-mid.x, -mid.y, -mid.z);
+    // outermost points in 26 directions: enough to set the part down on the ground
+    const far: number[] = [];
+    const clouds = pieces.length ? pieces.map((p) => p.geom.attributes.position.array) : part.key.startsWith('wheel') ? [wheel.tyre.attributes.position.array] : [new Float32Array(3)];
+    for (let a = -1; a <= 1; a++)
+      for (let b = -1; b <= 1; b++)
+        for (let c = -1; c <= 1; c++) {
+          let best = -Infinity;
+          const at = [0, 0, 0];
+          for (const C of clouds)
+            for (let v = 0; v < C.length; v += 3) {
+              const d = a * C[v] + b * C[v + 1] + c * C[v + 2];
+              if (d > best) (best = d), (at[0] = C[v]), (at[1] = C[v + 1]), (at[2] = C[v + 2]);
+            }
+          far.push(...at);
+        }
+    return { part, pieces, fly: flight(sc, o, i, part, mid, Float32Array.from(far), crushed, replayEnd(o)) };
+  });
+  return { loose, label };
+}
+const WHEEL_KEYS = ['wheelFL', 'wheelFR', 'wheelRL', 'wheelRR'];
+
 /** Crack pattern over the laminated windscreen (shares its deforming vertices). */
 function cracked(p: Part, index: number[]): Part {
   const geom = new THREE.BufferGeometry();
@@ -233,9 +318,52 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
     return stressLook(stress);
   }, [stress, parts]);
   useEffect(() => () => look?.dispose(), [look]);
-  const last = useRef<{ p: number; parts: Part[] | null }>({ p: -1, parts: null });
+  const last = useRef<{ p: number; parts: Part[] | null; gone: string }>({ p: -1, parts: null, gone: '' });
   const hc = cogHeightOf(spec.v);
   const wg = wheelGeometry(body3d.wheels[0].r, body3d.wheelStyle, body3d.lowProfile);
+  const cut = useMemo(() => {
+    if (custom || spec.staticPose || !active || !spec.field || active.outcome.status === 'NO_CONTACT' || !active.outcome.detail) return null;
+    const r = cutLoose(active.scenario, active.outcome, index, parts, body3d, wg);
+    // the shared geometry of an undeformed part is not to be cut
+    for (const p of r.label.keys())
+      if (!p.morph) {
+        const g = new THREE.BufferGeometry();
+        for (const [k, a] of Object.entries(p.geom.attributes)) g.setAttribute(k, a);
+        g.setIndex(p.geom.index);
+        p.geom = g;
+      }
+    return r;
+  }, [custom, spec.staticPose, spec.field, active, index, parts, body3d, wg]);
+  useEffect(() => () => cut?.loose.forEach((l) => l.pieces.forEach((p) => p.geom.dispose())), [cut]);
+  // a car on its side or roof lies on what is left of its body
+  const hull = useMemo(() => {
+    const tr = active?.outcome.post?.trajectory ?? [];
+    if (custom || !active || !tr.some((q) => Math.abs(q.s[index][6] ?? 0) > 0.05)) return null;
+    const off = (cut?.loose ?? []).map((l) => l.part.key);
+    const points = outerPoints((add) => {
+      for (const p of parts) {
+        if (p.mat === 'custom' || p.mat === 'crack' || p.mat === 'glass') continue;
+        const mine = cut?.label.get(p);
+        const base = p.morph?.base ?? p.geom.attributes.position.array;
+        const D = p.morph?.delta;
+        for (let k = 0; k < base.length; k += 3) {
+          // mirrors fold or break, they do not carry the car
+          if (mine?.[k / 3] || (Math.abs(base[k + 1]) > spec.v.width / 2 && (body3d.inPart('mirrorL', p.mat, base[k], base[k + 1], base[k + 2]) || body3d.inPart('mirrorR', p.mat, base[k], base[k + 1], base[k + 2])))) continue;
+          add(base[k] + (D?.[k] ?? 0), base[k + 1] + (D?.[k + 1] ?? 0), base[k + 2] + (D?.[k + 2] ?? 0) - hc);
+        }
+      }
+      body3d.wheels.forEach((w, j) => {
+        if (off.some((k) => k === WHEEL_KEYS[j])) return;
+        for (const y of [-0.1, 0.1]) for (let a = 0; a < 8; a++) add(w.x + w.r * Math.cos((a * Math.PI) / 4), Math.sign(w.y) * (Math.abs(w.y) - 0.02) + y, w.r + w.r * Math.sin((a * Math.PI) / 4) - hc);
+      });
+    });
+    // on its side or roof it comes to lie on what sticks out, front and rear
+    const end = rollAt(active.outcome, Infinity, index);
+    const over = Math.abs(Math.atan2(Math.sin(end), Math.cos(end))) > 0.5;
+    const from = tr.filter((q) => Math.abs((q.s[index][6] ?? 0) - end) > 0.15).at(-1)?.t ?? 0;
+    return { points, from, lie: over ? lieDown(points, end) : null, end };
+  }, [custom, active, index, cut, parts, body3d, spec.v, hc]);
+  const flying = useRef<Array<THREE.Group | null>>([]);
 
   useFrame(({ scene, camera }) => {
     camera.layers.enable(1); // tags and lettering
@@ -252,17 +380,27 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
     // roll-over: the whole car (wheels included) turns about its CoG, resting on the lowest corner of its section
     const phi = spec.staticPose ? (spec.staticRoll ?? 0) : act ? rollAt(act.outcome, st.time, index) : 0;
     if (rollG.current) {
-      rollG.current.position.z = phi ? rollCogHeight(rollGeom, phi) : hc;
-      rollG.current.rotation.x = phi;
+      const e = hull?.lie ? Math.max(0, Math.min(1, (st.time - hull.from) / 0.5)) : 0;
+      const w = e * e * (3 - 2 * e);
+      const lean = w && hull?.lie ? w * (hull.lie.phi - hull.end) : 0;
+      const theta = w && hull?.lie ? w * hull.lie.theta : 0;
+      // from the wheels on to the body as it tips over
+      const k = Math.min(1, Math.abs(phi) / 0.3);
+      const lies = phi ? (hull ? heightOn(hull.points, phi + lean, theta) : rollCogHeight(rollGeom, phi)) : hc;
+      rollG.current.position.z = phi ? (1 - k) * rollCogHeight(rollGeom, phi) + k * lies : hc;
+      rollG.current.rotation.set(phi + lean, theta, 0, 'YXZ');
     }
     const att = still ?? susp?.(st.time);
     if (att && body.current) {
       // a corner whose wheel is broken off comes down onto it
       const sag = [0, 0, 0];
-      for (const b of breaks) {
-        if (b.damage.state !== 'broken') continue;
-        const w0 = body3d.wheels[b.wheel];
-        const h = 0.13 * broke(b, st.time);
+      const down = breaks.filter((b) => b.damage.state === 'broken').map((b) => ({ wheel: b.wheel, h: 0.13 * broke(b, st.time) }));
+      for (const l of cut?.loose ?? []) {
+        const j = WHEEL_KEYS.indexOf(l.part.key);
+        if (j >= 0 && !down.some((b) => b.wheel === j)) down.push({ wheel: j, h: 0.17 * broke({ t: l.part.t0 }, st.time) });
+      }
+      for (const { wheel, h } of down) {
+        const w0 = body3d.wheels[wheel];
         sag[0] -= h / 4;
         sag[1] -= (Math.sign(w0.y) * h) / (2 * spec.v.track);
         sag[2] += (Math.sign(w0.x) * h) / (2 * (spec.v.lf + spec.v.lr));
@@ -305,8 +443,28 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
       const s = spinners.current[j];
       if (s && mo) s.rotation.y = (j % 2 ? -1 : 1) * mo.spin[j];
     });
+    // parts that have come off by now
+    const gone = (cut?.loose ?? []).map((l) => (st.time >= l.part.t0 ? 1 : 0));
+    cut?.loose.forEach((l, k) => {
+      const g = flying.current[k];
+      if (g) g.visible = !!gone[k];
+      if (g && gone[k]) l.fly.at(st.time, g.position, g.quaternion);
+      const j = WHEEL_KEYS.indexOf(l.part.key);
+      if (j >= 0 && wheels.current[j]) wheels.current[j]!.visible = !gone[k];
+    });
+    const state = `${gone.join('')}${progress > BURST}`;
+    if (last.current.gone !== state || last.current.parts !== parts) {
+      for (const [p, l] of cut?.label ?? []) {
+        p.whole ??= p.geom.index!;
+        const I = ((progress > BURST && p.brokenIndex) || p.whole).array;
+        const left: number[] = [];
+        for (let k = 0; k < I.length; k += 3) if (!(gone[l[I[k]] - 1] && l[I[k]] === l[I[k + 1]] && l[I[k]] === l[I[k + 2]])) left.push(I[k], I[k + 1], I[k + 2]);
+        p.geom.setIndex(left);
+      }
+      last.current.gone = state;
+    }
     if (progress !== last.current.p || last.current.parts !== parts) {
-      last.current = { p: progress, parts };
+      last.current = { p: progress, parts, gone: state };
       for (const p of parts) {
         const m = p.morph;
         if (!m) continue;
@@ -325,7 +483,7 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
           if (progress <= BURST) (q.array as Float32Array).fill(0);
           q.needsUpdate = true;
         }
-        if (p.brokenIndex) p.geom.setIndex(progress > BURST ? p.brokenIndex : p.whole!);
+        if (p.brokenIndex && !cut?.label.has(p)) p.geom.setIndex(progress > BURST ? p.brokenIndex : p.whole!);
       }
       if (cracks.current) cracks.current.visible = progress > BURST;
       if (beams.current) beams.current.visible = !(lampsHit && progress > BURST);
@@ -333,6 +491,28 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
   });
 
   return (
+    <>
+    {cut?.loose.map((l, k) => (
+      <group key={l.part.key} ref={(g) => void (flying.current[k] = g)} visible={false}>
+        {l.pieces.map((p, m) => {
+          const mat = p.mat === 'paint' ? paint : p.mat === 'plate' ? plate : M.m[p.mat as keyof typeof M.m];
+          return (
+            <group key={m}>
+              <mesh geometry={p.geom} material={mat} castShadow={!CLEAR.has(p.mat)} receiveShadow />
+              {p.mat === 'paint' && <mesh geometry={p.geom} material={M.liner} />}
+            </group>
+          );
+        })}
+        {l.part.key.startsWith('wheel') && (
+          <group rotation={[0, 0, l.part.c[1] < 0 ? Math.PI : 0]}>
+            <mesh geometry={wg.tyre} material={M.tyre} castShadow receiveShadow />
+            <mesh geometry={wg.rim} material={M.rim} castShadow receiveShadow />
+            <mesh geometry={wg.back} material={M.rimDark} />
+            <mesh geometry={wg.disc} material={M.disc} />
+          </group>
+        )}
+      </group>
+    ))}
     <group ref={group}>
       <group ref={rollG} position={[0, 0, hc]}>
         <group position={[0, 0, -hc]}>
@@ -376,6 +556,7 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
       {xray && !spec.staticPose && (stress ? <StressWords s={stress} index={index} /> : <ForceArrows index={index} />)}
       {!hideTag && <CarTag index={index} z={spec.v.height + 0.6} />}
     </group>
+    </>
   );
 }
 /** The skin: torn by heavy damage, transparent in the view of the structure. */

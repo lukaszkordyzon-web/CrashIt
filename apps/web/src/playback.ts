@@ -124,19 +124,6 @@ export function speedAt(sc: Scenario, o: SimOutcome, t: number, i: number): numb
   return Math.hypot(tr[k].s[i][3], tr[k].s[i][4]);
 }
 
-/** World-frame wheel contact paths (for tyre marks). */
-export function wheelPaths(v: VehicleParams, o: SimOutcome, i: number): Array<Array<{ x: number; y: number }>> {
-  const tr = o.post?.trajectory ?? [];
-  return wheelPositions(v).map((w) =>
-    tr.map((q) => {
-      const [x, y, psi] = q.s[i];
-      const c = Math.cos(psi);
-      const s = Math.sin(psi);
-      return { x: x + c * w.a - s * w.b, y: y + s * w.a + c * w.b };
-    }),
-  );
-}
-
 /** Tyre marks of the skids before the impact (or of the whole run): stretches where an axle slid, per wheel. */
 export function skidMarks(v: VehicleParams, o: SimOutcome, i: number): Array<{ path: Array<{ x: number; y: number }>; times: number[] }> {
   const pre = o.pre ?? [];

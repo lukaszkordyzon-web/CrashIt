@@ -5,6 +5,7 @@ import { VEH_COLORS } from '../colors';
 import { STRESS_RAMP } from '../ui-3d/stressLook';
 import { contactIndex, crushedParts, type PartLoad, partLoads, reachedInside, wheelLoads } from '../forces';
 import { useActive, useApp } from '../store';
+import { looseParts } from '../loose';
 import { useUi } from '../store-extra';
 import { useView3D } from '../ui-3d/viewState';
 import { WHEEL_NAME, wheelText } from './Safety';
@@ -282,6 +283,7 @@ function Damaged({ sc, out, i, loads }: { sc: Scenario; out: SimOutcome; i: 0 | 
     ) : (
       <p className="muted small">Auta się nie zderzyły, więc nic nie jest uszkodzone.</p>
     );
+  const off = looseParts(sc, out, i);
   const parts = dmg.profile ? crushedParts(sc.vehicles[i], dmg.profile) : [];
   const inside = dmg.profile ? reachedInside(sc.vehicles[i], dmg.profile) : [];
   const wheels = dmg.wheels.map((w, j) => ({ w, j })).filter(({ w }) => w.state !== 'ok');
@@ -318,6 +320,19 @@ function Damaged({ sc, out, i, loads }: { sc: Scenario; out: SimOutcome; i: 0 | 
         </p>
       ))}
       {fromKerb}
+      {off.length > 0 && (
+        <div data-testid="forces-loose">
+          <b>Odpadło</b>
+          <ul className="loose-list">
+            {off.map((p) => (
+              <li key={p.key}>
+                {p.name}: po {Math.round(p.t * 1000)} ms, {p.by === 'press' ? 'nacisk' : 'szarpnięcie'} {kN(p.force)}
+              </li>
+            ))}
+          </ul>
+          <p className="muted small">Mocowania o typowej wytrzymałości, nie dane tego modelu. Odpadłe części nie zmieniają ruchu aut w obliczeniach.</p>
+        </div>
+      )}
       {inside.length > 0 && <p>Zgniot sięgnął: {inside.join(', ')}. To ocena dla typowego układu auta, nie dla tego modelu.</p>}
     </div>
   );

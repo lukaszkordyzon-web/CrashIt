@@ -9,7 +9,8 @@ import { EVIDENCE_COLOR, paintOf } from '../colors';
 import { TILE_SOURCES, tilesFor } from '../map/geo';
 import { useBaseSource } from '../map/useTiles';
 import { relief, surroundOffset } from '../simple/surround';
-import { posesAt, replayStart, skidMarks, skidStart, toWorld, wheelPaths } from '../playback';
+import { type GroundMark, groundMarks } from '../marks';
+import { posesAt, replayStart, skidMarks, skidStart, toWorld } from '../playback';
 import { caseCurbs, caseVehicleParams, damageSpec, type SimpleCase } from '../simple/case';
 import { hasSolution, PRE_IMPACT_T, useActive, useApp, useStill } from '../store';
 import { useUi } from '../store-extra';
@@ -38,26 +39,26 @@ function Ghost({ pose, v }: { pose: Pose; v: VehicleParams }) {
   return <Line points={pts} color={EVIDENCE_COLOR} lineWidth={1.5} dashed dashSize={0.25} gapSize={0.2} transparent opacity={0.7} />;
 }
 
-/** Tyre marks as flat ribbons on the ground (darker for locked / braked wheels), left behind as the cars move. */
+/** Marks of the sliding tyres, grooves of broken wheels and scratches of the body as flat ribbons on the ground, left behind as the cars move. */
 function Marks({ sc, out }: { sc: Scenario; out: SimOutcome }) {
   const geoms = useMemo(() => {
-    const res: Array<{ g: THREE.BufferGeometry; times: number[]; locked: boolean; key: string }> = [];
+    const res: Array<{ g: THREE.BufferGeometry; times: number[]; kind: GroundMark['kind']; key: string }> = [];
     [0, 1].forEach((i) => {
-      const after = wheelPaths(sc.vehicles[i], out, i).map((path, j) => ({ path, times: (out.post?.trajectory ?? []).map((q) => q.t), locked: sc.wheels[i][j].mode !== 'rolling' || out.damage?.[i].wheels[j].state === 'jammed' }));
+      const after = groundMarks(sc, out, i);
       // wheels locked by the braking before the impact
       const t0 = skidStart(sc, out, i);
       const before = t0 < 0 ? wheelPositions(sc.vehicles[i]).map((w) => {
         const n = Math.ceil(-t0 / 0.02);
         const times = Array.from({ length: n + 1 }, (_, k) => t0 * (1 - k / n));
-        return { path: times.map((t) => toWorld(posesAt(sc, out, t)[i], w.a, w.b)), times, locked: true };
+        return { path: times.map((t) => toWorld(posesAt(sc, out, t)[i], w.a, w.b)), times, kind: 'tyre' as const };
       }) : [];
-      const slid = skidMarks(sc.vehicles[i], out, i).map((m) => ({ ...m, locked: true }));
-      [...after, ...before, ...slid].forEach(({ path, times, locked }, j) => {
+      const slid = skidMarks(sc.vehicles[i], out, i).map((m) => ({ ...m, kind: 'tyre' as const }));
+      [...after, ...before, ...slid].forEach(({ path, times, kind }, j) => {
         if (path.length < 2) return;
         const pos: number[] = [];
         const uv: number[] = [];
         const idx: number[] = [];
-        const hw = 0.1;
+        const hw = kind === 'tyre' ? 0.1 : 0.035;
         let run = 0;
         path.forEach((p, k) => {
           const q = path[Math.min(path.length - 1, k + 1)];
@@ -77,7 +78,7 @@ function Marks({ sc, out }: { sc: Scenario; out: SimOutcome }) {
         g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
         g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
         g.setIndex(idx);
-        res.push({ key: `${i}-${j}`, times, locked, g });
+        res.push({ key: `${i}-${j}`, times, kind, g });
       });
     });
     return res;
@@ -95,7 +96,7 @@ function Marks({ sc, out }: { sc: Scenario; out: SimOutcome }) {
     <>
       {geoms.map((l) => (
         <mesh key={l.key} geometry={l.g} renderOrder={1}>
-          <meshBasicMaterial color="#050505" alphaMap={tyreMarkTexture()} transparent opacity={l.locked ? 0.78 : 0.3} depthWrite={false} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-2} />
+          <meshBasicMaterial color={l.kind === 'tyre' ? '#050505' : '#b9b6ae'} alphaMap={tyreMarkTexture()} transparent opacity={l.kind === 'tyre' ? 0.78 : l.kind === 'gouge' ? 0.8 : 0.5} depthWrite={false} side={THREE.DoubleSide} polygonOffset polygonOffsetFactor={-2} />
         </mesh>
       ))}
     </>

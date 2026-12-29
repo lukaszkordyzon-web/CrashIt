@@ -1,6 +1,7 @@
 import { cogToRear, type VehicleParams } from '@crashit/physics-core';
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import type { LooseKey } from '../loose';
 import { type Design, designOf } from './carDesign';
 import { fillet, type Finish, type Line, lineDist, polyDist, type Pt, segDist } from './carLook';
 import { structure } from './carStructure';
@@ -22,6 +23,8 @@ export interface CarBody {
   wheelStyle: number;
   lowProfile: boolean;
   triangles: number;
+  /** Does a point of the undeformed body (body frame) belong to a part that can come off? */
+  inPart: (key: LooseKey, mat: MatName, x: number, y: number, z: number) => boolean;
 }
 
 const T = { SKIN: 0, CUT: 1, SEAL: 2, GLASS: 3, SEAM: 4, LAMP: 5, DRL: 6, GRILLE: 7, SLAT: 8, TAIL: 9, TAILLED: 10, TRIM: 11, PRIVACY: 12, IND: 13, GLOSS: 14, REV: 15, PLASTIC: 16, CHROME: 17, SATIN: 18, BAR: 19 } as const;
@@ -319,8 +322,11 @@ function build(v: VehicleParams): CarBody {
   const zSill = sill + (van ? 0.02 : 0.055);
   const frame: Field = (X, y, z) => dTop(X, y, z) + (van ? 0.07 : look ? 0.036 : 0.048);
   const xBs = van ? d.Xb : d.Xb;
+  /** Outlines of the parts that can come off (< 0 inside). */
+  const part: Partial<Record<LooseKey | 'doorF' | 'doorR', Field>> = {};
   const door1: Field = (X, y, z) => smax(smax(X - Xh, xBs - 0.12 * Math.max(0, z - d.belt(X)) - X, 0.03), smax(zSill - z, frame(X, y, z), 0.03), 0.07);
   seam(door1, isSide);
+  part.doorF = door1;
   if (van) {
     const slide: Field = (X, y, z) => smax(Math.abs(X - (d.Xb - 0.68)) - 0.64, smax(zSill - z, z - H * 0.86, 0.03), 0.06);
     seam(slide, isSide);
@@ -335,6 +341,7 @@ function build(v: VehicleParams): CarBody {
       return smax(q, archR + 0.06 - Math.hypot(X - Xr, z - wr), 0.05);
     };
     seam(door2, isSide);
+    part.doorR = door2;
   }
   // fuel flap (right side), bonnet, bumpers, tailgate
   seam((X, _y, z) => smax(Math.abs(X - Xr + (van ? 0.58 : 0.1)) - 0.075, Math.abs(z - d.belt(Xr) + (van ? 0.2 : 0.17)) - 0.075, 0.05), (t, x, y, z) => y < 0 && isSide(t, x, y, z), 0.0018);
@@ -343,6 +350,7 @@ function build(v: VehicleParams): CarBody {
     return smax(smax(0.085 - inset(X, y, z), d.cowl[0] + 0.02 - d.shift(X, y), 0.05), X - (L - (van ? 0.13 : 0.135) - 0.16 * u * u), 0.06);
   };
   seam(bonnet, (_t, x, y, z) => x > d.cowl[0] - 0.35 && normal(x, y, z)[2] > 0.35);
+  part.bonnet = bonnet;
   const zBr = look ? Math.min(H * 0.46, look.tail.polys[0].reduce((q, p) => Math.min(q, p[1]), 9) - 0.06) : H * (van ? 0.3 : 0.45);
   if (look) {
     // bumper joints: from the lamp down to the wheel arch
@@ -359,13 +367,20 @@ function build(v: VehicleParams): CarBody {
     let Xl = L - 0.1;
     while (Xl > Xf + archR && wf(Xl, d.side(Xl, zl), zl) < wm) Xl -= 0.005;
     const jf = joint(Xl, zl, Xf, 1);
+    const [gf, wide] = [Math.sign(jf(L, lo + 0.1)), Math.max(...look.head.poly.map((p) => p[0]))];
+    // under the lamps back to the joint; between them up to the bonnet
+    part.bumperF = (X, y, z) => Math.max(z < zl || wf(X, y, z) < wide - 0.12 ? -1 : 1, -gf * jf(X, Math.min(z, zl)), Xf + archR * 0.6 - X, -bonnet(X, y, z));
     seam((X, _y, z) => jf(X, z), (t, x, y, z) => isSide(t, x, y, z) && x > Xf && x < Xl + 0.02 && z < zl + 0.02);
     const Xt = Math.min(0.42, Xr - archR - 0.12);
     const jr = joint(Xt, zBr, Xr, -1);
+    const gr = Math.sign(jr(0, lo + 0.1));
+    part.bumperR = (X, _y, z) => Math.max(z - zBr, X < Xt ? -1 : -gr * jr(X, z), X - Xr + archR * 0.6);
     seam((_x, _y, z) => z - zBr, (_t, x) => x < Xt);
     seam((X, _y, z) => jr(X, z), (t, x, y, z) => isSide(t, x, y, z) && x >= Xt && x < Xr);
   } else {
     const zBf = H * (van ? 0.365 : 0.452) + hz;
+    part.bumperF = (X, _y, z) => Math.max(z - zBf, Xf + archR - 0.05 - X);
+    part.bumperR = (X, _y, z) => Math.max(z - zBr, X - Xr + archR - 0.05);
     seam((_x, _y, z) => z - zBf, (_t, x, y) => x > Xf + archR - 0.05 && wF(x, y) > w1 - 0.1);
     seam((_x, _y, z) => z - zBr, (_t, x) => x < Xr - archR + 0.05);
   }
@@ -373,6 +388,7 @@ function build(v: VehicleParams): CarBody {
     const gate: Field = d.upright
       ? (X, y, z) => smax(smax(Math.abs(y) - (d.side(X, z) - (z > d.deck[1] - 0.05 ? 0.045 : 0.1)), z - d.roofEnd[1] + 0.012, 0.05), zBr - 0.0 - z, 0.05)
       : (X, y, z) => smax(smax(0.09 - inset(X, y, z), d.shift(X, y) - d.deck[0] - 0.02, 0.05), zBr - z, 0.05);
+    part.gate = (X, y, z) => Math.max(gate(X, y, z), X - (d.upright ? d.roofEnd[0] + 0.15 : d.deck[0] + 0.5));
     seam(gate, (_t, x, y, z) => x < d.deck[0] + 0.5 && (d.upright ? normal(x, y, z)[0] < -0.4 : x < 0.35 || normal(x, y, z)[2] > 0.5));
   }
 
@@ -507,6 +523,7 @@ function build(v: VehicleParams): CarBody {
     const mz = d.belt(mx) + (van ? 0.14 : 0.075);
     const my = d.side(mx, mz) + (van ? 0.13 : look ? 0.1 : 0.115);
     const mh = van ? 0.13 : look ? 0.066 : 0.072;
+    part[sg > 0 ? 'mirrorL' : 'mirrorR'] = (X, y, z) => Math.max(Math.abs(X - mx) - 0.11, d.side(mx, mz) + 0.004 - sg * y, mz - mh * 0.86 - 0.05 - z, z - mz - 0.2);
     add('paint', blob(0.062, look ? 0.096 : 0.108, mh, look ? 0.7 : 0.55), at(mx, sg * my, mz, 0, 0, sg * 0.12));
     add('gloss', new THREE.BoxGeometry(0.012, look ? 0.16 : 0.19, mh * 1.62), at(mx - 0.054, sg * my, mz, 0, 0, sg * 0.12));
     add('mirror', new THREE.BoxGeometry(0.004, look ? 0.142 : 0.17, mh * 1.42), at(mx - 0.062, sg * my, mz, 0, 0, sg * 0.12));
@@ -656,7 +673,50 @@ function build(v: VehicleParams): CarBody {
     { x: -v.lr, y: ht, r: wr },
     { x: -v.lr, y: -ht, r: wr },
   ];
-  return { parts, wheels, eye: { x: xs - 0.2 + dx, y: yS, z: zc + 0.83 }, wheelStyle: look ? look.wheel : van ? 3 : d.pick(3, 3), lowProfile: !!look, triangles };
+  const COVER = new Set<MatName>(['paint', 'trim', 'gloss', 'seam', 'chrome', 'satin', 'slat', 'dark', 'plate', 'tailLens', 'tailBase']);
+  const LAMP = new Set<MatName>(['lens', 'lampBase', 'projector', 'drl', 'beam', 'indicator']);
+  const INSIDE = new Set<MatName>(['interior', 'seat', 'iron', 'boron', 'crash', 'alloy', 'cooler', 'spring', 'exhaust', 'tank']);
+  const doors = { doorFL: ['doorF', 1], doorFR: ['doorF', -1], doorRL: ['doorR', 1], doorRR: ['doorR', -1] } as const;
+  const inPart: CarBody['inPart'] = (key, mat, x, y, z) => {
+    const X = x - dx;
+    const q = part[key];
+    switch (key) {
+      case 'plateF':
+        return mat === 'plate' && x > 0;
+      case 'plateR':
+        return mat === 'plate' && x < 0;
+      case 'lampL':
+      case 'lampR':
+        return X > L - 0.85 && y > 0 === (key === 'lampL') && (LAMP.has(mat) || ((mat === 'gloss' || mat === 'chrome') && z < d.belt(X) + 0.1 && Math.abs(y) > 0.4 && !!part.bumperF && part.bumperF(X, y, z) > 0 && bonnet(X, y, z) > 0));
+      case 'mirrorL':
+      case 'mirrorR':
+        return !INSIDE.has(mat) && X > d.Xb && q!(X, y, z) < 0;
+      case 'bumperF':
+      case 'bumperR':
+        // the liners of the wheel arches stay on the body
+        return COVER.has(mat) && (key === 'bumperF' ? X > Xf : X < Xr) && !(mat === 'dark' && dArch(X, y, z) < 0.01 && Math.abs(y) > ht - 0.2) && q!(X, y, z) < 0.004 && f(X, y, z) > -0.1;
+      case 'bonnet':
+        return COVER.has(mat) && mat !== 'dark' && X > d.cowl[0] - 0.4 && z > d.top(X, Math.abs(y)) - 0.12 && q!(X, y, z) < 0.004 && f(X, y, z) > -0.03;
+      case 'gate':
+        if (van) return !INSIDE.has(mat) && mat !== 'steel' && X < 0.12 && z > H * 0.3 && z < H * 0.93 && Math.abs(y) < hw - 0.14;
+        return !INSIDE.has(mat) && mat !== 'steel' && mat !== 'door' && z > zBr && q!(X, y, z) < 0.004 && f(X, y, z) > -0.08;
+      case 'silencer':
+        return mat === 'exhaust' && X < Xr + 0.1;
+      case 'doorFL':
+      case 'doorFR':
+      case 'doorRL':
+      case 'doorRR': {
+        const [k, s] = doors[key];
+        const g = part[k];
+        if (!g || INSIDE.has(mat) || mat === 'steel' || s * y < 0) return false;
+        if (k === 'doorF' && part[s > 0 ? 'mirrorL' : 'mirrorR']!(X, y, z) < 0) return true;
+        return g(X, y, z) < 0.004 && s * y > d.side(X, z) - 0.2;
+      }
+      default:
+        return false; // wheels are meshes of their own
+    }
+  };
+  return { parts, inPart, wheels, eye: { x: xs - 0.2 + dx, y: yS, z: zc + 0.83 }, wheelStyle: look ? look.wheel : van ? 3 : d.pick(3, 3), lowProfile: !!look, triangles };
 }
 const plateFaces: Array<{ X: number; z: number; front: boolean }> = [];
 

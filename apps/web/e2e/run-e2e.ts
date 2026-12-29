@@ -324,6 +324,7 @@ try {
   check((await page.locator('[data-testid=stress-chart] path').count()) === 3 && (await page.locator('.stress-row[aria-pressed=true]').count()) >= 1, 'stress: a part picked from the list goes on the chart');
   await page.click('[data-testid=tab-forces]');
   check((await page.locator('[data-testid=forces-now]').count()) === 1, 'stress: switch to the forces');
+  check(/Odpadło[\s\S]*(nacisk|szarpnięcie) \d+ kN/.test(await page.locator('[data-testid=forces-loose]').innerText().catch(() => '')), 'parts that came off are listed with the force');
   await page.click('[data-testid=forces-open]');
   await page.evaluate(() => (window as any).__crashit.getState().setTime(-0.5));
   await page.evaluate(() => (window as any).__crashit.getState().setPlaying(true));

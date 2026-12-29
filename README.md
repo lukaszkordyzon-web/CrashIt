@@ -53,6 +53,10 @@ dwóch brył sztywnych zderzenie jest liczone **w czasie** (krok 0,4 ms) od pier
   przekrojach i gatunkach stali, liniowo-sprężyście w kolejnych chwilach kontaktu. Widok „Konstrukcja” barwi elementy
   naprężeniem względem granicy plastyczności, panel „Naprężenia” pokazuje listę i wykres. To ocena dla auta tej wielkości,
   nie dane modelu, i nie wpływa na wynik zderzenia. Iskry są ilustracją.
+- **odpadające części** (`loose.ts`, `ui-3d/flight.ts`): tablice, zderzaki, reflektory, lusterka, maska, klapa, drzwi, tłumik i koła
+  odrywają się, gdy nacisk drugiego auta albo szarpnięcie przekroczy typową wytrzymałość mocowania; lecą, ślizgają się i zostają
+  na jezdni, nie zmieniając ruchu aut. Ślady (`marks.ts`) zostawia tylko koło, które dotyka ziemi i się ślizga; auto na boku lub dachu
+  rysuje ziemię nadwoziem i leży na tym, co z niego zostało (`ui-3d/rest.ts`).
 
 ### Jazda swobodna
 

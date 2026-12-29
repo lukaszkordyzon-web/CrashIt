@@ -1,7 +1,8 @@
 import { bodyCorners, layoutGeometry, NEUTRAL_VALUES, type Obstacle, OBSTACLE_PROPS, type Pose } from '@crashit/physics-core';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { EVIDENCE_COLOR, VEH_COLORS } from '../colors';
-import { crushProgress, posesAt, skidMarks, steerAt, smoothPath, toWorld, wheelPaths } from '../playback';
+import { crushProgress, posesAt, skidMarks, steerAt, smoothPath, toWorld } from '../playback';
+import { groundMarks } from '../marks';
 import { driveOf, leadIn, pathCheck } from '../simple/freerun';
 import { caseRoadGeometry, caseVehicleParams, CONTACT_EFFECT, SURFACES, damageSpec, layoutPreview, REST_ATTITUDE, SKID_KINDS, vehicleName, onRails } from '../simple/case';
 import { type Corner, makeRoad, onStrip, polyLen, rebuildRoad, ROAD_KINDS } from '../simple/roads';
@@ -614,7 +615,7 @@ export function MapPlan() {
   const sc = active?.scenario;
   const out = active?.outcome;
   const poses = replay && sc && out ? posesAt(sc, out, t) : null;
-  const tracks = useMemo(() => (replay && sc && out ? [0, 1].map((i) => wheelPaths(sc.vehicles[i], out, i)) : null), [replay, sc, out]);
+  const tracks = useMemo(() => (replay && sc && out ? [0, 1].map((i) => groundMarks(sc, out, i)) : null), [replay, sc, out]);
   const slid = useMemo(() => (replay && sc && out ? [0, 1].map((i) => skidMarks(sc.vehicles[i], out, i)) : null), [replay, sc, out]);
   const replayFields = useMemo(() => {
     if (!sc || !out) return [null, null];
@@ -700,15 +701,16 @@ export function MapPlan() {
           tracks &&
           sc &&
           out &&
-          tracks.map((ws, i) =>
-            ws.map((p, j) => (
+          tracks.map((ms, i) =>
+            ms.map((m, j) => (
               <path
                 key={`${i}-${j}`}
-                d={path(p)}
+                d={path(m.path)}
                 fill="none"
-                stroke={sc.wheels[i][j].mode === 'rolling' && out?.damage?.[i].wheels[j].state !== 'jammed' ? '#9aa0a6' : '#0c0d0f'}
-                strokeWidth={sc.wheels[i][j].mode === 'rolling' && out?.damage?.[i].wheels[j].state !== 'jammed' ? 1 : Math.max(1.5, 0.18 * view.k)}
+                stroke={m.kind === 'tyre' ? '#0c0d0f' : '#8d8a83'}
+                strokeWidth={m.kind === 'tyre' ? Math.max(1.5, 0.18 * view.k) : Math.max(1, 0.06 * view.k)}
                 opacity={0.8}
+                data-testid={`mark-${m.kind}${i}`}
               />
             )),
           )}
