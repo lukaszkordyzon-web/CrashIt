@@ -1,9 +1,9 @@
-import { Line, OrbitControls } from '@react-three/drei';
+import { Line, OrbitControls, PerformanceMonitor } from '@react-three/drei';
 import { Bloom, EffectComposer, N8AO, ToneMapping, Vignette } from '@react-three/postprocessing';
 import { Canvas, useFrame } from '@react-three/fiber';
 import { bodyCorners, type Curb, groundHeight, type Obstacle, type Pose, type Scenario, type SimOutcome, type VehicleParams, wheelPositions } from '@crashit/physics-core';
 import { ToneMappingMode } from 'postprocessing';
-import { type default as React, useEffect, useMemo, useRef } from 'react';
+import { type default as React, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { EVIDENCE_COLOR, paintOf } from '../colors';
 import { TILE_SOURCES, tilesFor } from '../map/geo';
@@ -26,6 +26,8 @@ import { RoadObjects3D } from './RoadObjects3D';
 import { Roads3D } from './Roads3D';
 import { PhotoGround, PhotoTile, Surroundings3D } from './Surroundings3D';
 import { Sparks } from './Sparks';
+import { ContactShade, underObstacles } from './ContactShade';
+import { Weathering } from './Weathering';
 import { Studio } from './Studio';
 import { useView3D } from './viewState';
 
@@ -246,18 +248,18 @@ function TileGround({ c }: { c: SimpleCase }) {
   const tiles = useMemo(() => tilesFor(c.site, src, { x0: -120, x1: 120, y0: -120, y1: 120 }, 4, 64), [c.site, src]);
   return (
     <>
-      <mesh position={[0, 0, -0.01]}>
+      <mesh position={[0, 0, -0.01]} material={groundMaterial('asphalt')}>
         <planeGeometry args={[600, 600]} />
-        <meshStandardMaterial color="#4b4f55" />
       </mesh>
       {tiles.map((t) => (
-        <PhotoTile key={t.key} t={t} z={FLAT} lift={0} wet={false} />
+        <PhotoTile key={t.key} t={t} z={FLAT} lift={0} wet={false} detail={c.basemap === 'osm' ? 0.4 : 1} />
       ))}
     </>
   );
 }
 
 const FLAT = () => 0;
+const NONE: Obstacle[] = [];
 
 /* ----------------------------- scene ----------------------------- */
 
@@ -301,17 +303,18 @@ export function Scene3D() {
       return { v, field: d ? fieldFromDamage(v, d) : null, staticPose: cv.rest, paint: paintOf(cv.paint, i), model3d: cv.model3d, staticRoll };
     });
   }, [replay, active, c.vehicles, simple, free]);
-  const curbs = simple ? caseCurbs(c) : (active?.scenario.curbs ?? []);
+  const curbs = useMemo(() => (simple ? caseCurbs(c) : (active?.scenario.curbs ?? [])), [simple, c, active]);
   const roads = simple ? (c.roads ?? []) : [];
   const wx = simple ? c.weather : undefined;
   const night = wx?.light === 'night' || wx?.light === 'nightLit';
   const dusk = wx?.light === 'dusk';
   const { quality, camera: camMode, xray, studio: darkRoom } = useView3D();
   const studio = xray && darkRoom;
+  const [sharp, setSharp] = useState(1);
   const high = quality === 'high';
   const overcast = wx?.sky === 'cloudy' || wx?.sky === 'rain' || wx?.sky === 'heavyRain' || wx?.sky === 'snow' || wx?.sky === 'fog';
   const fogFar = wx?.sky === 'fog' ? Math.max(25, (wx.visibility ?? 100) * 1.3) : wx?.sky === 'heavyRain' ? 160 : wx?.sky === 'snow' ? 260 : 900;
-  const fogNear = wx?.sky === 'fog' ? 4 : wx?.sky === 'heavyRain' ? 30 : 60;
+  const fogNear = wx?.sky === 'fog' ? 4 : wx?.sky === 'heavyRain' ? 30 : 90;
   const light: Light = night ? 'night' : overcast ? 'overcast' : dusk ? 'dusk' : 'day';
   const haze = wx?.sky === 'fog' ? (night ? '#11151d' : '#b9bfc5') : wx?.sky === 'heavyRain' ? (night ? '#0d1119' : '#98a1aa') : undefined;
   const fogColor = haze ?? HORIZON(light);
@@ -344,13 +347,14 @@ export function Scene3D() {
   const sun = SUN[light];
   const R = Math.min(60, Math.max(22, span * 1.3));
   const tStart = active ? replayStart(active.scenario, active.outcome) : -PRE_IMPACT_T;
-  const obstacles = (simple ? c.obstacles : active?.scenario.obstacles) ?? [];
+  const obstacles = (simple ? c.obstacles : active?.scenario.obstacles) ?? NONE;
+  const shade = useMemo(() => underObstacles(obstacles, (p) => ground(p.x, p.y) + groundHeight(curbs, p)), [obstacles, ground, curbs]);
 
   return (
     <>
       <Canvas
         shadows="percentage"
-        dpr={high ? [1, 2] : 1}
+        dpr={high ? 1 + sharp * (Math.min(2, Math.max(1, window.devicePixelRatio)) - 1) : 1}
         gl={{ antialias: false, powerPreference: 'high-performance' }}
         camera={{ position: [center.x - 0.62 * d, center.y - 0.8 * d, 0.27 * d + 0.4], up: [0, 0, 1], fov: 34, near: 0.08, far: 2000 }}
         data-testid="scene3d"
@@ -359,6 +363,10 @@ export function Scene3D() {
         {!studio && !haze && basemap !== 'osm' && basemap !== 'satellite' && <Horizon light={light} />}
         {!studio && <fog attach="fog" args={[fogColor, fogNear, fogFar]} />}
         {!studio && <SkyLight light={light} dim={wx?.light === 'nightLit' ? 1.6 : 1} />}
+        {/* a graphics card that cannot keep up gets fewer pixels rather than fewer frames */}
+        <PerformanceMonitor bounds={() => [42, 56]} factor={1} step={0.25} flipflops={3} onChange={({ factor }) => setSharp(factor)} onFallback={() => setSharp(0.25)} />
+        <Weathering light={light} storm={wx?.sky === 'heavyRain'} still={studio} />
+        {!studio && <ContactShade list={shade} />}
         {night && <NightLights obstacles={c.obstacles ?? []} focus={focus} lit={wx?.light === 'nightLit'} />}
         <directionalLight
           key={high ? 'h' : 'e'}
@@ -406,7 +414,7 @@ export function Scene3D() {
           {high ? <N8AO aoRadius={0.75} intensity={2.4} distanceFalloff={0.5} halfRes quality="medium" /> : <></>}
           <Bloom luminanceThreshold={1.6} luminanceSmoothing={0.3} intensity={0.45} mipmapBlur radius={0.6} />
           <ToneMapping mode={ToneMappingMode.AGX} />
-          <Grade contrast={0.35} saturation={0.06} />
+          <Grade contrast={0.35} saturation={0.06} tone={studio ? 0 : light === 'overcast' ? 0.5 : 1} />
           <Vignette offset={0.28} darkness={0.42} />
         </EffectComposer>
         <CameraRig home={center} distance={d} />

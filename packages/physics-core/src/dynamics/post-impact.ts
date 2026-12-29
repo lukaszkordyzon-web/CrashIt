@@ -2,7 +2,7 @@ import type { Vec2 } from '../math/vec2';
 import { Rk4 } from '../math/rk4';
 import { solveImpact } from '../impact/kudlich-slibar';
 import { bodyCorners, type VehicleParams } from '../model/vehicle';
-import { kerbWheelDamage, type WheelDamage } from '../damage/wheels';
+import { kerbPinch, kerbWheelDamage, type WheelDamage } from '../damage/wheels';
 import { type Penetration, polygonPenetration } from './contact';
 import { type DentedShape, dentedPenetration } from '../structure/shape';
 import { type WheelConfig, staticNormalLoads, wheelPositions } from '../model/wheel';
@@ -517,11 +517,11 @@ export function simulatePostImpact(
   }
 
   // ---- drivers ----
-  /** Wheels hurt by kerbs: 1 bent, 2 broken. */
+  /** Wheels hurt by kerbs: 1 flat tyre, 2 bent, 3 broken. */
   const hurt = [new Float64Array(4), new Float64Array(4)];
   const driveState = (i: number): DriveState => {
     const o = i * STATE_DIM;
-    return { x: s[o + IX], y: s[o + IY], psi: s[o + IPSI], u: s[o + IU], v: s[o + IV], r: s[o + IR], broken: hurt[i].includes(2) };
+    return { x: s[o + IX], y: s[o + IY], psi: s[o + IPSI], u: s[o + IU], v: s[o + IV], r: s[o + IR], broken: hurt[i].includes(3) };
   };
   const held = [false, false];
   const drive = (time: number): void => {
@@ -676,14 +676,21 @@ export function simulatePostImpact(
   const curbEvents: CurbEvent[] = [];
   const wheelBreaks: WheelBreak[] = [];
   /** The wheel's own damage from the kerb: from now on it scrubs, or is dragged along broken. */
-  const kerbStrike = (time: number, i: number, j: number, point: { x: number; y: number }, speed: number, grip: number, push: number): void => {
-    const d = kerbWheelDamage(speed, grip, push, j < 2);
-    const rank = d.state === 'broken' ? 2 : d.state === 'bent' ? 1 : 0;
+  const kerbStrike = (time: number, i: number, j: number, point: { x: number; y: number }, speed: number, d: WheelDamage): void => {
+    const rank = d.state === 'broken' ? 3 : d.state === 'bent' ? 2 : d.state === 'flat' ? 1 : 0;
     if (rank <= hurt[i][j]) return;
     hurt[i][j] = rank;
     wheelBreaks.push({ t: time, vehicle: i, wheel: j, speed, point, damage: d });
     const c = ctx[i];
-    if (rank === 2) {
+    if (rank === 1) {
+      // without air it rolls heavily and steers and grips worse
+      if (c.mode[j] === MODE_ROLLING) {
+        c.mode[j] = MODE_BRAKED;
+        c.kb[j] = d.drag;
+      }
+      c.cA0[j] *= 0.5;
+      c.muW[j] *= 0.85;
+    } else if (rank === 3) {
       c.mode[j] = MODE_LOCKED;
       c.muW[j] = Math.min(c.muW[j], 0.9 * opts.mu);
     } else {
@@ -767,9 +774,10 @@ export function simulatePostImpact(
                 if (k !== j && groundHeight(curbs, { x: q.x + 0.3 * n.x, y: q.y + 0.3 * n.y }) - prevH[i][k] < 0.08) continue;
                 const into = (vx - w * (q.y - s[o + IY])) * n.x + (vy + w * (q.x - s[o + IX])) * n.y;
                 const lat = -sn * n.x + c * n.y;
-                kerbStrike(time, i, k, q, into * Math.abs(lat), catchShare, -Math.sign(lat));
+                kerbStrike(time, i, k, q, into * Math.abs(lat), kerbWheelDamage(into * Math.abs(lat), catchShare, -Math.sign(lat), k < 2));
               }
             }
+            else if (opts.wheelBreaks !== false && vn > 0) kerbStrike(time, i, j, p1, vn, kerbPinch(vn, dh));
             // the kerb pushes at the ground: roll moment about the CoG
             // lever: from where the kerb face pushes on the tyre sidewall / rim (about half its height) up to the CoG
             rollKick(i, J * n.x, J * n.y, cogHeightOf(vehicles[i]) - 0.5 * Math.min(dh, 0.3));

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { allWheels, defaultVehicle, groundHeight, intersectionCurbs, simulatePostImpact, wheel, type Curb } from '../src';
+import { kerbPinch, kerbWheelDamage, allWheels, defaultVehicle, groundHeight, intersectionCurbs, simulatePostImpact, wheel, type Curb } from '../src';
 
 const A = defaultVehicle('A', { wheelRadius: 0.31 });
 const B = defaultVehicle('B');
@@ -68,6 +68,24 @@ describe('a wheel that slides sideways into a kerb', () => {
     expect(slide(9, 0.05).wheelBreaks).toHaveLength(0);
     expect(slide(9, 0.12, false).wheelBreaks).toHaveLength(0);
     expect(run(10, 0.12).wheelBreaks).toHaveLength(0);
+  });
+});
+
+describe('tyres and rims at a kerb', () => {
+  it('fast over a kerb: every tyre is pinched flat and the rim dented, slowly or over a low one nothing happens', () => {
+    const fast = run(20, 0.15).wheelBreaks;
+    expect(fast.length).toBeGreaterThan(0);
+    expect(fast.every((b) => b.damage.state === 'flat' && b.damage.flat && b.damage.rim! > 0.01)).toBe(true);
+    expect(run(20, 0.04).wheelBreaks).toHaveLength(0);
+    expect(kerbPinch(9, 0.15).state).toBe('ok');
+    expect(kerbPinch(12, 0.15).state).toBe('flat');
+    expect(kerbPinch(12, 0.1).state).toBe('ok');
+  });
+  it('a wheel reached by the crush loses its air and its rim is bent', () => {
+    const w = kerbWheelDamage(5, 1, 1, true);
+    expect(w.state).toBe('bent');
+    expect(w.flat).toBe(true);
+    expect(w.rim).toBeGreaterThan(0.01);
   });
 });
 

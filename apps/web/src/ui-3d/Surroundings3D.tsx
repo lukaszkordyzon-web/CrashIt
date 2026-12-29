@@ -4,7 +4,9 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { type Site, type TileRect, type TileSource, tilesFor } from '../map/geo';
 import type { Surround } from '../simple/surround';
-import { leafMaterial, treeModel } from './tree';
+import { alongWall, ContactShade, type Patch, underPole, underTree } from './ContactShade';
+import { photoMaterial } from './ground';
+import { barkMaterial, leafMaterial, leafShadow, treeModel } from './tree';
 
 type Z = (x: number, y: number) => number;
 /** Distance from the scene to which the photo reaches [m]. */
@@ -23,7 +25,7 @@ export function PhotoGround({ site, src, centre, z, wet, high }: { site: Site; s
         <meshStandardMaterial color="#4a5233" roughness={1} />
       </mesh>
       {far.map((t) => (
-        <PhotoTile key={t.key} t={t} z={z} lift={-0.03} wet={wet} />
+        <PhotoTile key={t.key} t={t} z={z} lift={-0.03} wet={wet} detail={0} />
       ))}
       {near.map((t) => (
         <PhotoTile key={t.key} t={t} z={z} lift={0} wet={wet} />
@@ -32,7 +34,7 @@ export function PhotoGround({ site, src, centre, z, wet, high }: { site: Site; s
   );
 }
 
-export function PhotoTile({ t, z, lift, wet }: { t: TileRect; z: Z; lift: number; wet: boolean }) {
+export function PhotoTile({ t, z, lift, wet, detail = 1 }: { t: TileRect; z: Z; lift: number; wet: boolean; detail?: number }) {
   const { gl, invalidate } = useThree();
   const [map, setMap] = useState<THREE.Texture | null>(null);
   useEffect(() => {
@@ -62,12 +64,10 @@ export function PhotoTile({ t, z, lift, wet }: { t: TileRect; z: Z; lift: number
     return g;
   }, [t, z, lift]);
   useEffect(() => () => geo.dispose(), [geo]);
-  if (!map) return null;
-  return (
-    <mesh geometry={geo} receiveShadow>
-      <meshStandardMaterial key={wet ? 'w' : 'd'} map={map} color={wet ? '#a4a8ad' : '#ffffff'} roughness={wet ? 0.32 : 0.95} envMapIntensity={wet ? 1 : 0.7} />
-    </mesh>
-  );
+  const mat = useMemo(() => map && photoMaterial(map, wet, detail), [map, wet, detail]);
+  useEffect(() => () => mat?.dispose(), [mat]);
+  if (!mat) return null;
+  return <mesh geometry={geo} material={mat} receiveShadow />;
 }
 
 let facade: THREE.MeshStandardMaterial | null = null;
@@ -173,7 +173,6 @@ export function buildingGeometry(s: Surround, off: Vec2, z: Z): { walls: THREE.B
   return { walls: mk(W.p, W.c, W.u), roofs: mk(R.p, R.c) };
 }
 
-const bark = new THREE.MeshStandardMaterial({ color: '#4a3624', roughness: 1 });
 const pole = new THREE.MeshStandardMaterial({ color: '#8b9198', metalness: 0.6, roughness: 0.45 });
 
 /** Buildings, trees and street lamps round the scene. Trees and lamps entered as obstacles of the case are left out here. */
@@ -189,6 +188,18 @@ export function Surroundings3D({ s, off, z, obstacles }: { s: Surround; off: Vec
   const free = (list: Vec2[]) => list.map((p) => ({ x: p.x + off.x, y: p.y + off.y })).filter((p) => !obstacles.some((o) => Math.hypot(o.a.x - p.x, o.a.y - p.y) < 1));
   const trees = useMemo(() => free(s.trees), [s, off, obstacles]); // eslint-disable-line react-hooks/exhaustive-deps
   const lamps = useMemo(() => free(s.lamps), [s, off, obstacles]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shade = useMemo((): Patch[] => {
+    const walls = s.buildings.flatMap((h) =>
+      h.pts.flatMap((p, i) => {
+        const q = h.pts[(i + 1) % h.pts.length];
+        const [a, e] = [{ x: p.x + off.x, y: p.y + off.y }, { x: q.x + off.x, y: q.y + off.y }];
+        const [za, zm, zb] = [z(a.x, a.y), z((a.x + e.x) / 2, (a.y + e.y) / 2), z(e.x, e.y)];
+        // a flat patch would sink into a slope
+        return Math.max(za, zm, zb) - Math.min(za, zm, zb) > 0.25 ? [] : [alongWall(a, e, Math.max(za, zm, zb), 0.02, 1.5, 0.55)];
+      }),
+    );
+    return [...walls, ...trees.flatMap((p) => underTree(p, z(p.x, p.y))), ...lamps.map((p) => underPole(p, z(p.x, p.y)))];
+  }, [s, off, z, trees, lamps]);
   return (
     <>
       <mesh geometry={b.walls} material={facadeMaterial()} castShadow receiveShadow />
@@ -197,6 +208,7 @@ export function Surroundings3D({ s, off, z, obstacles }: { s: Surround; off: Vec
         <Trees key={k} kind={k} at={trees.filter((_, i) => i % 3 === k)} z={z} />
       ))}
       <Poles at={lamps} z={z} />
+      <ContactShade list={shade} />
     </>
   );
 }
@@ -220,8 +232,8 @@ function Trees({ kind, at, z }: { kind: number; at: Vec2[]; z: Z }) {
   if (!at.length) return null;
   return (
     <group key={at.length}>
-      <instancedMesh ref={wood} args={[t.wood, bark, at.length]} castShadow frustumCulled={false} />
-      <instancedMesh ref={leaves} args={[t.leaves, leafMaterial(), at.length]} castShadow receiveShadow frustumCulled={false} />
+      <instancedMesh ref={wood} args={[t.wood, barkMaterial, at.length]} castShadow frustumCulled={false} />
+      <instancedMesh ref={leaves} args={[t.leaves, leafMaterial(), at.length]} customDepthMaterial={leafShadow()} castShadow receiveShadow frustumCulled={false} />
     </group>
   );
 }

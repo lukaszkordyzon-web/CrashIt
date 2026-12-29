@@ -1,6 +1,7 @@
 import type { Vec2 } from '@crashit/physics-core';
 import { useMemo } from 'react';
 import * as THREE from 'three';
+import { windy } from './world';
 
 /** Tufts of grass near the scene, only where the ground is grass (paved areas are rasterised into a mask). */
 export function Grass({ centre, paved, snow, radius = 26 }: { centre: Vec2; paved: THREE.BufferGeometry[]; snow: boolean; radius?: number }) {
@@ -76,7 +77,7 @@ export function Grass({ centre, paved, snow, radius = 26 }: { centre: Vec2; pave
       mats.push(new THREE.Matrix4().compose(new THREE.Vector3(x, y, -0.01), new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), r() * 6.28), new THREE.Vector3(q, q, q * (0.8 + 0.5 * r()))));
       cols.push(new THREE.Color().setHSL(0.2 + 0.07 * r(), 0.26 + 0.18 * r(), snow ? 0.55 : 0.2 + 0.1 * r()));
     }
-    const m = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.9, envMapIntensity: 0.7 }), Math.max(1, mats.length));
+    const m = new THREE.InstancedMesh(geo, windy(new THREE.MeshStandardMaterial({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.9, envMapIntensity: 0.7 }), 'grass'), Math.max(1, mats.length));
     m.count = mats.length;
     mats.forEach((q, i) => (m.setMatrixAt(i, q), m.setColorAt(i, cols[i])));
     m.receiveShadow = true;

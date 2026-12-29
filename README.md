@@ -57,6 +57,12 @@ dwóch brył sztywnych zderzenie jest liczone **w czasie** (krok 0,4 ms) od pier
   odrywają się, gdy nacisk drugiego auta albo szarpnięcie przekroczy typową wytrzymałość mocowania; lecą, ślizgają się i zostają
   na jezdni, nie zmieniając ruchu aut. Ślady (`marks.ts`) zostawia tylko koło, które dotyka ziemi i się ślizga; auto na boku lub dachu
   rysuje ziemię nadwoziem i leży na tym, co z niego zostało (`ui-3d/rest.ts`).
+- **opony i felgi** (`damage/wheels.ts`, `ui-3d/hurtWheel.ts`): opona traci powietrze, gdy sięgnie do niej zgniot, gdy koło uderzy
+  bokiem o krawężnik albo najedzie na niego zbyt szybko (ok. 40 km/h przy 15 cm); felga dostaje wgniecenie w miejscu uderzenia.
+  Koło bez powietrza toczy się ciężej i słabiej trzyma. Progi to typowe wartości, nie dane modelu.
+- **świat** (`ui-3d/world.ts`, `Weathering.tsx`, `ContactShade.tsx`): wiatr, cienie chmur i powietrze są wbudowane w shadery three.js
+  i działają na wszystkich materiałach bez dodatkowych przebiegów; nawierzchnie i zdjęcie lotnicze mają ziarno w prawdziwej skali.
+  Gdy karta graficzna nie nadąża, obraz traci rozdzielczość, a nie płynność.
 
 ### Jazda swobodna
 

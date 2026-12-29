@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { NOISE_GLSL, noiseTexture } from './world';
 
 /**
  * Procedural ground materials with real-world scale: aggregate, joints and blades are drawn at their true size, large
@@ -144,11 +145,26 @@ function normalFrom(height: HTMLCanvasElement, strength: number): THREE.DataText
   return t;
 }
 
+/** Mean brightness as the shader sees it (linear, green). */
+function meanGreen(p: Uint8ClampedArray): number {
+  let sum = 0;
+  let n = 0;
+  for (let k = 1; k < p.length; k += 4 * 37, n++) sum += (p[k] / 255) ** 2.2;
+  return sum / n;
+}
+
+const pictures = new Map<GroundKind, ReturnType<typeof draw>>();
+function drawn(kind: GroundKind) {
+  let d = pictures.get(kind);
+  if (!d) pictures.set(kind, (d = draw(kind)));
+  return d;
+}
+
 const texCache = new Map<GroundKind, { map: THREE.Texture; normal: THREE.Texture }>();
 function textures(kind: GroundKind) {
   let t = texCache.get(kind);
   if (!t) {
-    const d = draw(kind);
+    const d = drawn(kind);
     const map = new THREE.CanvasTexture(d.colour);
     map.wrapS = map.wrapT = THREE.RepeatWrapping;
     map.colorSpace = THREE.SRGBColorSpace;
@@ -158,13 +174,15 @@ function textures(kind: GroundKind) {
   return t;
 }
 
-const NOISE = /* glsl */ `
-varying vec3 vWP;
-float gh(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }
-float gn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
-  return mix(mix(gh(i),gh(i+vec2(1,0)),f.x),mix(gh(i+vec2(0,1)),gh(i+vec2(1,1)),f.x),f.y); }
-float gf(vec2 p){ return .5*gn(p)+.27*gn(p*2.1+7.)+.15*gn(p*4.3+3.)+.08*gn(p*8.7+1.); }
-`;
+const NOISE = `varying vec3 vWP;\n${NOISE_GLSL}`;
+
+/** Asphalt that has seen some winters: a few cracks, and mended patches of darker, finer material. */
+const CRACKS = /* glsl */ `
+        float gC = abs(gf((vWP.xy + .5 * gf2(vWP.yx * 1.9)) * .3 + 5.) - .5);
+        float gCw = .0035 + fwidth(gC);
+        vec2 gM = gf2(vWP.xy * .1 + 31.);
+        diffuseColor.rgb *= 1. - .55 * smoothstep(.52, .6, gM.x) * (1. - smoothstep(.0, gCw, gC)) * min(1., .0056 / gCw);
+        diffuseColor.rgb *= 1. - .16 * smoothstep(.6, .615, gM.y);`;
 
 const matCache = new Map<string, THREE.MeshStandardMaterial>();
 /** Ground material; wet: darker, glossy, with puddles; snow: covered. */
@@ -176,6 +194,7 @@ export function groundMaterial(kind: GroundKind, o: { wet?: boolean; snow?: bool
   const m = new THREE.MeshStandardMaterial({ map: t.map, normalMap: t.normal, roughness: kind === 'marking' ? 0.7 : 0.94, normalScale: new THREE.Vector2(1, 1), envMapIntensity: kind === 'grass' ? 0.8 : 1 });
   const wear = { asphalt: 0.34, grass: 0.55, pavement: 0.22, pavers: 0.25, kerb: 0.25, marking: 0.3 }[kind];
   m.onBeforeCompile = (s) => {
+    s.uniforms.worldNoise = { value: noiseTexture() };
     s.vertexShader = s.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vWP;')
       .replace(
@@ -190,8 +209,12 @@ export function groundMaterial(kind: GroundKind, o: { wet?: boolean; snow?: bool
       .replace(
         '#include <map_fragment>',
         `#include <map_fragment>
-        float gA = gf(vWP.xy * .22), gB = gf(vWP.xy * 1.3 + 40.);
+        vec2 gT = gf2(vWP.xy * .22); float gA = gT.x, gB = gf(vWP.xy * 1.3 + 40.);
         diffuseColor.rgb *= 1. + ${wear.toFixed(2)} * (gA - .5) * 1.6 + ${(wear * 0.5).toFixed(2)} * (gB - .5);
+        // speckle, and patches a shade warmer or cooler
+        diffuseColor.rgb *= 1. + ${{ asphalt: 0.34, grass: 0.3, pavement: 0.22, pavers: 0.22, kerb: 0.22, marking: 0.2 }[kind].toFixed(2)} * grain(vWP.xy);
+        diffuseColor.rgb *= mix(vec3(1.05, 1., .94), vec3(.95, 1., 1.06), smoothstep(.3, .7, gT.y));
+        ${kind === 'asphalt' ? CRACKS : ''}
         ${kind === 'grass' ? 'diffuseColor.rgb = mix(diffuseColor.rgb, diffuseColor.rgb * vec3(1.35, 1.12, .7), smoothstep(.5, .72, gf(vWP.xy * .5 + 9.)));' : ''}
         ${kind === 'marking' ? 'diffuseColor.rgb = mix(diffuseColor.rgb, vec3(.13), .55 * smoothstep(.56, .7, gf(vWP.xy * 5.)));' : ''}
         float gW = 0.;
@@ -203,6 +226,64 @@ export function groundMaterial(kind: GroundKind, o: { wet?: boolean; snow?: bool
   };
   m.customProgramCacheKey = () => key;
   matCache.set(key, m);
+  return m;
+}
+
+/** Size of the detail pattern on the ground [m]. */
+const DETAIL = 2.6;
+let detailTex: THREE.DataTexture | null = null;
+/** Everything the photo lacks in one texture: r, g brightness of asphalt and of grass against their mean, b, a relief. */
+function detailTexture(): THREE.DataTexture {
+  if (detailTex) return detailTex;
+  const [road, lawn] = [drawn('asphalt'), drawn('grass')];
+  const px = (c: HTMLCanvasElement) => c.getContext('2d')!.getImageData(0, 0, N, N).data;
+  const [a, b, h] = [px(road.colour), px(lawn.colour), px(road.height)];
+  const [ma, mb] = [meanGreen(a), meanGreen(b)];
+  const lin = Float32Array.from({ length: 256 }, (_, k) => (k / 255) ** 2.2);
+  const out = new Uint8Array(4 * N * N);
+  for (let y = 0; y < N; y++)
+    for (let x = 0; x < N; x++) {
+      const k = 4 * (y * N + x);
+      const H = (dx: number, dy: number) => h[4 * (((y + dy) & (N - 1)) * N + ((x + dx) & (N - 1)))] / 255;
+      out[k] = Math.min(255, (85 * lin[a[k + 1]]) / ma);
+      out[k + 1] = Math.min(255, (85 * lin[b[k + 1]]) / mb);
+      out[k + 2] = 127.5 + 90 * (H(-1, 0) - H(1, 0));
+      out[k + 3] = 127.5 + 90 * (H(0, -1) - H(0, 1));
+    }
+  const t = new THREE.DataTexture(out, N, N);
+  t.wrapS = t.wrapT = THREE.RepeatWrapping;
+  t.magFilter = THREE.LinearFilter;
+  t.minFilter = THREE.LinearMipmapLinearFilter;
+  t.generateMipmaps = true;
+  t.anisotropy = 4;
+  t.needsUpdate = true;
+  return (detailTex = t);
+}
+
+/**
+ * An aerial photo or map laid on the ground. Up close it is only a blur of colour: the grain of asphalt, or of grass where
+ * the picture is green, is laid over it at its true size. `detail`: 0…1 (0: far tiles, the bare picture).
+ */
+export function photoMaterial(map: THREE.Texture, wet: boolean, detail: number): THREE.MeshStandardMaterial {
+  const m = new THREE.MeshStandardMaterial({ map, color: wet ? '#a4a8ad' : '#ffffff', roughness: wet ? 0.32 : 0.95, envMapIntensity: wet ? 1 : 0.7 });
+  if (!detail) return m;
+  m.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, { worldNoise: { value: noiseTexture() }, detailMap: { value: detailTexture() }, detail: { value: detail } });
+    s.vertexShader = s.vertexShader
+      .replace('#include <common>', '#include <common>\nvarying vec3 vWP;')
+      .replace('#include <uv_vertex>', '#include <uv_vertex>\nvWP = (modelMatrix * vec4(position, 1.)).xyz;');
+    s.fragmentShader = s.fragmentShader
+      .replace('#include <common>', `#include <common>\n${NOISE}\nuniform sampler2D detailMap; uniform float detail;`)
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+        vec4 dT = texture2D(detailMap, vWP.xy / ${DETAIL.toFixed(2)});
+        float rel = mix(1. + .55 * (dT.r * 3. - 1.), 1. + .7 * (dT.g * 3. - 1.), smoothstep(.0, .035, diffuseColor.g - max(diffuseColor.r, diffuseColor.b)));
+        diffuseColor.rgb *= 1. + detail * (clamp(rel, .35, 2.) * (.75 + .5 * gf(vWP.xy * .6)) - 1.);`,
+      )
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\nnormal = normalize(normal + mat3(viewMatrix) * vec3((dT.ba - .5) * 1.4 * detail, 0.));');
+  };
+  m.customProgramCacheKey = () => 'photo-ground';
   return m;
 }
 

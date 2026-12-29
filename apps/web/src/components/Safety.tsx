@@ -22,7 +22,12 @@ const asiClass = (a: number) => (a <= 1 ? 'A' : a <= 1.4 ? 'B' : a <= 1.9 ? 'C' 
 const cm = (m: number) => `${Math.round(m * 100)} cm`;
 const deg = (r: number) => Math.round((Math.abs(r) * 180) / Math.PI);
 
+const tyreText = (w: WheelDamage) => (w.flat ? 'opona przebita' : '') + ((w.rim ?? 0) > 0.008 ? `${w.flat ? ', ' : ''}felga wgnieciona ok. ${cm(w.rim!)}` : '');
 export function wheelText(w: WheelDamage): string {
+  const tyre = tyreText(w);
+  return w.state === 'flat' ? tyre : armText(w) + (tyre && `; ${tyre}`);
+}
+function armText(w: WheelDamage): string {
   if (w.state === 'jammed') return `zablokowane — wciśnięte o ${cm(w.intrusion)} (uszkodzone zawieszenie)`;
   if (w.state === 'broken') return 'wyłamane — urwany wahacz, koło złożyło się pod auto';
   const dir = w.toe > 0 ? 'w lewo' : 'w prawo';

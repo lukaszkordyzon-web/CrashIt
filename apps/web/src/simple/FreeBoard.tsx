@@ -43,6 +43,10 @@ export function FreeBoard() {
   };
   const lost = (freeRun?.result.logs ?? []).flatMap((l, i) => (l && (l.lost || l.skids.length) ? [`P${i + 1}: ${skidWord(l) ?? 'nie utrzymał toru'}.`] : []));
   for (const b of freeRun?.result.outcome.wheelBreaks ?? []) if (b.damage.state === 'broken') lost.push(`P${b.vehicle + 1}: koło wyłamane na krawężniku.`);
+  for (const i of [0, 1]) {
+    const n = new Set((freeRun?.result.outcome.wheelBreaks ?? []).filter((b) => b.vehicle === i && b.damage.flat && b.damage.state !== 'broken').map((b) => b.wheel)).size;
+    if (n) lost.push(`P${i + 1}: ${n > 1 ? `przebite opony (${n})` : 'przebita opona'} na krawężniku.`);
+  }
   const lines = freeRun ? freeSummary(freeRun.result) : [];
   return (
     <>

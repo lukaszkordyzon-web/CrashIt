@@ -271,7 +271,7 @@ function Damaged({ sc, out, i, loads }: { sc: Scenario; out: SimOutcome; i: 0 | 
   const kerbed = (out.wheelBreaks ?? []).filter((b) => b.vehicle === i && !out.wheelBreaks!.some((c) => c.vehicle === i && c.wheel === b.wheel && c.t > b.t));
   const fromKerb = kerbed.map((b) => (
     <p key={`k${b.wheel}`} data-testid="wheel-kerb">
-      Koło {WHEEL_NAME[b.wheel]}: {wheelText(b.damage)}. Uderzyło bokiem o krawężnik przy {Math.round(b.speed * 3.6)} km/h.
+      Koło {WHEEL_NAME[b.wheel]}: {wheelText(b.damage)}. {b.damage.state === 'flat' ? 'Najechało na krawężnik' : 'Uderzyło bokiem o krawężnik'} przy {Math.round(b.speed * 3.6)} km/h.
     </p>
   ));
   if (!dmg || out.status === 'NO_CONTACT')

@@ -4,7 +4,7 @@ import { useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { posesAt } from '../playback';
 import { useApp } from '../store';
-import { leafMaterial, treeModel } from './tree';
+import { barkMaterial, leafMaterial, leafShadow, treeModel } from './tree';
 
 /** Shared materials of the street furniture. */
 const M = {
@@ -13,7 +13,6 @@ const M = {
   dark: new THREE.MeshStandardMaterial({ color: '#2a2d31', metalness: 0.4, roughness: 0.5 }),
   concrete: new THREE.MeshStandardMaterial({ color: '#c4c0b6', roughness: 0.92 }),
   pole: new THREE.MeshStandardMaterial({ color: '#a8a59d', roughness: 0.85 }),
-  bark: new THREE.MeshStandardMaterial({ color: '#4a3624', roughness: 1 }),
   glass: new THREE.MeshPhysicalMaterial({ color: '#cfe6f5', metalness: 0, roughness: 0.05, transmission: 0.6, transparent: true, opacity: 0.35, side: THREE.DoubleSide }),
   lampLit: new THREE.MeshBasicMaterial({ color: new THREE.Color('#fff4dc').multiplyScalar(1.6), toneMapped: false }),
   red: new THREE.MeshBasicMaterial({ color: new THREE.Color('#ff2a1a').multiplyScalar(2.2), toneMapped: false }),
@@ -151,8 +150,8 @@ function Tree({ seed }: { seed: number }) {
   const t = treeModel(Math.floor(r * 97));
   return (
     <group rotation={[0, 0, r * 6.28]} scale={0.9 + 0.35 * r}>
-      <mesh geometry={t.wood} material={M.bark} castShadow receiveShadow />
-      <mesh geometry={t.leaves} material={leafMaterial()} castShadow receiveShadow />
+      <mesh geometry={t.wood} material={barkMaterial} castShadow receiveShadow />
+      <mesh geometry={t.leaves} material={leafMaterial()} customDepthMaterial={leafShadow()} castShadow receiveShadow />
     </group>
   );
 }

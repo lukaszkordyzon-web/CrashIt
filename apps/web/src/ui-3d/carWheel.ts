@@ -10,6 +10,8 @@ export interface WheelGeometry {
   /** Parts fixed to the hub carrier (do not spin). */
   disc: THREE.BufferGeometry;
   caliper: THREE.BufferGeometry;
+  /** Radius of the rim's edge [m]. */
+  rr: number;
 }
 export const TYRE_W = 0.215;
 const cache = new Map<string, WheelGeometry>();
@@ -112,7 +114,7 @@ export function wheelGeometry(r: number, style: number, low = false): WheelGeome
   }
   const caliper = strip(cal);
   caliper.computeVertexNormals();
-  const g = { tyre, rim, back, disc, caliper };
+  const g = { tyre, rim, back, disc, caliper, rr };
   cache.set(key, g);
   return g;
 }

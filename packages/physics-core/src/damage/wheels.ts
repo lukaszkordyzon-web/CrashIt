@@ -10,7 +10,7 @@ import type { ElementCrush } from '../impact/deformable';
  * the car pulls to one side, the tyre scrubs and drags); a crush that drives it back to the hub / breaks the
  * suspension arm jams it (wheel blocked, rim gouging the road).
  */
-export type WheelState = 'ok' | 'bent' | 'jammed' | 'broken';
+export type WheelState = 'ok' | 'flat' | 'bent' | 'jammed' | 'broken';
 
 export interface WheelDamage {
   state: WheelState;
@@ -22,6 +22,10 @@ export interface WheelDamage {
   intrusion: number;
   /** Scrub drag of a bent wheel as a fraction of μN. */
   drag: number;
+  /** The tyre lost its air: cut by torn metal, pinched against the kerb or pulled off the rim. */
+  flat?: boolean;
+  /** How far the edge of the rim is pushed in [m]. */
+  rim?: number;
 }
 
 export interface VehicleDamage {
@@ -77,8 +81,8 @@ export function wheelDamageFrom(v: VehicleParams, probe: CrushProbe): WheelDamag
       worst = r;
       best =
         k.p >= k.jamAt
-          ? { state: 'jammed', toe: k.toeDir * 20 * DEG, camber: -Math.sign(b) * 8 * DEG, intrusion: k.p, drag: 1 }
-          : { state: 'bent', toe: k.toeDir * r * 18 * DEG * Math.min(1, k.frac * 1.5), camber: -Math.sign(b) * r * 6 * DEG, intrusion: k.p, drag: 0.12 + 0.5 * r };
+          ? { state: 'jammed', toe: k.toeDir * 20 * DEG, camber: -Math.sign(b) * 8 * DEG, intrusion: k.p, drag: 1, flat: true, rim: 0.07 }
+          : { state: 'bent', toe: k.toeDir * r * 18 * DEG * Math.min(1, k.frac * 1.5), camber: -Math.sign(b) * r * 6 * DEG, intrusion: k.p, drag: 0.12 + 0.5 * r, flat: k.p > 0.05, rim: 0.05 * r };
     }
     return best;
   });
@@ -112,8 +116,22 @@ export function kerbWheelDamage(speed: number, grip: number, push: number, front
   if (q < KERB_BENDS) return OK;
   const r = Math.min(1, (q - KERB_BENDS) / (KERB_BREAKS - KERB_BENDS));
   const toe = push * (front ? 1 : -1);
-  if (r >= 1) return { state: 'broken', toe: toe * 22 * DEG, camber: push * 62 * DEG, intrusion: 0.2, drag: 1 };
-  return { state: 'bent', toe: toe * (3 + 9 * r) * DEG, camber: push * (4 + 14 * r) * DEG, intrusion: 0.05 * r, drag: 0.1 + 0.4 * r };
+  if (r >= 1) return { state: 'broken', toe: toe * 22 * DEG, camber: push * 62 * DEG, intrusion: 0.2, drag: 1, flat: true, rim: 0.06 };
+  return { state: 'bent', toe: toe * (3 + 9 * r) * DEG, camber: push * (4 + 14 * r) * DEG, intrusion: 0.05 * r, drag: 0.1 + 0.4 * r, flat: r > 0.2, rim: 0.01 + 0.03 * r };
+}
+
+/** Speed square onto a 15 cm kerb from which the tyre is pinched through between the kerb and the rim [m/s]. */
+export const KERB_PINCH = 11;
+/**
+ * Wheel that ran onto a kerb rolling: the tyre is pressed flat against the edge. From about 40 km/h at a 15 cm kerb (faster
+ * at a lower one) it is cut through and goes flat, faster still the rim is dented. Order of magnitude for passenger cars.
+ * @param speed speed of the wheel square to the kerb [m/s], `height` of the kerb face [m]
+ */
+export function kerbPinch(speed: number, height: number): WheelDamage {
+  if (height < 0.05) return OK;
+  const q = speed / (KERB_PINCH * Math.pow(0.15 / height, 0.8));
+  if (q < 1) return OK;
+  return { state: 'flat', toe: 0, camber: 0, intrusion: 0, drag: 0.05, flat: true, rim: Math.min(0.055, 0.012 + 0.09 * (q - 1)) };
 }
 
 /** Wheel configs after the impact: bent wheels steer off and drag, jammed wheels lock. */

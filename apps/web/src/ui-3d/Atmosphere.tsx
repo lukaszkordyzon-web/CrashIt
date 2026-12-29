@@ -7,6 +7,8 @@ import duskExr from '../assets/hdri/dusk.exr?inline';
 import nightExr from '../assets/hdri/night.exr?inline';
 import overcastExr from '../assets/hdri/overcast.exr?inline';
 
+import { CLOUDS } from './world';
+
 export type Light = 'day' | 'overcast' | 'dusk' | 'night';
 
 /** Direction to the sun (x, y, z), z up. */
@@ -17,9 +19,9 @@ export const SUN: Record<Light, THREE.Vector3> = {
   night: new THREE.Vector3(-18, 12, 30).normalize(),
 };
 export const SUNLIGHT: Record<Light, { color: string; power: number; env: number }> = {
-  day: { color: '#fff0dc', power: 2.9, env: 0.62 },
+  day: { color: '#ffe8c8', power: 4, env: 0.62 },
   overcast: { color: '#eef3fa', power: 0.8, env: 0.72 },
-  dusk: { color: '#ffb27c', power: 1.7, env: 0.45 },
+  dusk: { color: '#ffb27c', power: 2.2, env: 0.45 },
   night: { color: '#93a9d8', power: 0.12, env: 0.35 },
 };
 
@@ -113,7 +115,7 @@ const LOOK: Record<Light, { zenith: string; horizon: string; cloudLit: string; c
 };
 export const HORIZON = (l: Light) => LOOK[l].horizon;
 
-/** Sky dome with drifting-free procedural clouds and the sun; follows the camera. */
+/** Sky dome with drifting procedural clouds and the sun; follows the camera. */
 export function SkyDome({ light, fog }: { light: Light; fog?: string }) {
   const ref = useRef<THREE.Mesh>(null);
   const mat = useMemo(() => {
@@ -125,11 +127,11 @@ export function SkyDome({ light, fog }: { light: Light; fog?: string }) {
       fog: false,
       uniforms: {
         zen: { value: c(L.zenith) }, hor: { value: fog ? new THREE.Color(fog) : c(L.horizon) }, lit: { value: c(L.cloudLit) }, drk: { value: c(L.cloudDark) }, cover: { value: L.cover }, sun: { value: SUN[light] },
-        glow: { value: light === 'day' ? 1 : light === 'dusk' ? 0.8 : light === 'overcast' ? 0.12 : 0 }, stars: { value: light === 'night' ? 1 : 0 }, thick: { value: fog ? 1 : 0 },
+        glow: { value: light === 'day' ? 1 : light === 'dusk' ? 0.8 : light === 'overcast' ? 0.12 : 0 }, stars: { value: light === 'night' ? 1 : 0 }, thick: { value: fog ? 1 : 0 }, drift: { value: new THREE.Vector2() },
       },
       vertexShader: 'varying vec3 d; void main(){ d = position; gl_Position = (projectionMatrix * modelViewMatrix * vec4(position, 1.)).xyww; }',
       fragmentShader: /* glsl */ `
-        varying vec3 d; uniform vec3 zen, hor, lit, drk, sun; uniform float cover, glow, stars, thick;
+        varying vec3 d; uniform vec3 zen, hor, lit, drk, sun; uniform float cover, glow, stars, thick; uniform vec2 drift;
         float h(vec2 p){ p = fract(p*vec2(123.34,456.21)); p += dot(p,p+45.32); return fract(p.x*p.y); }
         float n(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y); }
         float fbm(vec2 p){ float a=.5,s=0.; mat2 r=mat2(.8,.6,-.6,.8); for(int i=0;i<6;i++){ s+=a*n(p); p=r*p*2.03+3.1; a*=.5; } return s; }
@@ -137,7 +139,7 @@ export function SkyDome({ light, fog }: { light: Light; fog?: string }) {
           vec3 v = normalize(d); float z = max(v.z, 0.);
           vec3 col = mix(hor, zen, pow(z, .55));
           float mu = max(dot(v, sun), 0.);
-          vec2 p = v.xy / (z + .12) * 1.25;
+          vec2 p = v.xy / (z + .12) * 1.25 - drift;
           float c = fbm(p + 4.);
           float dens = smoothstep(cover, cover + .28, c) * smoothstep(.015, .16, z);
           float sh = fbm(p + sun.xy * .22 + 4.);
@@ -155,7 +157,11 @@ export function SkyDome({ light, fog }: { light: Light; fog?: string }) {
     });
   }, [light, fog]);
   useEffect(() => () => mat.dispose(), [mat]);
-  useFrame(({ camera }) => ref.current?.position.copy(camera.position));
+  useFrame(({ camera }) => {
+    ref.current?.position.copy(camera.position);
+    // the same wind that carries their shadows over the ground
+    mat.uniforms.drift.value.set(CLOUDS[0], CLOUDS[1]).multiplyScalar(0.0028);
+  });
   return (
     <mesh ref={ref} material={mat} renderOrder={-10} frustumCulled={false}>
       <sphereGeometry args={[800, 48, 24]} />

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { windy } from './world';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 /** Deciduous tree: branching trunk and cards with leaf clusters. Three shapes are built once and shared. */
@@ -86,6 +87,10 @@ function build(variant: number): TreeModel {
 }
 
 let leafMat: THREE.MeshStandardMaterial | null = null;
+let leafDepth: THREE.MeshDepthMaterial | null = null;
+/** The same leaves as the sun sees them: their shadow moves with them. */
+export const leafShadow = (): THREE.MeshDepthMaterial => (leafMaterial(), leafDepth!);
+export const barkMaterial = windy(new THREE.MeshStandardMaterial({ color: '#6f5946', roughness: 1 }), 'tree');
 /** Clusters of small leaves on a transparent card. */
 export function leafMaterial(): THREE.MeshStandardMaterial {
   if (leafMat) return leafMat;
@@ -119,5 +124,6 @@ export function leafMaterial(): THREE.MeshStandardMaterial {
   const map = new THREE.CanvasTexture(cv);
   map.colorSpace = THREE.SRGBColorSpace;
   map.anisotropy = 4;
-  return (leafMat = new THREE.MeshStandardMaterial({ map, alphaTest: 0.4, side: THREE.DoubleSide, vertexColors: true, roughness: 0.75 }));
+  leafDepth = windy(new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking, map, alphaTest: 0.4, side: THREE.DoubleSide }), 'tree', 'leaves');
+  return (leafMat = windy(new THREE.MeshStandardMaterial({ map, color: new THREE.Color(1.7, 1.65, 1.4), envMapIntensity: 1.5, alphaTest: 0.4, side: THREE.DoubleSide, vertexColors: true, roughness: 0.75 }), 'tree', 'leaves'));
 }

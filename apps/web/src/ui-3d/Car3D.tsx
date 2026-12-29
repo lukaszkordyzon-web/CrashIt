@@ -1,4 +1,4 @@
-import { cogHeightOf, type Pose, rollCogHeight, type Scenario, type SimOutcome, type VehicleParams, type WheelDamage } from '@crashit/physics-core';
+import { cogHeightOf, cogToFront, type Pose, rollCogHeight, type Scenario, type SimOutcome, type VehicleParams, type WheelDamage } from '@crashit/physics-core';
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
@@ -6,7 +6,9 @@ import { type Paint, VEH_COLORS } from '../colors';
 import { carStress } from '../stress';
 import { type LoosePart, looseParts } from '../loose';
 import { useUi } from '../store-extra';
+import { patchMesh } from './ContactShade';
 import { flight } from './flight';
+import { type HurtWheel, hurtWheel, setMorph } from './hurtWheel';
 import { heightOn, lieDown, outerPoints } from './rest';
 import { ForceArrows } from './ForceArrows';
 import { StressWords } from './StressWords';
@@ -363,6 +365,27 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
     const from = tr.filter((q) => Math.abs((q.s[index][6] ?? 0) - end) > 0.15).at(-1)?.t ?? 0;
     return { points, from, lie: over ? lieDown(points, end) : null, end };
   }, [custom, active, index, cut, parts, body3d, spec.v, hc]);
+  // flat tyres and dented rims, each from the moment of its blow
+  const hurt = useMemo((): Array<(HurtWheel & { t: number }) | null> => {
+    if (custom || spec.staticPose) return [];
+    return body3d.wheels.map((w, j) => {
+      const kerb = breaks.find((b) => b.wheel === j);
+      const crash = spec.wheelDmg?.[j];
+      const all = [kerb && { d: kerb.damage, t: kerb.t }, crash && { d: crash, t: 0.03 }].filter((q) => !!q).filter((q) => q.d.flat || (q.d.rim ?? 0) > 0.008);
+      if (!all.length) return null;
+      const t = Math.min(...all.map((q) => q.t));
+      const d = { flat: all.some((q) => q.d.flat), rim: Math.max(...all.map((q) => q.d.rim ?? 0)), state: kerb?.damage.state === 'broken' ? ('broken' as const) : all[0].d.state };
+      // the blow came from the front (from behind at a rear wheel): that spot of the rim, wherever it was in its turn
+      const s = j % 2 ? -1 : 1;
+      const from = Math.atan2(-0.55, s * (kerb || w.x > 0 ? 1 : -1));
+      return { ...hurtWheel(wg, w.r, d, from + s * (motion?.(t).spin[j] ?? 0)), t };
+    });
+  }, [custom, spec.staticPose, spec.wheelDmg, body3d, breaks, wg, motion]);
+  useEffect(() => () => hurt.forEach((h) => [h?.tyre, h?.rim, h?.back].forEach((m) => m?.geom.dispose())), [hurt]);
+  const air = useRef<{ of: unknown; k: number[][] }>({ of: null, k: [] });
+  // darkness under the car, softer than its shadow from the sun
+  const under = useMemo(() => patchMesh([{ x: cogToFront(spec.v) - spec.v.length / 2, y: 0, z: 0, hx: spec.v.length / 2 - 0.45, hy: spec.v.width / 2 - 0.35, soft: 0.6, dark: 0.7 }]), [spec.v]);
+  useEffect(() => () => void (under.geometry.dispose(), under.dispose()), [under]);
   const flying = useRef<Array<THREE.Group | null>>([]);
 
   useFrame(({ scene, camera }) => {
@@ -399,6 +422,8 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
         const j = WHEEL_KEYS.indexOf(l.part.key);
         if (j >= 0 && !down.some((b) => b.wheel === j)) down.push({ wheel: j, h: 0.17 * broke({ t: l.part.t0 }, st.time) });
       }
+      const soft = hurt.map((h, j) => (h?.sag && Math.abs(phi) < 0.8 && !down.some((b) => b.wheel === j) ? h.sag * Math.max(0, Math.min(1, (st.time - h.t) / 0.35)) : 0));
+      soft.forEach((h, wheel) => h && down.push({ wheel, h }));
       for (const { wheel, h } of down) {
         const w0 = body3d.wheels[wheel];
         sag[0] -= h / 4;
@@ -407,7 +432,7 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
       }
       body.current.position.set(0, 0, hc + att.z + sag[0]);
       body.current.rotation.set(att.roll + sag[1], att.pitch + sag[2], 0, 'YXZ');
-      wheels.current.forEach((w, j) => w && (w.position.z = body3d.wheels[j].r + att.wheelZ[j]));
+      wheels.current.forEach((w, j) => w && (w.position.z = body3d.wheels[j].r + att.wheelZ[j] - (soft[j] ?? 0)));
     }
     const progress = spec.staticPose ? 1 : crushProgress(st.time, spec.outcome);
     const mo = motion?.(st.time);
@@ -442,6 +467,17 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
       w.rotation.set(lean, 0, toe + (j < 2 && mo ? mo.steer : 0));
       const s = spinners.current[j];
       if (s && mo) s.rotation.y = (j % 2 ? -1 : 1) * mo.spin[j];
+    });
+    if (air.current.of !== hurt) air.current = { of: hurt, k: hurt.map(() => [-1, -1]) };
+    hurt.forEach((h, j) => {
+      if (!h) return;
+      const was = air.current.k[j];
+      const clamp = (x: number) => Math.max(0, Math.min(1, x));
+      const out = Math.abs(phi) < 0.8 ? clamp((st.time - h.t) / 0.35) : 0;
+      const dent = clamp((st.time - h.t) / 0.04);
+      if (h.tyre && was[0] !== out) setMorph(h.tyre, out);
+      if (was[1] !== dent) for (const m of [h.rim, h.back]) if (m) setMorph(m, dent);
+      air.current.k[j] = [out, dent];
     });
     // parts that have come off by now
     const gone = (cut?.loose ?? []).map((l) => (st.time >= l.part.t0 ? 1 : 0));
@@ -506,14 +542,15 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
         {l.part.key.startsWith('wheel') && (
           <group rotation={[0, 0, l.part.c[1] < 0 ? Math.PI : 0]}>
             <mesh geometry={wg.tyre} material={M.tyre} castShadow receiveShadow />
-            <mesh geometry={wg.rim} material={M.rim} castShadow receiveShadow />
-            <mesh geometry={wg.back} material={M.rimDark} />
+            <mesh geometry={hurt[WHEEL_KEYS.indexOf(l.part.key)]?.rim?.geom ?? wg.rim} material={M.rim} castShadow receiveShadow />
+            <mesh geometry={hurt[WHEEL_KEYS.indexOf(l.part.key)]?.back?.geom ?? wg.back} material={M.rimDark} />
             <mesh geometry={wg.disc} material={M.disc} />
           </group>
         )}
       </group>
     ))}
     <group ref={group}>
+      {!xray && <primitive object={under} />}
       <group ref={rollG} position={[0, 0, hc]}>
         <group position={[0, 0, -hc]}>
           {/* sprung mass: rotates about the CoG */}
@@ -526,7 +563,7 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
                     key={`${p.mat}${k}`}
                     geometry={p.geom}
                     material={p.mat === 'custom' ? p.material : xray && GHOST.has(p.mat) ? ghostMaterial() : look?.materials[p.mat as MatName] ? look.materials[p.mat as MatName]! : p.mat === 'paint' ? paint : p.mat === 'plate' ? plate : p.mat === 'tailLed' ? tail : M.m[p.mat as keyof typeof M.m]}
-                    castShadow={!CLEAR.has(p.mat) && !(xray && GHOST.has(p.mat))}
+                    castShadow={!CLEAR.has(p.mat) && (xray ? !GHOST.has(p.mat) : !HIDDEN.has(p.mat))}
                     receiveShadow={!CLEAR.has(p.mat)}
                     visible={!(look && SOFT.has(p.mat))}
                     renderOrder={CLEAR.has(p.mat) || (xray && GHOST.has(p.mat)) ? 3 : 0}
@@ -541,10 +578,11 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
               <group key={`w${k}`} ref={(g) => void (wheels.current[k] = g)} position={[w.x, w.y, w.r]}>
                 <group rotation={[0, 0, w.y < 0 ? Math.PI : 0]}>
                   <group ref={(g) => void (spinners.current[k] = g)}>
-                    <mesh geometry={wg.tyre} material={M.tyre} castShadow receiveShadow />
-                    <mesh geometry={wg.rim} material={M.rim} castShadow receiveShadow />
-                    <mesh geometry={wg.back} material={M.rimDark} />
+                    {!hurt[k]?.tyre && <mesh geometry={wg.tyre} material={M.tyre} castShadow receiveShadow />}
+                    <mesh geometry={hurt[k]?.rim?.geom ?? wg.rim} material={M.rim} castShadow receiveShadow />
+                    <mesh geometry={hurt[k]?.back?.geom ?? wg.back} material={M.rimDark} />
                   </group>
+                  {hurt[k]?.tyre && <mesh geometry={hurt[k]!.tyre!.geom} material={M.tyre} castShadow receiveShadow />}
                   <mesh geometry={wg.disc} material={M.disc} />
                   <mesh geometry={wg.caliper} material={M.caliper} />
                 </group>
@@ -562,6 +600,8 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
 /** The skin: torn by heavy damage, transparent in the view of the structure. */
 const SKIN = new Set<Part['mat']>(['paint', 'trim', 'gloss', 'seal', 'seam', 'slat', 'satin', 'chrome', 'lampBase', 'tailBase', 'dark']);
 const GHOST = new Set<Part['mat']>([...SKIN, 'glass', 'privacy']);
+/** Structure under the skin: the skin casts the shadow for it. */
+const HIDDEN = new Set<Part['mat']>(['iron', 'boron', 'crash', 'alloy', 'cooler', 'spring', 'exhaust', 'tank', 'steel']);
 const CLEAR = new Set<Part['mat']>(['glass', 'privacy', 'lens', 'tailLens']);
 
 let room: { gl: THREE.WebGLRenderer; rt: THREE.WebGLRenderTarget } | null = null;
