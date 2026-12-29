@@ -57,6 +57,20 @@ describe('which car is first', () => {
     setLag(c, meetingLag(c)!);
     expect(runFree(c)!.result.contact).toBe(true);
   });
+  it('finds the lag from the real drive when a car slides off its line in a bend', () => {
+    for (const [v1, v2] of [[160, 65], [120, 90], [70, 65]]) {
+      const c = two();
+      c.vehicles[0].path = [{ x: -18, y: -1 }, { x: 4, y: 1.8 }, { x: 8, y: 0.5 }, { x: 60, y: -2 }];
+      c.vehicles[1].path = [{ x: 2, y: -18 }, { x: 3.2, y: -6 }, { x: 4.2, y: 0 }, { x: -11, y: -1 }];
+      c.vehicles[0].drive = { speed: v1, brakeAt: null, brake: 'abs' };
+      c.vehicles[1].drive = { speed: v2, brakeAt: null, brake: 'abs' };
+      setLag(c, -1.7);
+      const lag = meetingLag(c);
+      expect(lag).not.toBeNull();
+      setLag(c, lag!);
+      expect(runFree(c)!.result.contact).toBe(true);
+    }
+  });
   it('finds the lag for other speeds, with braking, and says when there is none', () => {
     const c = two();
     c.vehicles[0].drive = { speed: 90, brakeAt: 10, brake: 'abs' };

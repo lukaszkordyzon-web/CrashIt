@@ -1,5 +1,5 @@
 import { bendSpeeds, pathCurve } from '@crashit/physics-core';
-import { useEffect, useRef } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import { VEH_COLORS } from '../colors';
 import { Icon } from '../components/icons';
 import { Chips, Fold } from '../components/ui';
@@ -95,10 +95,12 @@ function Section({ ask, title, note, children }: { ask: 'weather'; title: string
 
 /** Which car is first: the cars need not reach the starts of their paths at the same moment. */
 function WhoFirst() {
-  const { caseData, updateCase } = useStill();
+  const { caseData, updateCase, freeRun } = useStill();
+  const hit = freeRun?.result.contact;
+  // looked for only when the cars miss each other
+  const meet = useMemo(() => (hit === false ? meetingLag(caseData) : null), [caseData, hit]);
   if (freeMissing(caseData).length) return null;
   const lag = lagOf(caseData);
-  const meet = meetingLag(caseData);
   const max = Math.max(5, Math.ceil(Math.abs(lag)));
   const late = lag > 0 ? 1 : 0;
   // a car that stands at its start cannot come later
@@ -115,8 +117,8 @@ function WhoFirst() {
         <input type="range" min={-max} max={max} step={0.1} value={lag} onChange={(e) => updateCase((c) => setLag(c, Math.round(Number(e.target.value) * 10) / 10))} aria-label="które auto jest wcześniej, w sekundach" data-testid="lag" />
         <span>P1</span>
       </div>
-      <button disabled={meet === null || Math.abs(meet - lag) < 0.05} onClick={() => updateCase((c) => setLag(c, meet!))} data-testid="meet">
-        {meet === null ? 'Te tory się nie spotykają' : Math.abs(meet - lag) < 0.05 ? 'Auta spotykają się na skrzyżowaniu torów' : 'Dobierz czas tak, żeby się zderzyły'}
+      <button disabled={meet === null} onClick={() => updateCase((c) => setLag(c, meet!))} data-testid="meet">
+        {hit ? 'Przy tym czasie auta się zderzają' : hit === false && meet === null ? 'Przy tych torach i prędkościach auta się nie spotkają' : 'Dobierz czas tak, żeby się zderzyły'}
       </button>
     </section>
   );

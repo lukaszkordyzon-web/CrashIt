@@ -15,6 +15,7 @@ export * from './crush/crash3';
 export * from './dynamics/post-impact';
 export * from './pipeline/simulate';
 export * from './dynamics/drive';
+export { polygonPenetration } from './dynamics/contact';
 export * from './pipeline/freerun';
 export * from './pre-impact';
 export * from './presets';

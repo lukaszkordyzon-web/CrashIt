@@ -1,10 +1,12 @@
 import {
   bendSpeeds,
+  bodyCorners,
   type DriverLog,
   type DrivePlan,
   gripAccel,
   minTurnRadius,
   pathCurve,
+  polygonPenetration,
   type VehicleParams,
   type FreeRunResult,
   freeRun,
@@ -52,8 +54,8 @@ export function setLag(c: SimpleCase, lag: number): void {
   c.vehicles.forEach((v, i) => (v.drive = { ...driveOf(v, i), delay: Math.max(0, i ? lag : -lag) }));
 }
 
-/** The lag at which both vehicles are at the crossing of their paths at the same time; null: they do not cross, or one never gets there. */
-export function meetingLag(c: SimpleCase): number | null {
+/** The lag at which both would be at the crossing of the drawn paths at the same time, if they kept to them; null: no such lag. */
+function plannedLag(c: SimpleCase): number | null {
   if (freeMissing(c).length) return null;
   const cs = c.vehicles.map((v) => pathCurve(v.path!));
   let best = { d: Infinity, s: [0, 0] };
@@ -90,6 +92,70 @@ export function meetingLag(c: SimpleCase): number | null {
   return t[0] === null || t[1] === null ? null : Math.round((t[0] - t[1]) * 10) / 10;
 }
 
+/** Longest lag looked at [s]. */
+const LAG_MAX = 15;
+
+/**
+ * The lag at which the vehicles really collide; null: at these speeds and paths none does. Each car is let go alone first:
+ * one that slides off its line or is slowed down in a bend is elsewhere than the drawn path says.
+ */
+export function meetingLag(c: SimpleCase): number | null {
+  if (freeMissing(c).length) return null;
+  const now = lagOf(c);
+  const alone = structuredClone(c);
+  setLag(alone, 0);
+  const { sc, plans } = setUp(alone);
+  const away: Pose = { x: 1e5, y: 1e5, psi: 0 };
+  const runs = [0, 1].map((i) => freeRun(sc, [i ? null : plans[0], i ? plans[1] : null], [away, away], { recordDt: 0.04 }).approach.map((q) => ({ t: q.t, s: q.s[i] })));
+  // where a car is at time t of its own drive; before it, on the way to the start of the path
+  const at = (i: number, t: number) => {
+    const r = runs[i];
+    if (t < 0) {
+      const [x, y, psi, u] = r[0].s;
+      return { x: x + u * t * Math.cos(psi), y: y + u * t * Math.sin(psi), psi, v: u };
+    }
+    const k = Math.min(r.length - 1, Math.round(t / 0.04));
+    const [x, y, psi, u, v] = r[k].s;
+    return { x, y, psi, v: Math.hypot(u, v) };
+  };
+  const corners = sc.vehicles.map(bodyCorners);
+  const reach = corners.map((p) => Math.max(...p.map((q) => Math.hypot(q.x, q.y))));
+  const place = (i: number, q: Pose) => corners[i].map((p) => ({ x: q.x + Math.cos(q.psi) * p.x - Math.sin(q.psi) * p.y, y: q.y + Math.sin(q.psi) * p.x + Math.cos(q.psi) * p.y }));
+  /** First touch at this lag: 2 = both cars still driving (or meant to stand), 1 = one had already stopped, 0 = none. */
+  const touch = (lag: number): 0 | 1 | 2 => {
+    const d = [Math.max(0, -lag), Math.max(0, lag)];
+    const end = Math.max(...runs.map((r, i) => r[r.length - 1].t + d[i]));
+    for (let t = 0; t <= end; t += 0.04) {
+      const q = [at(0, t - d[0]), at(1, t - d[1])];
+      if (Math.hypot(q[0].x - q[1].x, q[0].y - q[1].y) > reach[0] + reach[1]) continue;
+      if (polygonPenetration(place(0, q[0]), place(1, q[1])).depth > 0) return q.every((p, i) => p.v > 1 || driveOf(c.vehicles[i], i).speed < 1) ? 2 : 1;
+    }
+    return 0;
+  };
+  // the run of both cars has the last word: a graze may turn out a miss
+  const hits = (lag: number) => {
+    setLag(alone, lag);
+    return !!runFree(alone)?.result.contact;
+  };
+  const plan = plannedLag(c);
+  if (plan !== null && Math.abs(plan) <= LAG_MAX && touch(plan) === 2 && hits(plan)) return plan;
+  const lags = Array.from({ length: 20 * LAG_MAX + 1 }, (_, k) => Math.round(k - 10 * LAG_MAX) / 10);
+  const how = lags.map(touch);
+  for (const want of [2, 1]) {
+    // stretches of lags with a collision; the middle of one is a square hit, its ends are grazes
+    const mids: number[] = [];
+    for (let k = 0; k < lags.length; k++) {
+      if (how[k] !== want) continue;
+      const from = k;
+      while (how[k + 1] === want) k++;
+      mids.push(lags[(from + k) >> 1]);
+    }
+    const near = plan ?? now;
+    for (const m of mids.sort((a, b) => Math.abs(a - near) - Math.abs(b - near)).slice(0, 4)) if (hits(m)) return m;
+  }
+  return null;
+}
+
 export const driveOf = (v: CaseVehicle, i: number): VehicleDrive => v.drive ?? defaultDrive(i);
 
 /** What is still missing before the vehicles can be let go. */
@@ -114,6 +180,18 @@ export interface FreeRunView {
 /** Let the vehicles go along their drawn paths with the set speeds; the physics decides what happens. */
 export function runFree(c: SimpleCase): FreeRunView | null {
   if (freeMissing(c).length) return null;
+  const { sc, plans, lead, parked } = setUp(c);
+  const result = freeRun(sc, plans, parked, { recordDt: 0.02 });
+  // distances are told from the start of the drawn path
+  result.logs.forEach((l, i) => {
+    if (!l) return;
+    l.lostAt = Math.max(0, l.lostAt - lead[i]);
+    l.maxOffAt = Math.max(0, l.maxOffAt - lead[i]);
+  });
+  return { scenario: sc, outcome: result.outcome, result };
+}
+
+function setUp(c: SimpleCase) {
   const vehicles = c.vehicles.map((v) => caseVehicleParams(v)!) as Scenario['vehicles'];
   const surface = SURFACES[c.surface];
   const sc: Scenario = {
@@ -149,14 +227,7 @@ export function runFree(c: SimpleCase): FreeRunView | null {
     const from = leadIn(v, i);
     return { path: from ? [from, ...v.path!] : v.path!, speed: Math.max(0, d.speed) / 3.6, brakeAt: d.brakeAt === null ? null : d.brakeAt + lead[i], brake: 1, easeBends: !!d.ease, inSkid: d.inSkid, lockBrake: d.brake === 'locked' };
   }) as [DrivePlan | null, DrivePlan | null];
-  const result = freeRun(sc, plans, parked, { recordDt: 0.02 });
-  // distances are told from the start of the drawn path
-  result.logs.forEach((l, i) => {
-    if (!l) return;
-    l.lostAt = Math.max(0, l.lostAt - lead[i]);
-    l.maxOffAt = Math.max(0, l.maxOffAt - lead[i]);
-  });
-  return { scenario: sc, outcome: result.outcome, result };
+  return { sc, plans, lead, parked };
 }
 
 /** Path before the impact in a reconstruction: the drawn points, then on to the impact point marked beyond them. */
