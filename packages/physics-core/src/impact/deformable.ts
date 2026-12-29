@@ -3,7 +3,8 @@ import { type Vec2, toLocal } from '../math/vec2';
 import { wrapToPi } from '../math/angle';
 import type { Face } from '../model/layout';
 import type { VehicleParams } from '../model/vehicle';
-import { buildStructure, type CrushElement, CrushState, type Structure, type StructurePart } from '../structure/body';
+import { buildStructure, type CrushElement, CrushState, loadForce, type Structure, type StructurePart } from '../structure/body';
+import { settle, DentedShape, type Depth } from '../structure/shape';
 import type { ImpactResult, RigidState } from './kudlich-slibar';
 
 /**
@@ -16,6 +17,8 @@ import type { ImpactResult, RigidState } from './kudlich-slibar';
  *    side, so the force, how deep each car is crushed and the elastic spring-back all come from the local laws,
  *  - the column force acts on both bodies at the meeting point of the crush fronts (equal and opposite ⇒ linear
  *    and angular momentum are conserved), plus Coulomb friction μc between the bodies.
+ *  - a part that came in sideways, behind a corner that broke through (it has no column of its own), pushes against the
+ *    walls of the dent: the dent widens under the load of its structure, so the bodies cannot pass through each other.
  * The result has the shape of the impulse model (S, Δv, Δω, PDOF, energy) and in addition the force history,
  * the crush of every element and the absorbed energy of each vehicle.
  */
@@ -197,6 +200,9 @@ function split(a: CrushState, b: CrushState, delta: number, guess: number): numb
   return c;
 }
 
+/** Overlap of the crushed outlines that is still taken as touching [m]. */
+const TOUCH = 0.05;
+
 const DRIVER_SEAT_X = (v: VehicleParams) => v.lf - 1.15;
 
 /** Integrate the contact of two bodies with deformable outlines. Returns null when the outlines never meet. */
@@ -272,6 +278,9 @@ export function simulateDeformable(vehicles: [VehicleParams, VehicleParams], pre
   const pool: Hit[] = [];
   let nHits = 0;
 
+  const spot = { x: 0, y: 0 };
+  const under: Depth = { m: 0, nx: 0, ny: 0, face: -1 };
+  const work = [0, 0];
   let Sx = 0;
   let Sy = 0;
   let Px = 0;
@@ -288,6 +297,11 @@ export function simulateDeformable(vehicles: [VehicleParams, VehicleParams], pre
   let t = 0;
   const door = [0, 0];
 
+  // crushed outlines so far
+  const dents = bodies.map((b, i) => new DentedShape(b.st, vehicles[i])) as [DentedShape, DentedShape];
+  let nWalls = 0;
+  let tick = 0;
+  const walls: Array<{ owner: number; idx: number; g: number; px: number; py: number; qx: number; qy: number; nx: number; ny: number; face: number }> = [];
   const budget: [Float64Array, Float64Array] = [new Float64Array(A.st.elements.length), new Float64Array(B.st.elements.length)];
   let travel = 0;
   const collect = (owner: number) => {
@@ -349,6 +363,12 @@ export function simulateDeformable(vehicles: [VehicleParams, VehicleParams], pre
         const nx = Y.c * wnx + Y.s * wny;
         const ny = -Y.s * wnx + Y.c * wny;
         if (nx * hull[kIn].nx + ny * hull[kIn].ny > -0.34) ent[i] = -2 - kIn;
+      }
+      // (those with a column are looked at every 4th step only: the column itself keeps them out)
+      if (ent[i] < 0 || (tick & 3) === 0) {
+        const h = (walls[nWalls++] ??= { owner, idx: i, g: 0, px: 0, py: 0, qx: 0, qy: 0, nx: 0, ny: 0, face: -1 });
+        h.owner = owner;
+        h.idx = i;
       }
       if (ent[i] < 0) continue;
       const kExit = ent[i];
@@ -420,6 +440,8 @@ export function simulateDeformable(vehicles: [VehicleParams, VehicleParams], pre
     setPose(A);
     setPose(B);
     nHits = 0;
+    nWalls = 0;
+    tick++;
     // bound on how far any element can move relative to the other body in one step
     travel = (Math.hypot(A.vx - B.vx, A.vy - B.vy) + (Math.abs(A.w) + Math.abs(B.w)) * (A.st.radius + B.st.radius + 1)) * dt;
     collect(0);
@@ -498,6 +520,83 @@ export function simulateDeformable(vehicles: [VehicleParams, VehicleParams], pre
       Py += ay * fm * dt;
       Fint += fm * dt;
     }
+    // crushed outlines: what the columns pushed in …
+    for (let q = 0; q < nHits; q++) {
+      const { owner, idx, col } = pool[q];
+      const [X, Y] = [dents[owner], dents[1 - owner]];
+      X.C[idx] = Math.max(X.C[idx], col.own.cm);
+      Y.C[col.partner] = Math.max(Y.C[col.partner], col.other.cm);
+    }
+    // … and what is still in the other body: parts that came in sideways, against the walls of the dent
+    for (let q = 0; q < nWalls; q++) {
+      const h = walls[q];
+      const { owner, idx } = h;
+      const X = bodies[owner];
+      const Y = bodies[1 - owner];
+      const el = X.st.elements[idx];
+      dents[owner].clip(el.x, el.y, spot);
+      const px = X.x + X.c * spot.x - X.s * spot.y;
+      const py = X.y + X.s * spot.x + X.c * spot.y;
+      const [rx, ry] = [px - Y.x, py - Y.y];
+      const [qx, qy] = [Y.c * rx + Y.s * ry, -Y.s * rx + Y.c * ry];
+      const d = dents[1 - owner].depth(qx, qy, under);
+      h.g = d.m - TOUCH;
+      h.px = px;
+      h.py = py;
+      h.qx = qx;
+      h.qy = qy;
+      h.nx = d.nx;
+      h.ny = d.ny;
+      h.face = d.face;
+    }
+    for (let q = 0; q < nWalls; q++) {
+      const { owner, idx, g, px, py, qx, qy, nx, ny, face } = walls[q];
+      if (g <= 0) continue;
+      const X = bodies[owner];
+      const Y = bodies[1 - owner];
+      const el = X.st.elements[idx];
+      const d = { nx, ny, face };
+      const f = d.face >= 0 ? d.face : Math.abs(d.nx) > Math.abs(d.ny) ? (d.nx > 0 ? 0 : 1) : d.ny > 0 ? 2 : 3;
+      const [dx, dy] = [Y.c * d.nx - Y.s * d.ny, Y.s * d.nx + Y.c * d.ny];
+      const vx = X.vx - X.w * (py - X.y) - Y.vx + Y.w * (py - Y.y);
+      const vy = X.vy + X.w * (px - X.x) - Y.vy - Y.w * (px - Y.x);
+      const vn = vx * dx + vy * dy;
+      // both give way if the part faces the wall, otherwise only the wall
+      const facing = (X.c * el.nx - X.s * el.ny) * dx + (X.s * el.nx + X.c * el.ny) * dy < -0.34;
+      if (facing) {
+        dents[owner].C[idx] += g / 2;
+      }
+      const j = dents[1 - owner].push(f, f < 2 ? qy : qx, facing ? g / 2 : g);
+      if (vn >= 0) continue;
+      const law = loadForce(Y.st.elements[j], dents[1 - owner].C[j]);
+      // never more than stops the closing
+      const lx = (px - X.x) * dy - (py - X.y) * dx;
+      const ly = (px - Y.x) * dy - (py - Y.y) * dx;
+      const fn = Math.min(0.5 * law * el.w, -vn / (1 / X.m + 1 / Y.m + (lx * lx) / X.I + (ly * ly) / Y.I) / dt);
+      const [tx, ty] = [vx - vn * dx, vy - vn * dy];
+      const vt = Math.hypot(tx, ty);
+      const ft = vt > 1e-9 ? muC * fn * Math.tanh(vt / 0.1) : 0;
+      friction += ft * vt * dt;
+      const fx = dx * fn - (vt > 1e-9 ? (ft * tx) / vt : 0);
+      const fy = dy * fn - (vt > 1e-9 ? (ft * ty) / vt : 0);
+      X.fx += fx;
+      X.fy += fy;
+      X.mz += (px - X.x) * fy - (py - X.y) * fx;
+      Y.fx -= fx;
+      Y.fy -= fy;
+      Y.mz -= (px - Y.x) * fy - (py - Y.y) * fx;
+      const fm = Math.hypot(fx, fy);
+      Fn += fm;
+      if (load) {
+        load[owner][idx] += fm;
+        load[1 - owner][j] += fm;
+      }
+      work[1 - owner] += -fn * vn * dt * (facing ? 0.5 : 1);
+      if (facing) work[owner] += -fn * vn * dt * 0.5;
+      Px += px * fm * dt;
+      Py += py * fm * dt;
+      Fint += fm * dt;
+    }
     // the impact is over once the force has dropped below 3 % of its peak for 3 ms (light rubbing contact that
     // may follow is left to the post-impact model's secondary contacts)
     peakF = Math.max(peakF, Fn);
@@ -540,12 +639,12 @@ export function simulateDeformable(vehicles: [VehicleParams, VehicleParams], pre
   }
   if (!touched) return null;
   const duration = Math.max(0, t - quiet);
-  if (recordDt > 0) recordPose();
+  if (recordDt > 0 && (!traj.length || traj[traj.length - 1].t < t)) recordPose();
 
   // ---- energies: total loss is exact (kinetic), split by what each structure dissipated
   const ke1 = kinetic(A) + kinetic(B);
   const lost = Math.max(0, ke0 - ke1);
-  const diss = [0, 0];
+  const diss = [work[0], work[1]];
   const crush: [Float64Array, Float64Array] = [new Float64Array(A.st.elements.length), new Float64Array(B.st.elements.length)];
   const dyn: [Float64Array, Float64Array] = [new Float64Array(A.st.elements.length), new Float64Array(B.st.elements.length)];
   for (let owner = 0; owner < 2; owner++) {
@@ -559,14 +658,30 @@ export function simulateDeformable(vehicles: [VehicleParams, VehicleParams], pre
       dyn[1 - owner][c.partner] = Math.max(dyn[1 - owner][c.partner], c.other.cm);
     });
   }
+  // what the walls of the dents gave way, and what a part crushed on its way before it slid on to the next element
+  for (let i = 0; i < 2; i++) {
+    let [perm, peak] = [0, 1e-9];
+    for (let k = 0; k < crush[i].length; k++) (perm += crush[i][k]), (peak += dyn[i][k]);
+    const kept = perm / peak;
+    for (let k = 0; k < crush[i].length; k++) {
+      const C = dents[i].C[k];
+      if (C <= dyn[i][k] + 1e-6) continue;
+      crush[i][k] = Math.max(crush[i][k], kept * C);
+      dyn[i][k] = C;
+    }
+  }
   const dsum = diss[0] + diss[1] || 1;
   const energy: [number, number] = [(lost * diss[0]) / dsum, (lost * diss[1]) / dsum];
-  const profile = [0, 1].map((i) => {
-    const els = bodies[i].st.elements;
-    const c = smoothCrush(els, crush[i]);
-    // a strip torn open along a flank (small overlap) is not a crush deeper than the car can be shortened
-    const limit = (f: Face) => (f === 'front' || f === 'rear' ? 0.45 * vehicles[i].length : 0.7 * vehicles[i].width);
-    return els.map((el: CrushElement, k: number): ElementCrush => ({ x: el.x, y: el.y, nx: el.nx, ny: el.ny, face: el.face, s: el.s, w: el.w, part: el.part, crush: Math.min(c[k], limit(el.face)), dynamic: Math.min(dyn[i][k], limit(el.face)) }));
+  // a strip torn open along a flank (small overlap) is not a crush deeper than the car can be shortened
+  const limits = bodies.map((X, i) => X.st.elements.map((el) => (el.face === 'front' || el.face === 'rear' ? 0.45 * vehicles[i].length : 0.7 * vehicles[i].width)));
+  // the bodies are still in each other's dents: metal held in by the other car does not spring back
+  const left = bodies.map((X, i) => new DentedShape(X.st, vehicles[i], smoothCrush(X.st.elements, crush[i]).map((c, k) => Math.min(c, limits[i][k]))));
+  settle(left[0], A, left[1], B);
+  const profile = bodies.map((X, i) => {
+    return X.st.elements.map((el: CrushElement, k: number): ElementCrush => {
+      const c = left[i].C[k];
+      return { x: el.x, y: el.y, nx: el.nx, ny: el.ny, face: el.face, s: el.s, w: el.w, part: el.part, crush: c, dynamic: Math.max(c, Math.min(dyn[i][k], limits[i][k])) };
+    });
   }) as [ElementCrush[], ElementCrush[]];
 
   const post: [RigidState, RigidState] = bodies.map((b) => ({ x: b.x, y: b.y, psi: b.psi, vx: b.vx, vy: b.vy, omega: b.w })) as [RigidState, RigidState];

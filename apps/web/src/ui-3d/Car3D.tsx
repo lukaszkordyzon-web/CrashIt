@@ -11,7 +11,7 @@ import { carBody, type MatName } from './carBody';
 import { carMaterials, crackMaterial, ghostMaterial, paintMaterial, plateMaterial, reflect } from './carMaterials';
 import { wheelGeometry } from './carWheel';
 import { useCustomModel } from './customModel';
-import { type CrushField, shatter, tornAt, wheelPush } from './deformation';
+import { type CrushField, fieldsOf, shatter, tornAt, wheelPush } from './deformation';
 import { type Crushed, crushAssembly, type PartKind, type SheetMesh } from './sheet';
 import { useView3D } from './viewState';
 
@@ -99,7 +99,7 @@ function deformed({ geom: src, mat, material }: Source, { pos: base, nrm: baseN 
     const tear = m.tear ?? new Float32Array(base.length / 3);
     let any = !!m.tear;
     for (let k = 0; rip && k < tear.length; k++) {
-      const q = tornAt(field, base[3 * k], base[3 * k + 1], base[3 * k + 2], height);
+      const q = Math.max(...fieldsOf(field).map((f) => tornAt(f, base[3 * k], base[3 * k + 1], base[3 * k + 2], height)));
       if (q > 0.2) any = true;
       tear[k] = Math.max(tear[k], q);
     }
@@ -136,6 +136,9 @@ function cracked(p: Part, index: number[]): Part {
   return { mat: 'crack', geom, morph: null };
 }
 
+/** How far the wheel has folded at time t (a tenth of a second from the strike). */
+const broke = (b: { t: number }, t: number) => Math.max(0, Math.min(1, (t - b.t) / 0.1));
+
 /** Rolling angle of the wheels and steering angle of the front wheels along the replay. */
 function wheelMotion(sc: Scenario, o: SimOutcome, i: number, tStart: number) {
   const dt = 1 / 60;
@@ -163,7 +166,7 @@ function wheelMotion(sc: Scenario, o: SimOutcome, i: number, tStart: number) {
     steer[k] = steerAt(sc, o, t, i);
     for (let j = 0; j < 4; j++) {
       const cfg = sc.wheels[i][j];
-      const locked = skidsBefore(sc, o, t, i) || (t > 0 && (cfg.mode === 'locked' || o.damage?.[i].wheels[j].state === 'jammed'));
+      const locked = skidsBefore(sc, o, t, i) || o.wheelBreaks?.some((b) => b.vehicle === i && b.wheel === j && b.t <= t && b.damage.state === 'broken') || (t > 0 && (cfg.mode === 'locked' || o.damage?.[i].wheels[j].state === 'jammed'));
       const along = u - dpsi * at[j][1];
       spin[4 * k + j] = spin[4 * (k - 1) + j] + (locked ? 0 : along / r);
     }
@@ -203,6 +206,11 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
   const body = useRef<THREE.Group>(null);
   // cross-section used by the roll-over physics (same as in the post-impact model)
   const rollGeom = useMemo(() => ({ b: spec.v.track / 2 + 0.08, h: cogHeightOf(spec.v), br: 0.36 * spec.v.width, H: spec.v.height }), [spec.v]);
+  const breaks = useMemo(() => {
+    const all = (spec.staticPose ? null : active?.outcome.wheelBreaks)?.filter((b) => b.vehicle === index) ?? [];
+    // a wheel bent first and broken later: the last one counts
+    return all.filter((b, k) => !all.slice(k + 1).some((c) => c.wheel === b.wheel));
+  }, [spec.staticPose, active, index]);
   const wheels = useRef<Array<THREE.Group | null>>([]);
   const spinners = useRef<Array<THREE.Group | null>>([]);
   const cracks = useRef<THREE.Group>(null);
@@ -230,8 +238,18 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
     }
     const att = still ?? susp?.(st.time);
     if (att && body.current) {
-      body.current.position.set(0, 0, hc + att.z);
-      body.current.rotation.set(att.roll, att.pitch, 0, 'YXZ');
+      // a corner whose wheel is broken off comes down onto it
+      const sag = [0, 0, 0];
+      for (const b of breaks) {
+        if (b.damage.state !== 'broken') continue;
+        const w0 = body3d.wheels[b.wheel];
+        const h = 0.13 * broke(b, st.time);
+        sag[0] -= h / 4;
+        sag[1] -= (Math.sign(w0.y) * h) / (2 * spec.v.track);
+        sag[2] += (Math.sign(w0.x) * h) / (2 * (spec.v.lf + spec.v.lr));
+      }
+      body.current.position.set(0, 0, hc + att.z + sag[0]);
+      body.current.rotation.set(att.roll + sag[1], att.pitch + sag[2], 0, 'YXZ');
       wheels.current.forEach((w, j) => w && (w.position.z = body3d.wheels[j].r + att.wheelZ[j]));
     }
     const progress = spec.staticPose ? 1 : crushProgress(st.time, spec.outcome);
@@ -243,10 +261,28 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
       const d = spec.wheelDmg?.[j];
       // a wheel reached by the crush is driven back with it
       const w0 = body3d.wheels[j];
-      const push = d && spec.field ? wheelPush(spec.field, w0.x, w0.y, w0.r) * progress : 0;
-      w.position.x = w0.x - (spec.field?.outward.x ?? 0) * push;
-      w.position.y = w0.y - (spec.field?.outward.y ?? 0) * push;
-      w.rotation.set(d ? d.camber * progress : 0, 0, (d ? d.toe * progress : 0) + (j < 2 && mo ? mo.steer : 0));
+      w.position.x = w0.x;
+      w.position.y = w0.y;
+      if (d && spec.field)
+        for (const f of fieldsOf(spec.field)) {
+          const push = wheelPush(f, w0.x, w0.y, w0.r) * progress;
+          w.position.x -= f.outward.x * push;
+          w.position.y -= f.outward.y * push;
+        }
+      let lean = d ? d.camber * progress : 0;
+      let toe = d ? d.toe * progress : 0;
+      // bent by a kerb, or broken off its arm and folded under the car
+      for (const b of breaks) {
+        if (b.wheel !== j) continue;
+        const k = broke(b, st.time);
+        lean += b.damage.camber * k;
+        toe += b.damage.toe * k;
+        if (b.damage.state === 'broken') {
+          w.position.y += Math.sign(b.damage.camber) * 0.24 * k;
+          w.position.z += (0.22 - w0.r) * k;
+        }
+      }
+      w.rotation.set(lean, 0, toe + (j < 2 && mo ? mo.steer : 0));
       const s = spinners.current[j];
       if (s && mo) s.rotation.y = (j % 2 ? -1 : 1) * mo.spin[j];
     });

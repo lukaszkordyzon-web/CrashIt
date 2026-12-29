@@ -181,7 +181,21 @@ function Chart({ out, loads, now }: { out: SimOutcome; loads: PartLoad[]; now: n
 
 function Damaged({ sc, out, i, loads }: { sc: Scenario; out: SimOutcome; i: 0 | 1; loads: PartLoad[] }) {
   const dmg = out.damage?.[i];
-  if (!dmg || out.status === 'NO_CONTACT') return <p className="muted small">Auta się nie zderzyły, więc nic nie jest uszkodzone.</p>;
+  const kerbed = (out.wheelBreaks ?? []).filter((b) => b.vehicle === i && !out.wheelBreaks!.some((c) => c.vehicle === i && c.wheel === b.wheel && c.t > b.t));
+  const fromKerb = kerbed.map((b) => (
+    <p key={`k${b.wheel}`} data-testid="wheel-kerb">
+      Koło {WHEEL_NAME[b.wheel]}: {wheelText(b.damage)}. Uderzyło bokiem o krawężnik przy {Math.round(b.speed * 3.6)} km/h.
+    </p>
+  ));
+  if (!dmg || out.status === 'NO_CONTACT')
+    return kerbed.length ? (
+      <div className="forces-damage" data-testid="forces-damage">
+        <b>Uszkodzone elementy P{i + 1}</b>
+        {fromKerb}
+      </div>
+    ) : (
+      <p className="muted small">Auta się nie zderzyły, więc nic nie jest uszkodzone.</p>
+    );
   const parts = dmg.profile ? crushedParts(sc.vehicles[i], dmg.profile) : [];
   const inside = dmg.profile ? reachedInside(sc.vehicles[i], dmg.profile) : [];
   const wheels = dmg.wheels.map((w, j) => ({ w, j })).filter(({ w }) => w.state !== 'ok');
@@ -217,6 +231,7 @@ function Damaged({ sc, out, i, loads }: { sc: Scenario; out: SimOutcome; i: 0 | 
           Koło {WHEEL_NAME[j]}: {wheelText(w)}.
         </p>
       ))}
+      {fromKerb}
       {inside.length > 0 && <p>Zgniot sięgnął: {inside.join(', ')}. To ocena dla typowego układu auta, nie dla tego modelu.</p>}
     </div>
   );

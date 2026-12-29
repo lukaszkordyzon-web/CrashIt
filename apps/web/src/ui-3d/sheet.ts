@@ -1,4 +1,4 @@
-import { type CrushField, crushAtPoint } from './deformation';
+import { type CrushField, crushAtPoint, fieldsOf } from './deformation';
 
 /**
  * Crush of a whole car as an assembly: sheet metal folds and tears but does not stretch, hard parts (engine, lamps,
@@ -137,6 +137,7 @@ export function crushAssembly(field: CrushField, meshes: SheetMesh[], height: nu
   const D = new Float64Array(3 * n);
   const a: [number, number, number] = [0, 0, 0];
   const o = field.outward;
+  const faces = fieldsOf(field);
   const w = new Float32Array(n);
   let any = false;
   const smooth = (t: number) => {
@@ -152,9 +153,12 @@ export function crushAssembly(field: CrushField, meshes: SheetMesh[], height: nu
       D[3 * i + 2] = a[2];
     }
     // the crushed zone stays where the other car left it; its surroundings give way, less and less with the distance
-    const s = Math.abs(-x * o.y + y * o.x - field.sCenter) - field.halfWidth;
-    const d = field.offset - (x * o.x + y * o.y);
-    const far = Math.max((s - 0.15) / 0.75, (d - 1.5 * field.peak - 0.45) / 0.6);
+    let far = Infinity;
+    for (const q of faces) {
+      const s = Math.abs(-x * q.outward.y + y * q.outward.x - q.sCenter) - q.halfWidth;
+      const d = q.offset - (x * q.outward.x + y * q.outward.y);
+      far = Math.min(far, Math.max((s - 0.15) / 0.75, (d - 1.5 * q.peak - 0.45) / 0.6));
+    }
     w[i] = (1 - smooth(far)) / (1 + 25 * Math.hypot(a[0], a[1], a[2]));
   }
   if (!any) return meshes.map(() => null);

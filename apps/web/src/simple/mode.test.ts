@@ -2,7 +2,7 @@ import { posesAt, steerAt } from '../playback';
 import { describe, expect, it } from 'vitest';
 import { emptyCase } from './case';
 import { demoCase } from './demo';
-import { freeMissing, lagOf, leadIn, meetingLag, runFree, setLag } from './freerun';
+import { freeMissing, freeSummary, lagOf, leadIn, meetingLag, runFree, setLag } from './freerun';
 import { pathsWithoutImpact, sampleCars } from './mode';
 
 describe('free run without an impact point', () => {
@@ -76,11 +76,11 @@ describe('which car is first', () => {
 });
 
 describe('driving through bends and past the end of the path', () => {
-  const round = (speed: number, ease = false) => {
+  const round = (speed: number, ease = false, exit = 15) => {
     const c = emptyCase();
     sampleCars(c);
     // a quarter of a small roundabout, r = 14 m; the other car stands aside
-    c.vehicles[0].path = [{ x: -25, y: -14 }, { x: 0, y: -14 }, { x: 9.9, y: -9.9 }, { x: 14, y: 0 }, { x: 14, y: 15 }];
+    c.vehicles[0].path = [{ x: -25, y: -14 }, { x: 0, y: -14 }, { x: 9.9, y: -9.9 }, { x: 14, y: 0 }, { x: 14, y: exit }];
     c.vehicles[0].drive = { speed, brakeAt: null, brake: 'abs', ease };
     c.vehicles[1].path = [{ x: 60, y: 60 }, { x: 60, y: 66 }];
     c.vehicles[1].drive = { speed: 0, brakeAt: null, brake: 'abs' };
@@ -92,11 +92,33 @@ describe('driving through bends and past the end of the path', () => {
     expect(r.logs[0]!.maxOff).toBeLessThan(0.8);
     expect(Math.min(...r.approach.filter((q) => q.t < 4).map((q) => q.s[0][3]))).toBeLessThan(36 / 3.6);
   });
-  it('held at a speed the bend does not allow he slides, runs wide, and does not come back circling', () => {
-    const r = round(80);
+  it('held at a speed the bend does not allow he slides and runs wide, then slows down and gets back onto the line', () => {
+    const r = round(50, false, 80); // the exit is long enough to come back
     expect(r.logs[0]!.lost).toBe(true);
+    expect(r.logs[0]!.returns).toHaveLength(1);
+    const back = r.approach.filter((q) => q.t > r.logs[0]!.returns[0].t + 0.5 && q.s[0][1] < 80);
+    expect(Math.max(0, ...back.map((q) => Math.abs(q.s[0][0] - 14)))).toBeLessThan(1.5); // well inside the lane
     const e = r.approach.at(-1)!.s[0];
     expect(Math.hypot(e[3], e[4])).toBeLessThan(1);
+  });
+  it('after running wide at speed the car returns to the line wherever that is possible, and does not circle', () => {
+    const c = emptyCase();
+    sampleCars(c);
+    c.vehicles[0].path = [{ x: 150, y: 3 }, { x: 80, y: 5.2 }, { x: 34, y: -1.8 }, { x: -22, y: 3 }, { x: -14, y: -43 }, { x: 37.5, y: 18 }];
+    c.vehicles[1].path = [{ x: 400, y: 400 }, { x: 400, y: 406 }];
+    c.vehicles[1].drive = { speed: 0, brakeAt: null, brake: 'abs' };
+    for (const inSkid of ['lift', 'brake', 'gas'] as const) {
+      c.vehicles[0].drive = { speed: 80, brakeAt: null, brake: 'abs', inSkid };
+      const r = runFree(c)!.result;
+      const l = r.logs[0]!;
+      expect(l.maxOff).toBeGreaterThan(5);
+      expect(l.returns.length).toBeGreaterThan(0);
+      const e = r.approach.at(-1)!.s[0];
+      // past the end of its line, on its extension, stopped
+      expect(l.s).toBeGreaterThan(300);
+      expect(Math.hypot(e[3], e[4])).toBeLessThan(1);
+      expect(freeSummary(r).join(' ')).toContain('Wrócił na tor');
+    }
   });
   it('past the end of the path the car goes straight on and stops', () => {
     const r = round(30, true);

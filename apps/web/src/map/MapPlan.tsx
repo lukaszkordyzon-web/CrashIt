@@ -661,7 +661,7 @@ export function MapPlan() {
             </marker>
           ))}
         </defs>
-        <BaseLayer basemap={simple ? caseData.basemap : 'none'} src={base.src} site={caseData.site} tx={tx} size={size} sketch={sketch} />
+        <BaseLayer basemap={simple ? caseData.basemap : 'none'} src={base.src} site={caseData.site} tx={tx} size={size} sketch={sketch} roads={simple && !!caseData.roads?.length} />
         {simple && (!!caseData.roads?.length || roadDraw) && (
           <RoadLayer
             roads={caseData.roads ?? []}
@@ -669,7 +669,7 @@ export function MapPlan() {
             selected={ask === 'roads' ? selRoad : null}
             tx={tx}
             sketch={sketch}
-            photo={caseData.basemap === 'ortho'}
+            photo={caseData.basemap === 'ortho' || caseData.basemap === 'satellite'}
             draft={roadDraw && roadDraw.pts.length && hover ? makeRoad(roadDraw.kind, [...roadDraw.pts, hover], { width: roadDraw.width, kerb: roadDraw.kerb, radius: roadDraw.radius }) : null}
           />
         )}
@@ -1039,6 +1039,18 @@ export function MapPlan() {
                   );
                 }),
               )}
+            {simple &&
+              (out.wheelBreaks ?? [])
+                .filter((b) => b.damage.state === 'broken' && b.t <= t)
+                .map((b) => (
+                  <g key={`wb${b.vehicle}${b.wheel}`} transform={`translate(${sx(b.point.x)},${sy(b.point.y)})`} pointerEvents="none" data-testid="wheel-broken">
+                    <circle r={4} fill="#17181a" stroke={VEH_COLORS[b.vehicle]} strokeWidth={2} />
+                    <rect x={9} y={-11} width={108} height={22} rx={7} fill="#fff" stroke={VEH_COLORS[b.vehicle]} strokeWidth={1.5} />
+                    <text x={16} y={4} fontSize={12.5} fontWeight={600} fill="#17181a">
+                      koło wyłamane
+                    </text>
+                  </g>
+                ))}
             {app.freeRun?.result.contact !== false && (
               <circle cx={sx(out.contactPoint.x)} cy={sy(out.contactPoint.y)} r={5} fill="#ffd54a" stroke="#000">
                 <title>Obliczony punkt zderzenia</title>

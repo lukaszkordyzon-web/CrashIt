@@ -99,7 +99,10 @@ function make() {
     interior: P({ color: '#2c2e31', roughness: 0.85, side: DS }),
     seat: P({ color: '#303236', roughness: 0.95, sheen: 0.4, sheenColor: new THREE.Color('#5a5c60'), sheenRoughness: 0.6 }),
     // under the skin
-    steel: P({ color: '#8b9094', metalness: 0.35, roughness: 0.55, side: DS }),
+    steel: P({ color: '#9aa1a7', metalness: 0.65, roughness: 0.42, side: DS }),
+    boron: P({ color: '#5d6873', metalness: 0.75, roughness: 0.36, side: DS }),
+    crash: P({ color: '#c3c8cc', metalness: 0.9, roughness: 0.3, side: DS }),
+    door: P({ color: '#a3a9ae', metalness: 0.6, roughness: 0.45, side: DS }),
     alloy: P({ color: '#aeb2b5', metalness: 0.75, roughness: 0.45, side: DS }),
     iron: P({ color: '#33363a', metalness: 0.5, roughness: 0.55, side: DS }),
     cooler: P({ color: '#3f4347', metalness: 0.6, roughness: 0.6, side: DS }),

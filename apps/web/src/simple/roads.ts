@@ -823,6 +823,14 @@ function buildGeometry(roads: readonly Road[], radii: Readonly<Record<string, nu
 
   const linked = new Set(links.flatMap((l) => [l.ia, l.ib]));
   const edges: KerbLine[] = [...runs.filter((r, i) => r.pts.length > 1 && polyLenOf(r.pts) > (usedBy[i] || linked.has(i) || (!r.clipStart && !r.clipEnd) ? 0.05 : 3)).map((r) => ({ pts: simplify(r.pts), height: r.height, depth: r.depth, kerb: r.kerb, noWalk: r.noWalk })), ...arcs];
+  // hairline gaps where three edges nearly meet (steps of the cutting): joined
+  const starts = edges.filter((e) => !edges.some((o) => o !== e && len(sub(o.pts[o.pts.length - 1], e.pts[0])) < 0.02));
+  for (const e of [...edges]) {
+    const E = e.pts[e.pts.length - 1];
+    if (edges.some((o) => o !== e && len(sub(o.pts[0], E)) < 0.02)) continue;
+    const near = starts.filter((o) => o !== e && len(sub(o.pts[0], E)) < 1).sort((x, y) => len(sub(x.pts[0], E)) - len(sub(y.pts[0], E)))[0];
+    if (near) edges.push({ pts: [E, near.pts[0]], height: Math.min(e.height, near.height), depth: Math.min(e.depth, near.depth), kerb: e.kerb && near.kerb, noWalk: e.noWalk || near.noWalk });
+  }
   for (const isl of islands) edges.push({ pts: [...isl.pts, isl.pts[0]], height: isl.height, depth: 50, kerb: isl.height > 0, island: true });
 
   const walks = walksOf(edges, all.map((o) => o.s));

@@ -11,7 +11,7 @@ export interface ViewTx {
 }
 
 /** Map background: slippy-map tiles, a schematic intersection, or a metric grid. */
-export function BaseLayer({ basemap, src, site, tx, size, sketch = false }: { basemap: Basemap; src: TileSource | null; site: Site; tx: ViewTx; size: { w: number; h: number }; sketch?: boolean }) {
+export function BaseLayer({ basemap, src, site, tx, size, sketch = false, roads = false }: { /** The case has its own roads: no schematic crossing under them. */ roads?: boolean; basemap: Basemap; src: TileSource | null; site: Site; tx: ViewTx; size: { w: number; h: number }; sketch?: boolean }) {
   if (sketch)
     // plan sytuacyjny: paper with a light metric grid; a map underneath only as a faint reference
     return (
@@ -22,7 +22,7 @@ export function BaseLayer({ basemap, src, site, tx, size, sketch = false }: { ba
             <TileLayer src={src} site={site} tx={tx} />
           </g>
         )}
-        {basemap === 'schema' && <SchemaLayer tx={tx} size={size} sketch />}
+        {basemap === 'schema' && !roads && <SchemaLayer tx={tx} size={size} sketch />}
       </g>
     );
   if (src)
@@ -33,7 +33,7 @@ export function BaseLayer({ basemap, src, site, tx, size, sketch = false }: { ba
         <TileLayer src={src} site={site} tx={tx} />
       </g>
     );
-  if (basemap === 'schema') return <SchemaLayer tx={tx} size={size} />;
+  if (basemap === 'schema' && !roads) return <SchemaLayer tx={tx} size={size} />;
   return <GridLayer tx={tx} size={size} />;
 }
 

@@ -24,6 +24,7 @@ const deg = (r: number) => Math.round((Math.abs(r) * 180) / Math.PI);
 
 export function wheelText(w: WheelDamage): string {
   if (w.state === 'jammed') return `zablokowane — wciśnięte o ${cm(w.intrusion)} (uszkodzone zawieszenie)`;
+  if (w.state === 'broken') return 'wyłamane — urwany wahacz, koło złożyło się pod auto';
   const dir = w.toe > 0 ? 'w lewo' : 'w prawo';
   return `wygięte — skręcone o ok. ${deg(w.toe)}° ${dir}, trze i hamuje`;
 }

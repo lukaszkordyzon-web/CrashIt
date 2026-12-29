@@ -5,8 +5,9 @@ import { EXRLoader } from 'three/examples/jsm/loaders/EXRLoader.js';
 import { PAINTS } from '../colors';
 import { carBody } from '../ui-3d/carBody';
 import { carGroup } from '../ui-3d/carGroup';
-import { paintMaterial, plateMaterial } from '../ui-3d/carMaterials';
+import { ghostMaterial, paintMaterial, plateMaterial } from '../ui-3d/carMaterials';
 
+const SKIN = new Set(['liner', 'paint', 'trim', 'gloss', 'seal', 'seam', 'slat', 'satin', 'chrome', 'lampBase', 'tailBase', 'dark', 'glass', 'privacy', 'lens', 'tailLens', 'drl', 'tailLed', 'beam', 'projector', 'indicator', 'mirror', 'plate']);
 const q = new URLSearchParams(location.search);
 const num = (k: string, d: number) => Number(q.get(k) ?? d);
 const renderer = new THREE.WebGLRenderer({ antialias: true });
@@ -44,6 +45,16 @@ ids.forEach((id, n) => {
   const b = carBody(v);
   info.push(`${id}: ${b.triangles} tri, ${(performance.now() - t).toFixed(0)} ms`);
   const car = carGroup(v, paintMaterial(PAINTS[(num('p', 5) + n) % PAINTS.length]), plateMaterial(n));
+  // &x=1: the structure alone, &x=2: under the transparent skin
+  const x = num('x', 0);
+  if (x)
+    car.traverse((o) => {
+      const m = o as THREE.Mesh;
+      const name = m.isMesh ? m.userData.mat : undefined;
+      if (name === undefined || !SKIN.has(name)) return;
+      if (x === 1 || name === 'liner') m.visible = false;
+      else (m.material = ghostMaterial()), (m.castShadow = false), (m.renderOrder = 3);
+    });
   car.position.y = y;
   y -= v.width + 1.1;
   scene.add(car);

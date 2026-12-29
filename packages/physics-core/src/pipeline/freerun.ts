@@ -3,6 +3,7 @@ import { bendSpeeds, type DriverLog, type DrivePlan, type PathCurve, pathDriver 
 import { type DriveState, simulatePostImpact, type TrajectorySample } from '../dynamics/post-impact';
 import type { ParamValues, Pose, Scenario } from '../model/scenario';
 import { bodyCorners } from '../model/vehicle';
+import { applyWheelDamage } from '../damage/wheels';
 import { allWheels } from '../model/wheel';
 import type { RigidState } from '../impact/kudlich-slibar';
 import { type SimOutcome, simulate } from './simulate';
@@ -67,9 +68,7 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
     return [a.x, a.y, Math.atan2(b.y - a.y, b.x - a.x), d.v0, 0, 0];
   }) as [number[], number[]];
   // long enough to drive the longer path and some more
-  const tMax =
-    opts.tMax ??
-    Math.min(
+  const tDrive = Math.min(
       40,
       8 +
         Math.max(
@@ -77,19 +76,22 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
           ...drivers.map((d, i) => (d && plans[i]!.speed > 0.3 ? drivingTime(d.curve, plans[i]!, mu) : 0)),
         ),
     );
+  // a car that skidded off and is getting back to its line needs longer
+  const tMax = opts.tMax ?? tDrive + 25;
+  const back = (i: number) => !!drivers[i] && (drivers[i]!.log.returning || drivers[i]!.log.returns.length > 0);
   let minGap = Infinity;
   let met = false;
   const stopWhen = (_t: number, st: [DriveState, DriveState]) => {
     const dc = Math.hypot(st[0].x - st[1].x, st[0].y - st[1].y);
     const reach = (sc.vehicles[0].length + sc.vehicles[1].length) / 2 + 0.5;
     // both past the end of their lines and standing: nothing more happens
-    if (_t > 1 && st.every((q, i) => Math.hypot(q.u, q.v) < 0.4 && (!drivers[i] || plans[i]!.speed < 0.3 || drivers[i]!.log.s >= drivers[i]!.curve.length - 0.6 || drivers[i]!.log.lost))) {
+    if (_t > 1 && st.every((q, i) => Math.hypot(q.u, q.v) < 0.4 && (!drivers[i] || plans[i]!.speed < 0.3 || drivers[i]!.log.s >= drivers[i]!.curve.length - 0.6 || drivers[i]!.log.halted))) {
       minGap = Math.min(minGap, Math.max(0, dc - reach));
       return true;
     }
     if (dc > reach + 1) {
       minGap = Math.min(minGap, dc - reach);
-      return false;
+      return opts.tMax === undefined && _t > tDrive && !back(0) && !back(1);
     }
     const pen = polygonPenetration(outline(sc, 0, st[0]), outline(sc, 1, st[1]));
     minGap = Math.min(minGap, Math.max(0, -pen.depth));
@@ -131,6 +133,7 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
   const logs = drivers.map((d) => d?.log ?? null) as [DriverLog | null, DriverLog | null];
   const fin = run.final;
   const speeds = [0, 1].map((i) => Math.hypot(fin[i][3], fin[i][4])) as [number, number];
+  const kerbed = run.wheelBreaks.map((b) => ({ ...b, t: b.t - tEnd }));
   const pre = approach.map((q) => ({ t: q.t - tEnd, s: q.s, w: q.w }));
   const rigid = (i: number): RigidState => {
     const c = Math.cos(fin[i][2]);
@@ -179,6 +182,7 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
       ees: [0, 0],
       damage: null,
       pre,
+      wheelBreaks: kerbed,
     };
     return { approach, contact: false, tContact: tEnd, outcome: none, logs, minGap: Number.isFinite(minGap) ? minGap : 0, speeds };
   }
@@ -217,13 +221,18 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
     const p = plans[i];
     const d = drivers[i];
     const braking = !!p && p.brakeAt !== null && p.brakeAt !== undefined && (d?.log.s ?? 0) >= p.brakeAt;
-    return ws.map((w, j) => ({
+    const hurt = applyWheelDamage(
+      ws,
+      ws.map((_, j) => kerbed.filter((b) => b.vehicle === i && b.wheel === j).at(-1)?.damage ?? { state: 'ok' as const, toe: 0, camber: 0, intrusion: 0, drag: 0 }),
+    );
+    return hurt.map((w, j) => ({
       ...w,
-      ...(braking ? (p!.lockBrake ? { mode: 'locked' as const, brakeFactor: 1 } : { mode: 'braked' as const, brakeFactor: Math.min(0.93, p!.brake ?? 1) }) : {}),
-      steer: j < 2 && d ? d.log.steer : w.steer,
+      ...(braking && w.mode !== 'locked' ? (p!.lockBrake ? { mode: 'locked' as const, brakeFactor: 1 } : { mode: 'braked' as const, brakeFactor: Math.min(0.93, p!.brake ?? 1) }) : {}),
+      steer: j < 2 && d ? d.log.steer + w.steer - ws[j].steer : w.steer,
     }));
   }) as Scenario['wheels'];
   const sc2: Scenario = { ...sc, wheels: wheels2, layout: undefined, poi, contact: { point: pen.point, angle: Math.atan2(pen.n.x, -pen.n.y) }, unknowns: [] };
-  const outcome: SimOutcome = { ...simulate(sc2, pv, { recordDt: opts.recordDt ?? 0.04 }), pre };
+  const hit = simulate(sc2, pv, { recordDt: opts.recordDt ?? 0.04 });
+  const outcome: SimOutcome = { ...hit, pre, wheelBreaks: [...kerbed, ...(hit.wheelBreaks ?? [])] };
   return { approach, contact: true, tContact: tEnd, outcome, logs, minGap: 0, speeds };
 }

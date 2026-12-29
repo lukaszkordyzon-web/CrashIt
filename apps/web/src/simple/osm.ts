@@ -428,7 +428,7 @@ function toRoads(ways: OsmWay[], site: Site, centre: Vec2, radius: number, kerbM
     const R = Math.round((rc + ring / 2) * 2) / 2;
     const ARM_LEN = 14;
     // arms: the other ways that touch the ring, cut where they leave the arm zone
-    const found: Array<{ ang: number; w: number; line: Line }> = [];
+    const found: Array<{ ang: number; w: number; line: Line; skew: number; at: Vec2; rest: Vec2[] }> = [];
     for (const l of merged) {
       if (consumed.has(l) && !trimmed.has(l)) continue;
       const iS = ringKeys.has(l.keys[0]);
@@ -441,9 +441,11 @@ function toRoads(ways: OsmWay[], site: Site, centre: Vec2, radius: number, kerbM
         continue;
       }
       const ang = (Math.atan2(cut.at.y - c.y, cut.at.x - c.x) * 180) / Math.PI;
-      found.push({ ang, w: l.w, line: l });
+      // how far the way turns away from the radius: an arm of the template would not meet it
+      const on = cut.rest[1] ?? cut.at;
+      const skew = Math.abs((((Math.atan2(on.y - from[0].y, on.x - from[0].x) * 180) / Math.PI - ang + 540) % 360) - 180);
       // the rest of the way continues from the end of the arm (in its own direction of travel)
-      trimmed.set(l, iS ? cut.rest : [...cut.rest].reverse());
+      found.push({ ang, w: l.w, line: l, skew, at: cut.at, rest: iS ? cut.rest : [...cut.rest].reverse() });
     }
     // one arm per direction: a dual carriageway (two one-way ways) becomes one arm with a splitter island
     found.sort((a, b) => a.ang - b.ang);
@@ -453,14 +455,20 @@ function toRoads(ways: OsmWay[], site: Site, centre: Vec2, radius: number, kerbM
     found.forEach((f, i) => {
       if (used.has(i)) return;
       used.add(i);
-      const pair = found.findIndex((o, j) => !used.has(j) && Math.abs(((o.ang - f.ang + 540) % 360) - 180) < 25);
+      const pair = found.findIndex((o, j) => !used.has(j) && Math.abs(((o.ang - f.ang + 540) % 360) - 180) < 25 && dist(o.at, f.at) < (o.w + f.w) / 2 + 4);
       const base = def.arms![0];
       if (pair >= 0) {
         used.add(pair);
         const o = found[pair];
+        trimmed.set(f.line, f.rest);
+        trimmed.set(o.line, o.rest);
         const d = ((o.ang - f.ang + 540) % 360) - 180;
         arms.push({ ...base, angle: Math.round(f.ang + d / 2), width: Math.max(8, f.w + o.w + 1.5), length: ARM_LEN, splitter: true });
-      } else arms.push({ ...base, angle: Math.round(f.ang), width: Math.max(f.w, oneway(f.line.tags) ? 4.5 : f.w), length: ARM_LEN, splitter: f.w >= 8 });
+      } else if (!oneway(f.line.tags) && f.w >= 8 && f.skew < 8) {
+        trimmed.set(f.line, f.rest);
+        arms.push({ ...base, angle: Math.round(f.ang), width: f.w, length: ARM_LEN, splitter: true });
+      }
+      // any other street runs its own way right up to the ring
     });
     const opts: RoadOpts = { ...def, kerb: kerbOf(t) || (town ? 0.12 : 0), ring, radius: R, arms, width: arms[0]?.width ?? def.width };
     const road = makeRoad('roundabout', [c, { x: c.x + 10, y: c.y }], opts);

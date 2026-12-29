@@ -12,10 +12,15 @@ export function carGroup(v: VehicleParams, paint: THREE.Material, plate: THREE.M
   const g = new THREE.Group();
   for (const p of b.parts) {
     const mesh = new THREE.Mesh(p.geom, p.mat === 'paint' ? paint : p.mat === 'plate' ? plate : M.m[p.mat]);
+    mesh.userData.mat = p.mat;
     mesh.castShadow = !['glass', 'lens', 'tailLens'].includes(p.mat);
     mesh.receiveShadow = true;
     g.add(mesh);
-    if (p.mat === 'paint') g.add(new THREE.Mesh(p.geom, M.liner));
+    if (p.mat === 'paint') {
+      const liner = new THREE.Mesh(p.geom, M.liner);
+      liner.userData.mat = 'liner';
+      g.add(liner);
+    }
   }
   for (const w of b.wheels) {
     const wg = wheelGeometry(w.r, b.wheelStyle, b.lowProfile);

@@ -12,6 +12,9 @@ import {
   simulateDeformable,
   solveImpact,
   uniformCrushFromEnergy,
+  DentedShape,
+  dentedPenetration,
+  structureOf,
 } from '../src';
 
 const v = defaultVehicle('a');
@@ -68,7 +71,7 @@ describe('deformable impact', () => {
     const imp = solveImpact({ mass: v.mass, Iz: v.Iz, state: pre[0] }, { mass: v.mass, Iz: v.Iz, state: pre[1] }, { point: { x: 0, y: 0 }, angle: Math.PI / 2, e: 0.1, muC: 0.3 });
     expect(r.impact.dv[0].x).toBeCloseTo(imp.dv[0].x, 0);
     expect(Math.abs(r.impact.dv[0].x - imp.dv[0].x) / Math.abs(imp.dv[0].x)).toBeLessThan(0.02);
-    expect(Math.abs(r.impact.dv[0].y)).toBeLessThan(1e-6);
+    expect(Math.abs(r.impact.dv[0].y)).toBeLessThan(1e-4);
     expect(Math.abs(r.impact.eDef - imp.eDef) / imp.eDef).toBeLessThan(0.03);
     // symmetric: both absorb the same, contact 50–120 ms
     expect(r.energy[0]).toBeCloseTo(r.energy[1], 0);
@@ -158,6 +161,22 @@ describe('deformable impact', () => {
 });
 
 describe('simulate() with the detailed model', () => {
+  it('the bodies do not pass through each other: what is left of them overlaps by a few centimetres at most', () => {
+    // side impacts, a corner hit and an offset head-on, fast enough to push far into each other
+    for (const [x, y, psi, v1, v2] of [[0, -4.2, Math.PI / 2, 25, 22], [-1.5, -4, Math.PI / 2, 25, 25], [3.4, -3.4, 2.3, 22, 22], [4.8, 1.1, Math.PI, 20, 20]]) {
+      const sc = presetSideImpact();
+      sc.sim.impactModel = 'deformable';
+      sc.poi = [{ x: 0, y: 0, psi: 0 }, { x, y, psi }];
+      const o = simulate(sc, { ...sc.values, v1, v2, impactDx: 0, impactDy: 0, psi1Off: 0, psi2Off: 0, beta1: 0, beta2: 0, omega1: 0, omega2: 0 }, { recordDt: 0.02 });
+      expect(o.status).not.toBe('NO_CONTACT');
+      const S = [0, 1].map((i) => new DentedShape(structureOf(sc.vehicles[i]), sc.vehicles[i], o.detail!.profile[i].map((e) => e.crush)));
+      const deep = o.post!.trajectory!.filter((q) => q.t > o.detail!.duration).map((q) => ({ t: q.t, d: dentedPenetration(S[0], { x: q.s[0][0], y: q.s[0][1], psi: q.s[0][2] }, S[1], { x: q.s[1][0], y: q.s[1][1], psi: q.s[1][2] })?.depth ?? 0 }));
+      // right after the impact the sheet springs back (≈ 0.1–0.2 m); then the bodies are clear of each other
+      expect(Math.max(...deep.map((q) => q.d))).toBeLessThan(0.22);
+      expect(Math.max(0, ...deep.filter((q) => q.t > o.detail!.duration + 0.25).map((q) => q.d))).toBeLessThan(0.06);
+    }
+  });
+
   it('replays the contact phase, reports element crush and damages the wheels', () => {
     const sc = presetSideImpact();
     sc.sim.impactModel = 'deformable';

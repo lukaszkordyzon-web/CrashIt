@@ -49,6 +49,31 @@ describe('OpenStreetMap import', () => {
     expect(g.corners.every((c) => Math.abs(c.R - 6) < 0.01)).toBe(true);
   });
 
+  it('streets that leave a roundabout at an angle or side by side join its ring without a stub or a gap', () => {
+    const on = (a: number): [number, number] => [37 * Math.cos((a * Math.PI) / 180), 37 * Math.sin((a * Math.PI) / 180)];
+    // Warsaw, rondo Dmowskiego in outline: one-way carriageways that turn into their street just off the ring
+    const arms: Array<[number, number]> = [[2, 15], [28, 15], [62, 105], [92, 105], [135, 105], [178, 195], [222, 195], [268, 285], [312, 285]];
+    const angles = [...new Set([...Array.from({ length: 36 }, (_, i) => 10 * i), ...arms.map(([a]) => a)])].sort((a, b) => a - b);
+    const ways = [
+      way({ highway: 'primary', oneway: 'yes', junction: 'roundabout' }, [...angles, 0].map(on)),
+      ...arms.map(([a, to]) => {
+        const [x, y] = on(a);
+        const at = (d: number): [number, number] => [x * 1.4 + d * Math.cos((to * Math.PI) / 180), y * 1.4 + d * Math.sin((to * Math.PI) / 180)];
+        return way({ highway: 'primary', oneway: 'yes', lanes: '2' }, [[x, y], at(4), at(60), at(200)]);
+      }),
+    ];
+    const roads = osmToRoads(ways, site, { x: 0, y: 0 }, 150, 'all');
+    const rb = roads.find((r) => r.kind === 'roundabout')!;
+    expect(roads.length).toBe(10);
+    expect(rb.opts!.arms!.length).toBe(0);
+    for (const r of roads) if (r !== rb) expect(Math.min(...r.strips[0].pts.map((p) => Math.hypot(p.x, p.y)))).toBeLessThan(rb.opts!.radius!);
+    // the outer kerb goes round the whole junction: nothing but the far ends of the streets is left open
+    const g = roadGeometry(roads);
+    const ends = g.edges.filter((e) => !e.island && !e.noWalk).flatMap((e) => [e.pts[0], e.pts[e.pts.length - 1]]);
+    const open = ends.filter((p, i) => Math.hypot(p.x, p.y) < 100 && !ends.some((q, k) => k !== i && Math.hypot(p.x - q.x, p.y - q.y) < 0.1));
+    expect(open).toEqual([]);
+  });
+
   it('roundabout from its ring ways, a dual carriageway arm gets a splitter island', () => {
     const s3 = (Math.asin(3 / 15) * 180) / Math.PI;
     const y3 = 15 * Math.sin(((270 - s3) * Math.PI) / 180);
@@ -69,13 +94,12 @@ describe('OpenStreetMap import', () => {
     expect(rb).toBeTruthy();
     expect(rb.ctrl[0].x).toBeCloseTo(0, 0);
     expect(rb.opts!.radius!).toBeGreaterThan(17);
-    expect(rb.opts!.arms!.length).toBe(4);
-    expect(rb.opts!.arms!.filter((a) => a.splitter).length).toBe(1);
-    // the approach roads continue from the arm ends
-    const free = roads.filter((r) => r.kind === 'free');
-    expect(free.length).toBe(5);
+    expect(rb.opts!.arms!.length).toBe(1); // the dual carriageway; the other streets run their own way up to the ring
     const R = rb.opts!.radius!;
-    for (const r of free) expect(Math.min(...r.strips[0].pts.map((p) => Math.hypot(p.x, p.y)))).toBeGreaterThan(R + 13);
+    const ends = roads.filter((r) => r !== rb).map((r) => Math.min(...r.strips[0].pts.map((p) => Math.hypot(p.x - rb.ctrl[0].x, p.y - rb.ctrl[0].y))));
+    expect(ends.filter((d) => d < R).length).toBe(3);
+    expect(rb.opts!.arms!.filter((a) => a.splitter).length).toBe(1);
+    expect(roads.filter((r) => r.kind === 'free').length).toBe(5);
     const g = roadGeometry(roads);
     expect(g.corners.length).toBeGreaterThanOrEqual(8);
   });

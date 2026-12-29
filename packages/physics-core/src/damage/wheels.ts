@@ -10,7 +10,7 @@ import type { ElementCrush } from '../impact/deformable';
  * the car pulls to one side, the tyre scrubs and drags); a crush that drives it back to the hub / breaks the
  * suspension arm jams it (wheel blocked, rim gouging the road).
  */
-export type WheelState = 'ok' | 'bent' | 'jammed';
+export type WheelState = 'ok' | 'bent' | 'jammed' | 'broken';
 
 export interface WheelDamage {
   state: WheelState;
@@ -96,12 +96,34 @@ export function wheelDamage(v: VehicleParams, zone: DamageSpec): WheelDamage[] {
   });
 }
 
+/** Sideways speed of a wheel into a kerb from which its arms and rim bend, and from which they break [m/s]. */
+export const KERB_BENDS = 3;
+export const KERB_BREAKS = 5.5;
+
+/**
+ * Wheel that slid sideways into a kerb face. The kerb holds the bottom of the wheel while the car goes on: the control
+ * arm and the rim bend from about 11 km/h, from about 20 km/h they break and the wheel folds under the car. (Order of
+ * magnitude for passenger cars and full-height kerbs; `grip` = the share of the tyre a low kerb catches.)
+ * @param speed sideways speed of the wheel into the face [m/s]
+ * @param push which way the kerb pushes the bottom of the wheel in the car's axes (+1 = to the left)
+ */
+export function kerbWheelDamage(speed: number, grip: number, push: number, front: boolean): WheelDamage {
+  const q = speed * grip;
+  if (q < KERB_BENDS) return OK;
+  const r = Math.min(1, (q - KERB_BENDS) / (KERB_BREAKS - KERB_BENDS));
+  const toe = push * (front ? 1 : -1);
+  if (r >= 1) return { state: 'broken', toe: toe * 22 * DEG, camber: push * 62 * DEG, intrusion: 0.2, drag: 1 };
+  return { state: 'bent', toe: toe * (3 + 9 * r) * DEG, camber: push * (4 + 14 * r) * DEG, intrusion: 0.05 * r, drag: 0.1 + 0.4 * r };
+}
+
 /** Wheel configs after the impact: bent wheels steer off and drag, jammed wheels lock. */
 export function applyWheelDamage(wheels: WheelConfig[], dmg: WheelDamage[]): WheelConfig[] {
   return wheels.map((w, j) => {
     const d = dmg[j];
     if (!d || d.state === 'ok') return w;
     if (d.state === 'jammed') return { mode: 'locked', brakeFactor: 1, steer: w.steer + d.toe, muFactor: Math.max(w.muFactor, 1.2) };
+    // lies flat under the sill and is dragged along: rubber, steel and aluminium on the road
+    if (d.state === 'broken') return { mode: 'locked', brakeFactor: 1, steer: w.steer, muFactor: Math.min(w.muFactor, 0.9) };
     if (w.mode === 'locked') return { ...w, steer: w.steer + d.toe };
     const kb = Math.max(w.mode === 'braked' ? w.brakeFactor : 0, d.drag);
     return { mode: 'braked', brakeFactor: Math.min(1, kb), steer: w.steer + d.toe, muFactor: w.muFactor };

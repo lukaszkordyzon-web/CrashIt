@@ -2,7 +2,9 @@ import type { Vec2 } from '../math/vec2';
 import { Rk4 } from '../math/rk4';
 import { solveImpact } from '../impact/kudlich-slibar';
 import { bodyCorners, type VehicleParams } from '../model/vehicle';
-import { polygonPenetration } from './contact';
+import { kerbWheelDamage, type WheelDamage } from '../damage/wheels';
+import { type Penetration, polygonPenetration } from './contact';
+import { type DentedShape, dentedPenetration } from '../structure/shape';
 import { type WheelConfig, staticNormalLoads, wheelPositions } from '../model/wheel';
 import { type Curb, crossedCurb, groundHeight } from '../model/curb';
 import { type Obstacle, type ObstacleEvent, OBSTACLE_PROPS, ditchDepthAt, obstacleOutline, restOrientation, type RollGeom, rollCorners } from '../model/obstacle';
@@ -48,12 +50,16 @@ export interface PostImpactOptions {
    * The allowed overlap relaxes at `relax` [m/s] (default 1): once the bodies slide off the crushed zone, undeformed
    * parts may not interpenetrate. Omit to integrate both vehicles independently.
    */
-  contact?: { e: number; muC: number; tolerance?: number; maxImpulses?: number; relax?: number };
+  contact?: { e: number; muC: number; tolerance?: number; maxImpulses?: number; relax?: number;
+    /** Crushed outlines after the primary impact: then the bodies may fill the dents, but not overlap beyond them. */
+    shapes?: [DentedShape, DentedShape] };
   /**
    * Kerbs. A wheel reaching a kerb face from the low side either climbs it (losing the normal-velocity energy needed
    * to lift the wheel over the face) or, below the climbing speed, is stopped by it (impulse at the wheel, small rebound).
    */
   curbs?: readonly Curb[];
+  /** Wheels bend or break when they slide sideways into a kerb. Default true. */
+  wheelBreaks?: boolean;
   /** Dynamic (quasi-static) load transfer from longitudinal/lateral acceleration. Default true. */
   loadTransfer?: boolean;
   /**
@@ -115,6 +121,8 @@ export interface DriveState {
   u: number;
   v: number;
   r: number;
+  /** A wheel is broken off: the car cannot be driven any more. */
+  broken?: boolean;
 }
 
 /** Roll-over summary of one vehicle. */
@@ -140,6 +148,17 @@ export interface CurbEvent {
   kind: 'climb' | 'blocked';
   /** Energy dissipated [J]. */
   energy: number;
+}
+
+/** A wheel bent or broken by sliding sideways into a kerb. */
+export interface WheelBreak {
+  t: number;
+  vehicle: number;
+  wheel: number;
+  /** Sideways speed of the wheel into the kerb [m/s]. */
+  speed: number;
+  point: { x: number; y: number };
+  damage: WheelDamage;
 }
 
 export interface SecondaryImpact {
@@ -176,6 +195,8 @@ export interface PostImpactResult {
   secondary: SecondaryImpact[];
   /** Kerb strikes (only with options.curbs). */
   curbEvents: CurbEvent[];
+  /** Wheels damaged by the kerbs. */
+  wheelBreaks: WheelBreak[];
   /** Impacts with roadside objects (only with options.obstacles). */
   obstacleEvents: ObstacleEvent[];
   /** Closest approach of each vehicle's CoG to each object [m], [vehicle][obstacle]. */
@@ -496,9 +517,11 @@ export function simulatePostImpact(
   }
 
   // ---- drivers ----
+  /** Wheels hurt by kerbs: 1 bent, 2 broken. */
+  const hurt = [new Float64Array(4), new Float64Array(4)];
   const driveState = (i: number): DriveState => {
     const o = i * STATE_DIM;
-    return { x: s[o + IX], y: s[o + IY], psi: s[o + IPSI], u: s[o + IU], v: s[o + IV], r: s[o + IR] };
+    return { x: s[o + IX], y: s[o + IY], psi: s[o + IPSI], u: s[o + IU], v: s[o + IV], r: s[o + IR], broken: hurt[i].includes(2) };
   };
   const held = [false, false];
   const drive = (time: number): void => {
@@ -545,18 +568,60 @@ export function simulatePostImpact(
     return local![i].map((p) => ({ x: s[o + IX] + c * p.x - sn * p.y, y: s[o + IY] + sn * p.x + c * p.y }));
   };
   const secondary: SecondaryImpact[] = [];
-  let allowed = cc ? Math.max(0, polygonPenetration(outline(0), outline(1)).depth) : 0;
+  const at = (i: number) => ({ x: s[i * STATE_DIM + IX], y: s[i * STATE_DIM + IY], psi: s[i * STATE_DIM + IPSI] });
+  const overlap = () => polygonPenetration(outline(0), outline(1));
+  let allowed = cc && !cc.shapes ? Math.max(0, overlap().depth) : 0;
   const tol = cc?.tolerance ?? 0.03;
-  const maxImp = cc?.maxImpulses ?? 60;
+  const maxImp = cc?.maxImpulses ?? (cc?.shapes ? 5000 : 60);
   const relax = (cc?.relax ?? 1) * h;
+  let nextLook = 0;
   const checkContact = (time: number): void => {
     if (!cc || secondary.length >= maxImp) return;
+    if (cc.shapes) {
+      if (frozen[0] && frozen[1]) return;
+      if (time < nextLook) return;
+      const gap = -polygonPenetration(outline(0), outline(1)).depth;
+      if (gap >= -tol) {
+        // apart: nothing can touch before the gap is closed
+        const [a, b] = [0, STATE_DIM];
+        const [ca, sa, cb, sb] = [Math.cos(s[a + IPSI]), Math.sin(s[a + IPSI]), Math.cos(s[b + IPSI]), Math.sin(s[b + IPSI])];
+        const fast = Math.hypot(ca * s[a + IU] - sa * s[a + IV] - cb * s[b + IU] + sb * s[b + IV], sa * s[a + IU] + ca * s[a + IV] - sb * s[b + IU] - cb * s[b + IV]) + Math.abs(s[a + IR]) * cc.shapes[0].st.radius + Math.abs(s[b + IR]) * cc.shapes[1].st.radius;
+        nextLook = time + Math.min(0.2, Math.max(0, gap) / (fast + 2));
+        return;
+      }
+      const [A, B] = cc.shapes;
+      const all = dentedPenetration(A, at(0), B, at(1));
+      if (!all || all.depth <= tol) return;
+      // what is still too deep is pressed apart slowly, the lighter car more
+      const share = Math.min(all.depth - tol, 1.5 * h) / (ctx[0].m + ctx[1].m);
+      for (const [i, g] of [[0, -ctx[1].m], [1, ctx[0].m]]) {
+        s[i * STATE_DIM + IX] += g * share * all.n.x;
+        s[i * STATE_DIM + IY] += g * share * all.n.y;
+      }
+      // every point that still closes gets its impulse, the deepest first
+      for (let k = 0; k < 4; k++) {
+        const v = [0, 1].map((i) => {
+          const o = i * STATE_DIM;
+          const [c, sn] = [Math.cos(s[o + IPSI]), Math.sin(s[o + IPSI])];
+          return { x: s[o + IX], y: s[o + IY], vx: c * s[o + IU] - sn * s[o + IV], vy: sn * s[o + IU] + c * s[o + IV], w: s[o + IR] };
+        });
+        const closing = (p: Vec2, n: Vec2) => (v[0].vx - v[0].w * (p.y - v[0].y) - v[1].vx + v[1].w * (p.y - v[1].y)) * n.x + (v[0].vy + v[0].w * (p.x - v[0].x) - v[1].vy - v[1].w * (p.x - v[1].x)) * n.y > 0.01;
+        const pen = dentedPenetration(A, at(0), B, at(1), closing);
+        if (!pen || pen.depth <= tol || !strike(time, pen)) return;
+      }
+      return;
+    }
     allowed = Math.max(0, allowed - relax);
-    const pen = polygonPenetration(outline(0), outline(1));
+    const pen = overlap();
     if (pen.depth <= allowed + tol) {
       allowed = Math.min(allowed, Math.max(0, pen.depth));
       return;
     }
+    strike(time, pen);
+  };
+  /** Impulse at an overlap that is still closing; false when it is not. */
+  const strike = (time: number, pen: Penetration): boolean => {
+    if (!cc) return false;
     const states = [0, 1].map((i) => {
       const o = i * STATE_DIM;
       const c = Math.cos(s[o + IPSI]);
@@ -569,13 +634,13 @@ export function simulatePostImpact(
     const p1 = pv(1);
     const closing = (p0.x - p1.x) * pen.n.x + (p0.y - p1.y) * pen.n.y;
     allowed = pen.depth;
-    if (closing <= 1e-3) return;
+    if (closing <= 1e-3) return false;
     const res = solveImpact(
       { mass: ctx[0].m, Iz: ctx[0].I, state: states[0] },
       { mass: ctx[1].m, Iz: ctx[1].I, state: states[1] },
       { point: pen.point, angle: Math.atan2(pen.n.x, -pen.n.y), e: cc.e, muC: cc.muC },
     );
-    if (res.status !== 'OK') return;
+    if (res.status !== 'OK') return false;
     const T0s = [kineticOf(ctx[0], s, 0), kineticOf(ctx[1], s, STATE_DIM)];
     for (let i = 0; i < 2; i++) {
       const o = i * STATE_DIM;
@@ -593,6 +658,7 @@ export function simulatePostImpact(
     s[IW] += T0s[0] - kineticOf(ctx[0], s, 0);
     s[STATE_DIM + IW] += T0s[1] - kineticOf(ctx[1], s, STATE_DIM);
     secondary.push({ t: time, point: pen.point, S: res.S, energy: dT });
+    return true;
   };
 
   // ---- kerbs ----
@@ -608,6 +674,28 @@ export function simulatePostImpact(
   const prevW = [0, 1].map((i) => [0, 1, 2, 3].map((j) => wheelWorld(i, j)));
   const prevH = prevW.map((ws) => ws.map((p) => groundHeight(curbs ?? undefined, p)));
   const curbEvents: CurbEvent[] = [];
+  const wheelBreaks: WheelBreak[] = [];
+  /** The wheel's own damage from the kerb: from now on it scrubs, or is dragged along broken. */
+  const kerbStrike = (time: number, i: number, j: number, point: { x: number; y: number }, speed: number, grip: number, push: number): void => {
+    const d = kerbWheelDamage(speed, grip, push, j < 2);
+    const rank = d.state === 'broken' ? 2 : d.state === 'bent' ? 1 : 0;
+    if (rank <= hurt[i][j]) return;
+    hurt[i][j] = rank;
+    wheelBreaks.push({ t: time, vehicle: i, wheel: j, speed, point, damage: d });
+    const c = ctx[i];
+    if (rank === 2) {
+      c.mode[j] = MODE_LOCKED;
+      c.muW[j] = Math.min(c.muW[j], 0.9 * opts.mu);
+    } else {
+      if (c.mode[j] !== MODE_LOCKED) {
+        c.mode[j] = MODE_BRAKED;
+        c.kb[j] = Math.max(c.kb[j], d.drag);
+      }
+      const a = Math.atan2(c.sd[j], c.cd[j]) + d.toe;
+      c.cd[j] = Math.cos(a);
+      c.sd[j] = Math.sin(a);
+    }
+  };
   const checkCurbs = (time: number): void => {
     if (!curbs) return;
     for (let i = 0; i < 2; i++) {
@@ -672,6 +760,16 @@ export function simulatePostImpact(
             s[o + IW] += dT;
             quiet[i] = 0;
             curbEvents.push({ t: time, vehicle: i, wheel: j, point: p1, kind, energy: dT });
+            if (sideways && opts.wheelBreaks !== false) {
+              // the wheel itself, and the other one of that side when it is at the kerb too
+              for (const k of [j, j < 2 ? j + 2 : j - 2]) {
+                const q = k === j ? p1 : wheelWorld(i, k);
+                if (k !== j && groundHeight(curbs, { x: q.x + 0.3 * n.x, y: q.y + 0.3 * n.y }) - prevH[i][k] < 0.08) continue;
+                const into = (vx - w * (q.y - s[o + IY])) * n.x + (vy + w * (q.x - s[o + IX])) * n.y;
+                const lat = -sn * n.x + c * n.y;
+                kerbStrike(time, i, k, q, into * Math.abs(lat), catchShare, -Math.sign(lat));
+              }
+            }
             // the kerb pushes at the ground: roll moment about the CoG
             // lever: from where the kerb face pushes on the tyre sidewall / rim (about half its height) up to the CoG
             rollKick(i, J * n.x, J * n.y, cogHeightOf(vehicles[i]) - 0.5 * Math.min(dh, 0.3));
@@ -1013,6 +1111,7 @@ export function simulatePostImpact(
     trajectory: traj,
     secondary,
     curbEvents,
+    wheelBreaks,
     obstacleEvents,
     obstacleNear,
     roll: roll.map((R) => ({ maxRoll: R.max, quarterTurns: Math.floor(R.max / (Math.PI / 2) + 0.15), rest: restOrientation(R.phi), phi: R.phi, start: R.start })) as [RollSummary, RollSummary],

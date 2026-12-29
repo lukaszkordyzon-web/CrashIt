@@ -210,8 +210,13 @@ export type SkidKind = 'under' | 'over';
 
 /** Time until an ordinary driver reacts to a skid with the pedals [s]. */
 const SKID_REACTION = 0.5;
-/** So far off the line nobody tries to get back onto it any more [m]. */
+/** So far off the line the driver stops driving as before: he slows down to get back onto it [m]. */
 const GIVE_UP = 4;
+/** Back on the line: this close to it [m], and heading along it [rad]. */
+const BACK_AT = 0.6;
+const BACK_HEADING = 0.2;
+/** After a spin: with the nose further than this from the way on, the car stays where it stopped [rad]. */
+const TURNED = 1.9;
 
 export interface DriverLog {
   /** Largest distance of the car from the path while it was on it [m] and where (arc length). */
@@ -237,6 +242,14 @@ export interface DriverLog {
   slidingRear: boolean;
   /** The rear came right round: the largest angle between the nose and the way of travel was over 60°. */
   spun: boolean;
+  /** Got back onto the path after leaving it: where (arc length) and when, each time. */
+  returns: Array<{ s: number; t: number }>;
+  /** On the way back to the path right now. */
+  returning: boolean;
+  /** Stopped for good off the path (turned round by a spin, or a wheel broken off). */
+  halted: boolean;
+  /** A kerb broke a wheel off: nothing left to drive with. */
+  crippled: boolean;
   /** Steering angle (single-track) at the last step [rad] — handed to the impact. */
   steer: number;
 }
@@ -246,7 +259,7 @@ export interface DriverLog {
  * the steering lock, at a limited rate and with a short lag, holds the set speed (traction up to the drive wheels'
  * grip and the engine power, the throttle eased off when the car starts to slide) and brakes from the set point
  * (ABS, or locked wheels). It does not slow down for curves: a curve too sharp for the speed makes the car run wide
- * (or spin), as it would.
+ * (or spin), as it would. Once the skid is over he slows down, steers back onto the path and drives on.
  */
 export function pathDriver(veh: VehicleParams, plan: DrivePlan, mu: number, g = 9.81, peak = 1): { control: (t: number, st: DriveState) => DriveCommand; curve: PathCurve; log: DriverLog; v0: number } {
   const c = pathCurve(plan.path);
@@ -270,7 +283,8 @@ export function pathDriver(veh: VehicleParams, plan: DrivePlan, mu: number, g = 
   let tPrev = 0;
   let sat = 0;
   let slid = 0;
-  const log: DriverLog = { maxOff: 0, maxOffAt: 0, s: 0, lost: false, lostAt: 0, lostSpeed: 0, lostWhy: null, maxBeta: 0, skids: [], slidingFront: false, slidingRear: false, spun: false, steer: 0 };
+  const log: DriverLog = { maxOff: 0, maxOffAt: 0, s: 0, lost: false, lostAt: 0, lostSpeed: 0, lostWhy: null, maxBeta: 0, skids: [], slidingFront: false, slidingRear: false, spun: false, returns: [], returning: false, halted: false, crippled: false, steer: 0 };
+  const vEase = bendSpeeds(c, plan.speed, mu, g);
   // slip angle at which an axle has no more to give (static load)
   const peakSlip = (rear: boolean) => (mu * peak * veh.mass * g * (rear ? veh.lf : veh.lr)) / (2 * L) / ((rear ? veh.cAlphaRear : veh.cAlphaFront) ?? veh.cAlpha);
   const peakF = peakSlip(false);
@@ -278,7 +292,8 @@ export function pathDriver(veh: VehicleParams, plan: DrivePlan, mu: number, g = 
   let under = 0;
   let over_ = 0;
   let skidT: number | null = null;
-  let gaveUp = false;
+  let calm = 0;
+  let turned = false;
   const control = (t: number, st: DriveState): DriveCommand => {
     const dt = Math.max(0, t - tPrev);
     tPrev = t;
@@ -303,7 +318,7 @@ export function pathDriver(veh: VehicleParams, plan: DrivePlan, mu: number, g = 
     if (onPath) log.maxBeta = Math.max(log.maxBeta, beta);
     // a tight turn alone puts the body at an angle to its way: only what goes beyond it is a slide
     const slide = beta - Math.abs(Math.atan((veh.lr * Math.tan(delta)) / L));
-    const Ld = Math.max(4, Math.min(25, 2.5 + 0.35 * speed));
+    const Ld = Math.max(4, Math.min(25, 2.5 + 0.35 * speed), log.returning ? Math.min(20, 6 + 0.8 * pr.d) : 0);
     const tgt = pointAt(c, sNow + Ld);
     const dx = tgt.x - rear.x;
     const dy = tgt.y - rear.y;
@@ -311,7 +326,16 @@ export function pathDriver(veh: VehicleParams, plan: DrivePlan, mu: number, g = 
     const sa = Math.sin(Math.atan2(Math.sin(alpha), Math.cos(alpha)));
     const ld = Math.max(1, Math.hypot(dx, dy));
     // pure pursuit plus a cross-track correction (what a driver does when he sees the car drifting off the line)
-    let aim = Math.atan2(2 * L * sa, ld) - Math.atan((STANLEY * pr.side * pr.d) / (1 + speed));
+    let aim = Math.atan2(2 * L * sa, ld) - (log.returning ? 0 : Math.atan((STANLEY * pr.side * pr.d) / (1 + speed)));
+    const ahead = Math.abs(Math.atan2(Math.sin(alpha), Math.cos(alpha)));
+    if (log.returning) {
+      // the target lies behind: full lock; and never more slip than the front tyres can use (that is also what counter-steers)
+      if (ahead > Math.PI / 2) aim = Math.sign(sa || 1) * dMax;
+      if (speed > 3 && st.u > 0) {
+        const way = Math.atan2(st.v + veh.lf * st.r, st.u);
+        aim = Math.max(way - 1.1 * peakF, Math.min(way + 1.1 * peakF, aim));
+      }
+    }
     if (aim > dMax) aim = dMax;
     else if (aim < -dMax) aim = -dMax;
     // the driver lags behind what he sees (first order), and turns the wheel at a limited rate
@@ -330,6 +354,9 @@ export function pathDriver(veh: VehicleParams, plan: DrivePlan, mu: number, g = 
     const kind: SkidKind | null = over_ > 0.15 ? 'over' : under > 0.15 ? 'under' : null;
     if (kind && !log.skids.some((k) => k.kind === kind)) log.skids.push({ kind, t, s: sNow, speed, x: st.x, y: st.y });
     if (kind && skidT === null) skidT = t;
+    // the skid is over: he drives normally again
+    calm = log.slidingFront || log.slidingRear || slide > 0.1 || pr.d > OFF_LIMIT ? 0 : calm + dt;
+    if (calm > 0.5) skidT = null;
     // lost: ran off the path by more than half a lane, slid, or held at full lock
     if (Math.abs(delta) > 0.97 * dMax && speed > 1.5) sat += dt;
     else sat = Math.max(0, sat - dt);
@@ -350,10 +377,42 @@ export function pathDriver(veh: VehicleParams, plan: DrivePlan, mu: number, g = 
       if (plan.lockBrake) return { steer: delta, fx, hold: speed > 0.3, lock: true };
       return { steer: delta, fx, hold: speed > 0.3, brake: Math.max(0, Math.min(1, plan.brake ?? 1)) };
     }
-    // far off the line, or turned round: all that is left is the brake
-    if (log.lost && (pr.d > GIVE_UP || log.spun)) gaveUp = true;
+    // far off the line, or turned round: he brakes until he has the car in hand again, then goes back to the line
+    if (st.broken) log.halted = log.crippled = true;
+    if (log.crippled) return { steer: delta, fx, hold: speed > 0.3, lock: true };
+    if (log.halted) return { steer: delta, fx, hold: false, brake: 1 };
+    const spinning = beta > Math.PI / 3 || st.u < -1;
+    if (spinning) turned = true;
+    if (onPath && log.lost && (pr.d > GIVE_UP || spinning)) log.returning = true;
+    if (log.returning && over > 0) log.returning = false;
+    if (log.returning) {
+      if (turned) {
+        if (speed > 0.5) return { steer: delta, fx, hold: true, brake: 1 };
+        turned = false;
+        if (ahead > TURNED) {
+          log.halted = true;
+          log.returning = false;
+          return { steer: delta, fx, hold: false, brake: 1 };
+        }
+      }
+      const i = Math.min(c.p.length - 2, idx);
+      const way = Math.atan2(c.p[i + 1].y - c.p[i].y, c.p[i + 1].x - c.p[i].x) - st.psi;
+      if (pr.d < BACK_AT && Math.abs(Math.atan2(Math.sin(way), Math.cos(way))) < BACK_HEADING && slide < 0.05) {
+        log.returning = false;
+        log.returns.push({ s: sNow, t });
+      } else {
+        // as fast as the arc back to the line (and the bends after it) can be driven calmly
+        const arc = ahead > Math.PI / 2 ? minTurnRadius(veh) : ld / Math.max(0.02, 2 * Math.abs(sa));
+        const vBack = Math.max(3, Math.min(plan.speed, vEase[idx], Math.sqrt(0.35 * mu * g * arc)));
+        const e = vBack - st.u;
+        if (e < -0.5) return { steer: delta, fx, hold: true, brake: Math.min(0.75, (-1.5 * e) / (mu * peak * g)) };
+        const F = veh.mass * Math.max(0, Math.min(2, 1.5 * e, power / (veh.mass * Math.max(1, speed))));
+        for (const j of driven) fx[j] = F / driven.length;
+        return { steer: delta, fx, hold: true };
+      }
+    }
     const reacting = skidT !== null && t - skidT > SKID_REACTION;
-    if (gaveUp || (reacting && plan.inSkid === 'brake')) return { steer: delta, fx, hold: speed > 0.3, brake: 1 };
+    if (reacting && plan.inSkid === 'brake') return { steer: delta, fx, hold: speed > 0.3, brake: 1 };
     if (over > 0) return { steer: delta, fx, hold: speed > 0.3, brake: 3 / (mu * peak * g) };
     // cruise: hold the set speed (engine up to aEngine and its power, engine braking about 1 m/s²);
     // a sliding car gets no throttle

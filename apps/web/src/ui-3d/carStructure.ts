@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import type { VehicleParams } from '@crashit/physics-core';
+import { bodyInWhite, layout } from './bodyInWhite';
 import type { MatName } from './carBody';
 import type { Design } from './carDesign';
 
@@ -66,7 +67,7 @@ export function beam(line: P3[], w: number, h: number, step = 0.05): THREE.Buffe
 
 /**
  * What is under the skin, laid out as in a real car of this shape (generic parts, sized from the car's dimensions, not a
- * copy of the particular model): the safety cage, longitudinals and crash boxes, front and rear end panels, engine and
+ * copy of the particular model): the body-in-white (`bodyInWhite`), front end panel, engine and
  * gearbox (across for front-wheel drive, lengthways for rear-wheel drive), cooling, steering, suspension, exhaust, tank.
  * Coordinates: X from the rear bumper, y left, z up.
  */
@@ -83,89 +84,12 @@ export function structure(d: Design, v: VehicleParams, add: Add, seatZ: number):
   const tube = (pts: P3[], r: number, seg = 40, round = 8) => new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(...p)), false, 'centripetal'), seg, r, round);
   /** Rod between two points. */
   const rod = (a: P3, b: P3, r: number) => tube([a, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], b], r, 8, 8);
-  /** Half width available inside the skin. */
-  const inside = (X: number, z: number, gap: number) => {
-    let y = hw;
-    while (y > 0.2 && f(X, y, z) > -gap) y -= 0.01;
-    return y;
-  };
-  /** Foremost / rearmost X inside the skin. */
-  const endX = (y: number, z: number, e: 1 | -1, gap: number) => {
-    let X = e > 0 ? d.L : 0;
-    for (let k = 0; k < 160 && f(X, y, z) > -gap; k++) X -= e * 0.01;
-    return X;
-  };
   const under = (X: number, y: number, gap: number) => d.top(X, y) - gap;
 
-  const zs = clear + 0.13; // sill
-  const zl = Math.max(wr + 0.12, clear + 0.27); // longitudinals
-  const yl = Math.min(0.47, ht - 0.27);
-  const xw = d.cowl[0] - (van ? 0.35 : 0.12); // firewall
-  const xFront = Math.min(endX(0, zl, 1, 0.09), endX(0.45, zl, 1, 0.05));
-  const xRear = Math.max(endX(0, zl, -1, 0.09), endX(0.45, zl, -1, 0.05));
-
-  // ---- safety cage and underbody
-  for (const g of [1, -1]) {
-    const y0 = inside(d.Xb, zs, 0.05);
-    add('steel', beam([[Xr + wr + 0.12, g * y0, zs], [Xf - wr - 0.12, g * y0, zs]], 0.09, 0.13));
-    const pillar = (pts: Array<[number, number]>, w: number, t: number) => add('steel', beam(pts.map(([X, z]) => [X, g * inside(X, z, 0.045), z] as P3), t, w));
-    const roofZ = (X: number) => {
-      const y = inside(X, d.belt(X) + 0.6 * (d.top(X, 0) - d.belt(X)), 0.05);
-      return Math.min(d.top(X, 0) - 0.09, d.top(X, y * 0.9) - 0.07);
-    };
-    const xa = Xf - wr - 0.17;
-    pillar([[xa, zs], [xa, d.belt(xa) - 0.12]], 0.09, 0.05); // hinge pillar
-    pillar([[xa, d.belt(xa) - 0.12], [d.cowl[0] - 0.22, d.cowl[1] + 0.02], [d.header[0] - 0.04, roofZ(d.header[0] - 0.12)]], 0.05, 0.05);
-    pillar([[d.Xb, zs], [d.Xb - 0.02, d.belt(d.Xb)], [d.Xb - 0.05, roofZ(d.Xb)]], 0.1, 0.04);
-    const xc = Math.max(Xr + 0.05, van ? 0.25 : 0.4);
-    const xq = Math.max(d.roofEnd[0] + 0.06, 0.2);
-    pillar([[xc, zl + 0.1], [Math.max(0.25, xq - (d.upright ? 0 : 0.28)), d.belt(Xr) - 0.02], [xq, roofZ(xq)]], 0.07, 0.05);
-    const rail: P3[] = [];
-    for (let k = 0; k <= 8; k++) {
-      const X = d.header[0] - 0.04 + ((xq - d.header[0] + 0.04) * k) / 8;
-      rail.push([X, g * inside(X, roofZ(X), 0.045), roofZ(X)]);
-    }
-    add('steel', beam(rail, 0.05, 0.06));
-    // side impact beams in the doors
-    const doors: Array<[number, number]> = van ? [[d.Xb + 0.08, xa - 0.05]] : [[d.Xb + 0.08, xa - 0.05], [Math.max(Xr + wr + 0.1, d.Xc), d.Xb - 0.08]];
-    for (const [a, b] of doors) if (b - a > 0.25) add('iron', rod([a, g * (inside(a, zs + 0.3, 0.05) - 0.01), zs + 0.3], [b, g * (inside(b, zs + 0.42, 0.05) - 0.01), zs + 0.42], 0.018));
-    // longitudinals with the crash boxes, wheelhouses and strut towers
-    add('steel', beam([[Xf - wr - 0.45, g * yl, clear + 0.08], [Xf - wr - 0.12, g * yl, clear + 0.14], [Xf - 0.05, g * yl, zl], [xFront - 0.17, g * yl, zl]], 0.07, 0.11));
-    add('alloy', beam([[xFront - 0.17, g * yl, zl], [xFront - 0.03, g * yl, zl]], 0.085, 0.1, 0.025));
-    add('steel', beam([[Xr + 0.5, g * yl, clear + 0.08], [Xr + 0.15, g * yl, zl], [xRear + 0.16, g * yl, zl]], 0.07, 0.1));
-    add('alloy', beam([[xRear + 0.16, g * yl, zl], [xRear + 0.03, g * yl, zl]], 0.08, 0.09, 0.025));
-    const zt = Math.min(under(Xf, ht - 0.24, 0.07), wr + 0.55);
-    add('steel', slab(0.3, 0.16, 0.012), at(Xf - 0.02, g * (ht - 0.25), zt));
-    add('steel', slab(0.3, 0.012, zt - zl), at(Xf - 0.02, g * (ht - 0.33), (zt + zl) / 2));
-    add('steel', beam([[xw, g * inside(xw, zt, 0.07), zt - 0.02], [Xf, g * (ht - 0.13), zt - 0.02], [xFront - 0.1, g * Math.min(ht - 0.12, inside(xFront - 0.1, zt - 0.12, 0.05)), zt - 0.12]], 0.05, 0.06));
-  }
-  for (const X of [d.header[0] - 0.06, d.Xb - 0.05, Math.max(d.roofEnd[0] + 0.08, 0.22)]) {
-    const line: P3[] = [];
-    for (let k = -5; k <= 5; k++) {
-      const y = (k / 5) * (hw - 0.27);
-      line.push([X, y, d.top(X, y) - 0.05]);
-    }
-    add('steel', beam(line, 0.09, 0.03));
-  }
-  const cabin = xw - (Xr + 0.35);
-  add('steel', slab(cabin, 2 * (hw - 0.16), 0.012), at(Xr + 0.35 + cabin / 2, 0, clear + 0.09)); // floor
-  add('steel', slab(cabin - 0.2, 0.22, 0.15), at(Xr + 0.35 + cabin / 2, 0, clear + 0.16)); // tunnel
-  for (const X of [d.Xb - 0.05, d.Xb + 0.42]) add('steel', beam([[X, -(hw - 0.17), clear + 0.12], [X, hw - 0.17, clear + 0.12]], 0.1, 0.07));
-  add('steel', slab(0.012, 2 * (hw - 0.2), under(xw, 0.4, 0.1) - clear - 0.09), at(xw, 0, (under(xw, 0.4, 0.1) + clear + 0.09) / 2)); // firewall
-  add('steel', slab(Math.max(0.3, Xr + 0.35 - xRear - 0.1), 1.0, 0.012), at((Xr + 0.35 + xRear + 0.1) / 2, 0, drv === 'FWD' ? clear + 0.17 : Math.max(clear + 0.17, wr + 0.1))); // boot floor
-  if (!van) add('steel', new THREE.CylinderGeometry(0.31, 0.27, 0.15, 28, 3), at(xRear + 0.48, 0, clear + 0.12, Math.PI / 2)); // spare wheel well
+  const { inside, endX, zs, zl, yl, xw, xFront, xRear } = layout(d);
+  bodyInWhite(d, v, add);
 
   // ---- front end: bumper beam, end panel (upper and lower rail), cooling pack
-  const bumper = (e: 1 | -1, x: number) => {
-    const line: P3[] = [];
-    for (let k = -8; k <= 8; k++) {
-      const y = (k / 8) * (hw - 0.2);
-      line.push([Math[e > 0 ? 'min' : 'max'](x - e * 0.09 * (y / (hw - 0.2)) ** 2, endX(y, zl, e, 0.04)), y, zl]);
-    }
-    return beam(line, 0.045, 0.12);
-  };
-  add('alloy', bumper(1, xFront));
-  add('alloy', bumper(-1, xRear));
   const xp = xFront - 0.2; // end panel
   const zu = Math.min(under(xp, 0.3, 0.07), under(xp, 0, 0.07), H * 0.52);
   const yp = Math.min(0.58, inside(xp, zu, 0.06));
@@ -336,20 +260,6 @@ export function structure(d: Design, v: VehicleParams, add: Add, seatZ: number):
   add('chrome', tube([[xm - 0.05, -0.55, clear + 0.12], [xRear + 0.06, -0.58, clear + 0.11], [Math.max(0.02, xRear - 0.06), -0.58, clear + 0.1]], 0.026, 12, 14));
   add('iron', box(0.44, 0.44, 0.2, 0.05), at(Xr + 0.55, 0.2, clear + 0.19)); // fuel tank
   for (const y of [0.13, 0.155]) add('iron', tube([[Xr + 0.7, y, clear + 0.07], [d.Xb, y, clear + 0.065], [xw - 0.1, y, clear + 0.07], [Xf - 0.25, y, clear + 0.18]], 0.005, 30, 6));
-  // ---- rear end panel: lower sheet, sill of the boot with the lock, posts beside the lamps
-  const xt = xRear + 0.12;
-  const zk = Math.min(d.belt(Xr) - 0.25, zl + 0.3);
-  const yt = Math.min(hw - 0.2, inside(xt, zk, 0.06));
-  add('steel', slab(0.012, 2 * yt - 0.06, zk - clear - 0.17), at(xt, 0, (zk + clear + 0.17) / 2));
-  add('steel', beam([[xt, -yt, zk], [xt, yt, zk]], 0.07, 0.05));
-  add('iron', box(0.05, 0.09, 0.06, 0.01), at(xt, 0, zk + 0.04));
-  for (const g of [1, -1]) {
-    const zp = Math.min(d.belt(Xr) - 0.06, zk + 0.35);
-    const xz = Math.max(xt, endX(0.55, zp, -1, 0.06));
-    add('steel', beam([[xt, g * yt, clear + 0.17], [xt, g * yt, zk], [xz, g * inside(xz, zp, 0.06), zp]], 0.06, 0.05));
-    for (const z of [0.3, 0.7]) add('steel', slab(0.02, 0.34, 0.03), at(xt - 0.012, g * yt * 0.5, clear + 0.17 + z * (zk - clear - 0.17))); // pressed ribs
-  }
-
   // ---- front seats: side bolsters, belts with buckles; door trims with armrest, speaker and window lifter
   const ys = Math.min(0.38, hw - 0.52);
   const xs = d.Xb + 0.32;
@@ -373,11 +283,8 @@ export function structure(d: Design, v: VehicleParams, add: Add, seatZ: number):
       const xm = (a + b) / 2;
       const zt = d.belt(xm) - 0.06;
       const y = Math.min(...[a, xm, b].flatMap((X) => [zs + 0.1, zt].map((z) => inside(X, z, 0.1))));
-      add('interior', slab(b - a, 0.014, zt - zs - 0.08), at(xm, g * y, (zt + zs + 0.08) / 2));
       add('seat', box(0.55 * (b - a), 0.05, 0.05, 0.02), at(xm, g * (y - 0.03), zt - 0.2));
       add('iron', cyl(0.075, 0.012, 28), at(b - 0.14, g * (y - 0.008), zs + 0.2));
-      add('iron', beam([[a + 0.1, g * (y + 0.025), zs + 0.18], [b - 0.12, g * (y + 0.025), zt - 0.04]], 0.012, 0.025));
-      add('iron', beam([[b - 0.12, g * (y + 0.025), zs + 0.18], [a + 0.1, g * (y + 0.025), zt - 0.04]], 0.012, 0.025));
     }
   }
 

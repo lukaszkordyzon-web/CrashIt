@@ -1,12 +1,13 @@
 import { eesFromEnergy, splitEnergy } from '../crush/crash3';
-import { type PostImpactResult, type TrajectorySample, globalToBodyVelocity, simulatePostImpact } from '../dynamics/post-impact';
+import { type PostImpactResult, type WheelBreak, type TrajectorySample, globalToBodyVelocity, simulatePostImpact } from '../dynamics/post-impact';
 import { type ImpactResult, type RigidState, solveImpact } from '../impact/kudlich-slibar';
 import type { Vec2 } from '../math/vec2';
 import type { ParamValues, Pose, Scenario } from '../model/scenario';
 import { layoutGeometry } from '../model/layout';
 import { railApproach, railImpact } from '../model/rails';
 import { applyWheelDamage, damageFromProfile, type VehicleDamage, vehicleDamage, zoneFromImpact } from '../damage/wheels';
-import { type DeformableResult, simulateDeformable } from '../impact/deformable';
+import { DentedShape } from '../structure/shape';
+import { type DeformableResult, simulateDeformable, structureOf } from '../impact/deformable';
 
 export type SimStatus = 'OK' | 'NO_CONTACT' | 'JAM' | 'NOT_STOPPED';
 
@@ -43,6 +44,8 @@ export interface SimOutcome {
    * of the run), replayed instead of the drawn-path approach.
    */
   pre?: TrajectorySample[];
+  /** Wheels bent or broken by kerbs, on the replay clock (before the impact: t < 0). */
+  wheelBreaks?: WheelBreak[];
   /** Impact found by driving along the paths: the way of each vehicle up to it and how far along its path it was [m]. */
   rail?: { approach: [Vec2[], Vec2[]]; s: [number, number] };
 }
@@ -170,15 +173,16 @@ export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): 
     peak: sc.muPeak,
     slope: sc.slope,
     recordDt: trackDt,
-    contact: { e: pv.e, muC: pv.muC },
+    contact: { e: pv.e, muC: pv.muC, shapes: def ? ([0, 1].map((i) => new DentedShape(structureOf(sc.vehicles[i]), sc.vehicles[i], def.profile[i].map((q) => q.crush))) as [DentedShape, DentedShape]) : undefined },
     curbs: sc.curbs,
+    wheelBreaks: sc.sim.wheelDamage !== false,
     obstacles: sc.obstacles,
   });
   if (def && post.trajectory && def.trajectory.length) {
     // replay: contact phase first, then the post-impact motion shifted by its length
     const tc = def.trajectory[def.trajectory.length - 1].t;
     post.trajectory = [...def.trajectory.slice(0, -1), ...post.trajectory.map((q) => ({ t: q.t + tc, s: q.s, w: q.w }))];
-    for (const ev of post.obstacleEvents) ev.t += tc;
+    for (const ev of [...post.obstacleEvents, ...post.curbEvents, ...post.secondary, ...post.wheelBreaks]) ev.t += tc;
   }
 
   const rest: [Pose, Pose] = [
@@ -195,5 +199,5 @@ export function simulate(sc: Scenario, pv: ParamValues, opts: SimOptions = {}): 
     const { trajectory: _t, impact: _i, ...rest2 } = def;
     detail = rest2;
   }
-  return { status, impact, contactPoint, contactAngle, poi: cg.poi, post, rest, energy, ees, damage, detail };
+  return { status, impact, contactPoint, contactAngle, poi: cg.poi, post, rest, energy, ees, damage, detail, wheelBreaks: post.wheelBreaks };
 }

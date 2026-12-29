@@ -50,10 +50,13 @@ export async function loadPlace() {
   const { updateCase } = useApp.getState();
   // what is on the screen is what gets loaded, wherever the case was before
   const m = useUi.getState().mapCenter;
-  if (Math.hypot(m.x, m.y) > MOVED) void placeAtView();
+  if (Math.hypot(m.x, m.y) > MOVED || /\(przykład\)/.test(useApp.getState().caseData.site.label ?? '')) void placeAtView();
   const { caseData: cd, caseNo } = useApp.getState();
   const { box, w, h } = areaOf(useUi.getState().mapView);
   const site = { lat: cd.site.lat, lon: cd.site.lon };
+  // roads go on past the edge of the screen: cut off at it, they would end in the middle of the map after the first move
+  const grow = Math.max(60, 0.3 * Math.max(w, h));
+  const wide: Box = { x0: box.x0 - grow, y0: box.y0 - grow, x1: box.x1 + grow, y1: box.y1 + grow };
   const same = () => {
     const now = useApp.getState();
     return now.caseNo === caseNo && now.caseData.site.lat === site.lat && now.caseData.site.lon === site.lon;
@@ -75,10 +78,10 @@ export async function loadPlace() {
     }),
     own
       ? Promise.resolve(void note(true, `Drogi: bez zmian (narysowane ręcznie: ${own})`))
-      : fetchOsmBox(site, box).then((ways) => {
-          const roads = osmToRoadsBox(ways, site, box);
+      : fetchOsmBox(site, wide).then((ways) => {
+          const roads = osmToRoadsBox(ways, site, wide);
           if (same()) updateCase((q) => void (q.roads = [...(q.roads ?? []).filter((r) => r.src !== 'osm'), ...roads]));
-          note(true, `Drogi: ${roads.length}.${skippedText(selectWays(ways, site, centreOf(box)).skipped)}`);
+          note(true, `Drogi: ${roads.length}.${skippedText(selectWays(ways, site, centreOf(wide)).skipped)}`);
         }),
   ]);
   const [o, t, b, r] = jobs;

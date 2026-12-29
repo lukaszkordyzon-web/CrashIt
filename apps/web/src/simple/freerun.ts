@@ -210,20 +210,22 @@ const kmh = (v: number) => `${(v * 3.6).toFixed(0)} km/h`;
 export function skidWord(l: DriverLog): string | null {
   if (!l.skids.length) return null;
   const w = l.skids.map((k) => (k.kind === 'under' ? 'podsterowność' : 'nadsterowność'));
-  return `${w.join(', potem ')}${l.spun ? ', auto się obróciło' : ''}`;
+  return `${w.join(', potem ')}${l.spun ? ', auto się obróciło' : ''}${l.halted && !l.crippled ? ' i zostało' : l.returns.length ? ', wrócił na tor' : ''}`;
 }
 const SKID_TEXT = { under: 'przód się ślizga i auto wyjeżdża na zewnątrz mimo skręconych kół (podsterowność)', over: 'tył traci przyczepność i wyprzedza przód (nadsterowność)' } as const;
 
+const WHEEL = ['przednie lewe', 'przednie prawe', 'tylne lewe', 'tylne prawe'];
 /** Plain-language lines describing the run. */
 export function freeSummary(r: FreeRunResult): string[] {
   const out: string[] = [];
   if (r.contact) out.push(`Zderzenie po ${r.tContact.toFixed(1)} s: P1 ${kmh(r.speeds[0])}, P2 ${kmh(r.speeds[1])} w chwili kontaktu.`);
   else out.push(`Pojazdy minęły się — najmniejszy odstęp ${r.minGap.toFixed(1)} m.`);
+  const after = (l: DriverLog) => (l.crippled ? ' Z wyłamanym kołem już nie pojechał.' : l.halted ? ' Obrócone auto stanęło tyłem do dalszej drogi i tam zostało.' : l.returns.length ? ` Wrócił na tor po ${l.returns.map((q) => q.t.toFixed(1)).join(' i ')} s.` : '');
   r.logs.forEach((l, i) => {
     if (!l) return;
     const P = `P${i + 1}`;
     if (l.skids.length) {
-      out.push(`${P} wpadł w poślizg: ${l.skids.map((k) => `${k.s.toFixed(0)} m od startu przy ${kmh(k.speed)} ${SKID_TEXT[k.kind]}`).join('; ')}${l.spun ? '; auto się obróciło' : ''}. ${l.lost ? 'Nie utrzymał toru' : 'Utrzymał się na torze'} (odjechał do ${l.maxOff.toFixed(1)} m).`);
+      out.push(`${P} wpadł w poślizg: ${l.skids.map((k) => `${k.s.toFixed(0)} m od startu przy ${kmh(k.speed)} ${SKID_TEXT[k.kind]}`).join('; ')}${l.spun ? '; auto się obróciło' : ''}. ${l.lost ? 'Nie utrzymał toru' : 'Utrzymał się na torze'} (odjechał do ${l.maxOff.toFixed(1)} m).${after(l)}`);
     } else if (l.lost)
       out.push(
         `${P} nie utrzymał toru: ${l.lostAt.toFixed(0)} m od startu przy ${kmh(l.lostSpeed)} ${
@@ -232,10 +234,12 @@ export function freeSummary(r: FreeRunResult): string[] {
             : l.lostWhy === 'lock'
               ? 'skończył się skręt kół — łuk za ciasny dla tego auta'
               : 'opony nie dały rady — auto wyniosło na zewnątrz łuku'
-        } (odjechał do ${l.maxOff.toFixed(1)} m od toru).`,
+        } (odjechał do ${l.maxOff.toFixed(1)} m od toru).${after(l)}`,
       );
     else if (l.maxOff > 0.8) out.push(`${P} jechał po torze z trudem — odjechał do ${l.maxOff.toFixed(1)} m od linii (${l.maxOffAt.toFixed(0)} m od startu).`);
     else out.push(`${P} przejechał po narysowanym torze (odchyłka ≤ ${l.maxOff.toFixed(1)} m).`);
   });
+  for (const b of r.outcome.wheelBreaks ?? [])
+    if (b.damage.state === 'broken') out.push(`P${b.vehicle + 1} uderzył bokiem o krawężnik przy ${kmh(b.speed)}: koło ${WHEEL[b.wheel]} wyłamane, złożyło się pod auto.`);
   return out;
 }

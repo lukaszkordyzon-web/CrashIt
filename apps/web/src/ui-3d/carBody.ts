@@ -9,7 +9,7 @@ import { extract, type Field, grad, Mesh3, smax, type Soup, soup, walls } from '
 export const MATS = [
   'paint', 'trim', 'gloss', 'seal', 'seam', 'glass', 'privacy', 'dark', 'chrome', 'lampBase', 'lens', 'projector', 'drl', 'beam', 'indicator', 'tailBase', 'tailLens', 'tailLed', 'slat',
   'interior', 'seat', 'mirror', 'plate', 'satin',
-  'steel', 'alloy', 'iron', 'cooler', 'spring', 'exhaust', 'tank',
+  'steel', 'boron', 'crash', 'door', 'alloy', 'iron', 'cooler', 'spring', 'exhaust', 'tank',
 ] as const;
 export type MatName = (typeof MATS)[number];
 

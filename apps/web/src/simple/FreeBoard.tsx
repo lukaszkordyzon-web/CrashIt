@@ -42,6 +42,7 @@ export function FreeBoard() {
     document.querySelector('.center')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
   };
   const lost = (freeRun?.result.logs ?? []).flatMap((l, i) => (l && (l.lost || l.skids.length) ? [`P${i + 1}: ${skidWord(l) ?? 'nie utrzymał toru'}.`] : []));
+  for (const b of freeRun?.result.outcome.wheelBreaks ?? []) if (b.damage.state === 'broken') lost.push(`P${b.vehicle + 1}: koło wyłamane na krawężniku.`);
   const lines = freeRun ? freeSummary(freeRun.result) : [];
   return (
     <>

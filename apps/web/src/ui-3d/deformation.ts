@@ -23,7 +23,11 @@ export interface CrushField {
   alpha: number;
   /** Crush along the face from the detailed structure model (s ascending); replaces the flat-top shape. */
   profile?: { s: number[]; depth: number[] };
+  /** The other faces that were pushed in too (a corner hit goes into the front and the side). */
+  more?: CrushField[];
 }
+/** The crushed faces, the most crushed one first. */
+export const fieldsOf = (f: CrushField): CrushField[] => (f.more ? [f, ...f.more] : [f]);
 
 const FACES: Array<{ face: Face; outward: Vec2 }> = [
   { face: 'front', outward: { x: 1, y: 0 } },
@@ -118,6 +122,10 @@ const hashNoise = (x: number, y: number, z: number): number => {
  * mapping monotonic (no folding).
  */
 export function computeDisplacements(field: CrushField, positions: ArrayLike<number>, height: number, noise = true): Float32Array {
+  if (field.more) {
+    const all = fieldsOf(field).map((f) => computeDisplacements({ ...f, more: undefined }, positions, height, noise));
+    return all[0].map((_, i) => all.reduce((s, d) => s + d[i], 0));
+  }
   const n = positions.length / 3;
   const out = new Float32Array(positions.length);
   const tx = -field.outward.y;
@@ -164,10 +172,17 @@ export function fieldFromDamage(v: VehicleParams, d: DamageSpec): CrushField {
   };
 }
 
-/** Crush field from the element crush of the detailed structure model (the most crushed face). */
+/** Crush field from the element crush of the detailed structure model: the most crushed face, the others in `more`. */
 export function fieldFromProfile(v: VehicleParams, dmg: VehicleDamage): CrushField | null {
+  const main = faceField(v, dmg, dmg.zone.face);
+  if (!main) return null;
+  const more = FACES.filter((f) => f.face !== dmg.zone.face)
+    .map((f) => faceField(v, dmg, f.face))
+    .filter((f): f is CrushField => !!f && f.peak > 0.03);
+  return more.length ? { ...main, more } : main;
+}
+function faceField(v: VehicleParams, dmg: VehicleDamage, face: Face): CrushField | null {
   if (!dmg.profile) return null;
-  const face = dmg.zone.face;
   const out = FACES.find((f) => f.face === face)!.outward;
   const tangent = { x: -out.y, y: out.x };
   const els = dmg.profile
@@ -237,6 +252,20 @@ export const FOLD_MAX = 0.1;
  * the depth of the damage.
  */
 export function crushAtPoint(field: CrushField, x: number, y: number, z: number, height: number, out: [number, number, number]): boolean {
+  if (!field.more) return crushByFace(field, x, y, z, height, out);
+  let any = false;
+  const sum = [0, 0, 0];
+  for (const f of [field, ...field.more])
+    if (crushByFace(f, x, y, z, height, out)) {
+      any = true;
+      sum[0] += out[0];
+      sum[1] += out[1];
+      if (Math.abs(out[2]) > Math.abs(sum[2])) sum[2] = out[2];
+    }
+  [out[0], out[1], out[2]] = sum;
+  return any;
+}
+function crushByFace(field: CrushField, x: number, y: number, z: number, height: number, out: [number, number, number]): boolean {
   out[0] = out[1] = out[2] = 0;
   const o = field.outward;
   const s = -x * o.y + y * o.x;

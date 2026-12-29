@@ -50,6 +50,27 @@ describe('kerbs', () => {
   });
 });
 
+describe('a wheel that slides sideways into a kerb', () => {
+  // heading along the kerb, sliding to the left into it
+  const slide = (v: number, height = 0.12, on = true) =>
+    simulatePostImpact(pair, [allWheels('rolling'), allWheels('locked')], [[0, 0, 0, 1, v, 0], [40, -40, 0, 0, 0, 0]], { dt: 0.002, tMax: 30, mu: 0.8, curbs: kerb(height), wheelBreaks: on });
+  it('slowly: nothing; faster: bent; fast: both wheels of that side break and fold under the car', () => {
+    expect(slide(4.2).wheelBreaks).toHaveLength(0);
+    const mid = slide(6);
+    expect(mid.wheelBreaks.length).toBeGreaterThan(0);
+    expect(mid.wheelBreaks.every((b) => b.damage.state === 'bent')).toBe(true);
+    const r = slide(9);
+    expect(r.wheelBreaks.map((b) => [b.wheel, b.damage.state]).sort()).toEqual([[0, 'broken'], [2, 'broken']]);
+    // the kerb holds the bottom of the left wheels: pushed to the right, under the car, the top leans out
+    expect(r.wheelBreaks[0].damage.camber).toBeLessThan(-0.8);
+  });
+  it('a low kerb lets the wheel ride up; the damage can be switched off; driving over a kerb straight breaks nothing', () => {
+    expect(slide(9, 0.05).wheelBreaks).toHaveLength(0);
+    expect(slide(9, 0.12, false).wheelBreaks).toHaveLength(0);
+    expect(run(10, 0.12).wheelBreaks).toHaveLength(0);
+  });
+});
+
 describe('dynamic load transfer', () => {
   it('braking with the front axle only: transfer shortens the stop, rear-only lengthens it', () => {
     const fr = [wheel('locked'), wheel('locked'), wheel('rolling'), wheel('rolling')];
