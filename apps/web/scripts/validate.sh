@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs the validation behind docs/walidacja/raport-walidacyjny.md (≈ 15–25 min on 4 cores).
+# Runs the validation behind docs/walidacja/raport-walidacyjny.md (≈ 40 min on 4 cores).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 OUT="${OUT:-$(mktemp -d)}"
