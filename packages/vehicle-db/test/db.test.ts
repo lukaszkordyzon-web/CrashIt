@@ -25,7 +25,10 @@ describe('vehicle catalogue', () => {
     expect(p.Iz).toBeGreaterThan(1800);
     expect(p.Iz).toBeLessThan(2800);
     const side = toVehicleParams(findModel('skoda-octavia-3')!, 75, 'left');
-    expect(side.crushB).toBeLessThan(p.crushB); // side structure is softer
+    // a whole side at a given depth takes about as much as the front: it is hit over a longer line, by less energy
+    expect(side.crushB).not.toBe(p.crushB);
+    // the heavier the car, the stiffer: cars are built to pass the same tests
+    expect(toVehicleParams(findModel('bmw-x5-g05')!).crushB).toBeGreaterThan(toVehicleParams(findModel('fiat-500')!).crushB);
   });
 
   it('search ignores case and diacritics', () => {

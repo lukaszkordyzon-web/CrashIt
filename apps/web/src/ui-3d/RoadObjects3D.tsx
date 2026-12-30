@@ -2,7 +2,7 @@ import { type Obstacle, OBSTACLE_PROPS, obstacleOutline, type SimOutcome, type S
 import { useFrame } from '@react-three/fiber';
 import { useMemo, useRef } from 'react';
 import * as THREE from 'three';
-import { posesAt } from '../playback';
+import { objectHits, posesAt } from '../playback';
 import { useApp } from '../store';
 import { barkMaterial, leafMaterial, leafShadow, treeModel } from './tree';
 
@@ -242,8 +242,8 @@ const DITCH_MAT = new THREE.MeshStandardMaterial({ color: '#4e5a30', roughness: 
 export function RoadObjects3D({ obstacles, focus, active }: { obstacles: Obstacle[]; focus: { x: number; y: number }; active: { scenario: Scenario; outcome: SimOutcome } | null }) {
   const falls = useMemo(() => {
     const out = new Map<number, { t: number; dir: number }>();
-    if (!active?.outcome.post) return out;
-    for (const ev of active.outcome.post.obstacleEvents) {
+    if (!active) return out;
+    for (const ev of objectHits(active.outcome)) {
       if (!ev.broken || out.has(ev.obstacle)) continue;
       const o = obstacles[ev.obstacle];
       if (!o) continue;

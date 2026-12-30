@@ -4,7 +4,8 @@ import type { RigidState } from '../impact/kudlich-slibar';
 import { Rk4 } from '../math/rk4';
 import { solveImpact } from '../impact/kudlich-slibar';
 import { bodyCorners, type VehicleParams } from '../model/vehicle';
-import { kerbPinch, kerbWheelDamage, type WheelDamage } from '../damage/wheels';
+import { damageFromProfile, kerbPinch, kerbWheelDamage, type WheelDamage } from '../damage/wheels';
+import { ObjectContact, type ObjectDent } from './object-crush';
 import { type Penetration, polygonPenetration } from './contact';
 import { DentedShape, dentedPenetration } from '../structure/shape';
 import { type WheelConfig, staticNormalLoads, wheelPositions } from '../model/wheel';
@@ -71,6 +72,10 @@ export interface PostImpactOptions {
    * (lower ground, soft soil, trip the car when it slides into them).
    */
   obstacles?: readonly Obstacle[];
+  /** Outlines of the cars: objects then press dents into them. With `contact.shapes` those are used. */
+  shapes?: [DentedShape, DentedShape];
+  /** Objects that lie broken already. */
+  brokenObstacles?: readonly number[];
   /** Roll-over (tripping on kerbs, ditches and barriers, rolling on the body). Default true. */
   rollover?: boolean;
   /**
@@ -262,6 +267,8 @@ export interface PostImpactResult {
   wheelBreaks: WheelBreak[];
   /** Impacts with roadside objects (only with options.obstacles). */
   obstacleEvents: ObstacleEvent[];
+  /** Dents left by them (only with the outlines of the cars). */
+  dents: ObjectDent[];
   /** Closest approach of each vehicle's CoG to each object [m], [vehicle][obstacle]. */
   obstacleNear: number[][];
   /** Roll-over of each vehicle. */
@@ -757,6 +764,7 @@ export function simulatePostImpact(
     if ((p.x - q.x) * pen.n.x + (p.y - q.y) * pen.n.y < BLOW) return false;
     // whatever comes of it, not again within a moment
     nextBlow = time + 0.05;
+    for (const key of [...touches.keys()]) letGo(key);
     const r = cc!.detailed!(st, [cc!.shapes![0].C, cc!.shapes![1].C], [ctx[0].ch?.pitch ?? 0, ctx[1].ch?.pitch ?? 0]);
     if (!r) return false;
     for (let i = 0; i < 2; i++) {
@@ -982,8 +990,11 @@ export function simulatePostImpact(
   };
 
   // ---- roll-over ----
-  /** Angular impulse about the roll axis from a horizontal impulse J (world) applied `lever` below the CoG. */
-  const rollKick = (i: number, Jx: number, Jy: number, lever: number): void => {
+  /**
+   * Angular impulse about the roll axis from a horizontal impulse J (world) applied `lever` below the CoG. `pushed`: by
+   * something that goes on pressing, so the car slides on instead of tipping about the struck edge.
+   */
+  const rollKick = (i: number, Jx: number, Jy: number, lever: number, pushed = false): void => {
     if (!rollOn || lever <= 0) return;
     const o = i * STATE_DIM;
     const R = roll[i];
@@ -996,7 +1007,7 @@ export function simulatePostImpact(
     if (Math.abs(dp) < 0.05) return;
     R.p += dp;
     // tipping about the struck edge: the CoG moves with the rotation (no slip at the edge)
-    if (!R.active) {
+    if (!R.active && !pushed) {
       const T0 = kineticOf(ctx[i], s, o);
       s[o + IV] = -R.p * R.g.h;
       s[o + IW] += T0 - kineticOf(ctx[i], s, o);
@@ -1185,7 +1196,30 @@ export function simulatePostImpact(
   // ---- roadside objects ----
   const obstacles = opts.obstacles && opts.obstacles.length ? opts.obstacles : null;
   const obsPoly = obstacles ? obstacles.map((o) => obstacleOutline(o)) : [];
-  const obsState = obstacles ? obstacles.map(() => ({ energy: 0, broken: false })) : [];
+  const obsState = obstacles ? obstacles.map((_, k) => ({ energy: 0, broken: !!opts.brokenObstacles?.includes(k) })) : [];
+  const dents: ObjectDent[] = [];
+  const touches = new Map<string, ObjectContact>();
+  /** Face each object has gone into, as long as it is there. */
+  const into = new Map<string, number>();
+  /** The car has let go of the object, or stopped against it: what is left, and the wheels it reached. */
+  const letGo = (key: string): void => {
+    const q = touches.get(key)!;
+    touches.delete(key);
+    const [i, k] = key.split(':').map(Number);
+    const depth = q.close();
+    if (depth < 0.01) return;
+    const st = q.shape.st.elements;
+    const of = (C: ArrayLike<number>) => damageFromProfile(vehicles[i], st.map((e, n) => ({ x: e.x, y: e.y, nx: e.nx, ny: e.ny, face: e.face, s: e.s, w: e.w, part: e.part, crush: C[n], dynamic: C[n] })), q.J, s[i * STATE_DIM + IPSI]).wheels;
+    const [was, now] = [of(q.before), of(q.shape.C)];
+    if (opts.wheelBreaks !== false) now.forEach((d, j) => d.state !== was[j].state && wheelDamage(i, j, { ...d, toe: d.toe - was[j].toe }));
+    // pressed on by the same object a moment later: still the same dent
+    const prev = dents.filter((d) => d.vehicle === i).at(-1);
+    if (prev && prev.obstacle === k && q.t0 - prev.t - prev.duration < 1.5) {
+      Object.assign(prev, { duration: Math.max(prev.duration, q.last - prev.t), crush: Float64Array.from(q.shape.C), depth: Math.max(prev.depth, depth), energy: prev.energy + q.energy, wheels: now });
+      return;
+    }
+    dents.push({ t: q.t0, duration: Math.max(0.02, q.last - q.t0), vehicle: i, obstacle: k, crush: Float64Array.from(q.shape.C), depth, energy: q.energy, dv: Math.hypot(q.J.x, q.J.y) / ctx[i].m, wheels: now });
+  };
   const obstacleEvents: ObstacleEvent[] = [];
   /** Closest approach of each vehicle's CoG to each object [m] (for contacts stated at the scene). */
   const obstacleNear: number[][] = [0, 1].map(() => (obstacles ?? []).map(() => Infinity));
@@ -1228,10 +1262,43 @@ export function simulatePostImpact(
         const q0 = poly[0];
         const reach = v.length + (P.line ? Infinity : 4);
         if (!P.line && Math.hypot(q0.x - cx, q0.y - cy) > reach) continue;
-        const pen = polygonPenetration(out, poly);
+        const key = `${i}:${k}`;
+        const shape = (cc?.shapes ?? opts.shapes)?.[i];
+        let touch = shape && touches.get(key);
+        const gave = touch?.give;
+        const pen = polygonPenetration(out, gave ? poly.map((q) => ({ x: q.x + gave.x, y: q.y + gave.y })) : poly);
+        if (touch && (pen.depth <= 0 || time - touch.last > 0.06)) {
+          letGo(key);
+          touch = undefined;
+        }
+        if (pen.depth <= 0) into.delete(key);
         if (pen.depth <= 0) continue;
         const c = Math.cos(s[o + IPSI]);
         const sn = Math.sin(s[o + IPSI]);
+        let press: ReturnType<ObjectContact['press']> = null;
+        if (shape) {
+          if (!touch) touches.set(key, (touch = new ObjectContact(time, shape, vehicles[i], into.get(key))));
+          const ob = obstacles[k];
+          if (P.line && ob.b) {
+            // not the shortest way out of the overlap: with a corner deep in it that is past the car's own front
+            const [ex, ey] = [ob.b.x - ob.a.x, ob.b.y - ob.a.y];
+            const l = Math.hypot(ex, ey) || 1;
+            const along = ((cx - ob.a.x) * ex + (cy - ob.a.y) * ey) / l;
+            const side = Math.sign((cx - ob.a.x) * ey - (cy - ob.a.y) * ex) || 1;
+            // (beside the end of the barrier the end itself is hit)
+            if (along > 0 && along < l) pen.n = { x: (-side * ey) / l, y: (side * ex) / l };
+          }
+          // a barrier always pushes square to its line, anything else against the face it has gone into
+          if (P.line || touch.face < 0) touch.aim({ x: c * pen.n.x + sn * pen.n.y, y: -sn * pen.n.x + c * pen.n.y });
+          into.set(key, touch.face);
+          press = touch.press({ x: cx, y: cy, psi: s[o + IPSI] }, poly, P.fMax, P.room);
+          if (!press) continue;
+          pen.point = press.point;
+          if (!P.line) {
+            const [fx, fy] = [touch.face === 0 ? 1 : touch.face === 1 ? -1 : 0, touch.face === 2 ? 1 : touch.face === 3 ? -1 : 0];
+            pen.n = { x: c * fx - sn * fy, y: sn * fx + c * fy };
+          }
+        }
         const u = s[o + IU];
         const vv = s[o + IV];
         const w = s[o + IR];
@@ -1243,18 +1310,18 @@ export function simulatePostImpact(
         const pvy = vy + w * rx;
         const n = pen.n; // vehicle → obstacle
         const vn = pvx * n.x + pvy * n.y;
-        const key = `${i}:${k}`;
         let ev = evOf.get(key);
         if (!ev) {
           ev = { t: time, vehicle: i, obstacle: k, point: pen.point, energy: 0, broken: false, deflection: 0 };
           evOf.set(key, ev);
           obstacleEvents.push(ev);
         }
-        ev.deflection = Math.max(ev.deflection, pen.depth);
+        ev.deflection = Math.max(ev.deflection, press ? press.depth + touch!.given : pen.depth);
         const rn = rx * n.y - ry * n.x;
         const mEff = 1 / (1 / ctx[i].m + (rn * rn) / ctx[i].I);
         let J = 0;
-        if (vn > 0) {
+        if (vn > 0 && press) J = Math.min(mEff * vn * (1 + P.e), press.F * h);
+        else if (vn > 0) {
           const Jstop = mEff * vn * (1 + P.e);
           // force carried: the object's yield force or the car's local crush force, whichever is smaller
           const wEff = P.line || obstacles[k].kind === 'shelter' ? Math.min(1.2, 0.4 + pen.depth) : 0.35;
@@ -1262,13 +1329,14 @@ export function simulatePostImpact(
           const F = Math.min(P.fMax, fCar);
           J = pen.depth > P.dMax ? Jstop : Math.min(Jstop, F * h);
         }
-        if (pen.depth > P.dMax + 0.02) {
+        if (!press && pen.depth > P.dMax + 0.02) {
           // bottomed out: no further intrusion
           const back = pen.depth - P.dMax;
           s[o + IX] -= back * n.x;
           s[o + IY] -= back * n.y;
         }
-        if (J <= 0) continue;
+        const hold = press && !P.line ? press.hold * h : 0;
+        if (J <= 0 && hold <= 0) continue;
         // friction along the face
         const tx = pvx - vn * n.x;
         const ty = pvy - vn * n.y;
@@ -1278,7 +1346,7 @@ export function simulatePostImpact(
         if (vt > 1e-6) {
           const rt = (rx * ty - ry * tx) / vt;
           const mT = 1 / (1 / ctx[i].m + (rt * rt) / ctx[i].I);
-          const Jt = Math.min(P.mu * J, mT * vt);
+          const Jt = Math.min(P.mu * J + hold, mT * vt);
           Jtx = (-Jt * tx) / vt;
           Jty = (-Jt * ty) / vt;
         }
@@ -1294,13 +1362,31 @@ export function simulatePostImpact(
         s[o + IW] += dT;
         quiet[i] = 0;
         ev.energy += dT;
+        if (press) {
+          if (vn > 0.1 || vt > 0.5) touch!.last = time;
+          touch!.J = { x: touch!.J.x + Jx, y: touch!.J.y + Jy };
+          if (press.crushing) touch!.energy += dT;
+        }
         obsState[k].energy += dT;
         if (obsState[k].energy > P.eBreak) {
           obsState[k].broken = true;
           ev.broken = true;
         }
         // a barrier pushes low on the body: it tips the car (a concrete profile lifts the wheel)
-        if (P.line) rollKick(i, Jx, Jy, cogHeightOf(v) - (obstacles[k].kind === 'concrete' ? 0.25 : 0.5));
+        if (P.line) {
+          const lever = cogHeightOf(v) - (obstacles[k].kind === 'concrete' ? 0.25 : 0.5);
+          if (press) {
+            // pressed for a tenth of a second, not struck: the weight holds against it all the while
+            const lat = -sn * Jx + c * Jy;
+            const net = Math.max(0, Math.abs(lat) * lever - ctx[i].m * g * roll[i].g.b * h) / Math.max(lever, 1e-6);
+            touch!.tip += Math.sign(lat) * net;
+            if (Math.abs(touch!.tip) * lever > 0.06 * (roll[i].Ic + ctx[i].m * (roll[i].g.b ** 2 + roll[i].g.h ** 2))) {
+              rollKick(i, -sn * touch!.tip, c * touch!.tip, lever, true);
+              touch!.tip = 0;
+            }
+          } else rollKick(i, Jx, Jy, lever);
+        }
+        if (press && obsState[k].broken) letGo(key);
       }
     }
   };
@@ -1422,6 +1508,7 @@ export function simulatePostImpact(
     if (opts.stopWhen?.(t, [driveState(0), driveState(1)])) break;
   }
   if (traj && traj[traj.length - 1].t < t) record(t);
+  for (const key of [...touches.keys()]) letGo(key);
   for (let i = 0; i < 2; i++) if (!frozen[i]) tStop[i] = t;
 
   return {
@@ -1436,6 +1523,7 @@ export function simulatePostImpact(
     curbEvents,
     wheelBreaks,
     obstacleEvents,
+    dents,
     obstacleNear,
     roofHits,
     ...(ctx[0].ch ? { chassis: ctx.map((c) => c.ch!.state) as [ChassisState, ChassisState] } : {}),

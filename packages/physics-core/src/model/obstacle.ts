@@ -19,7 +19,7 @@ export interface Obstacle {
  * Mechanical properties of an object against a car.
  * - fMax: force the object can carry while it yields [N] (a steel column bends, a guardrail deflects);
  * - eBreak: energy after which it breaks off / collapses [J] (Infinity: never);
- * - dMax: deflection + local crush of the car before the contact turns rigid [m];
+ * - dMax (cars without a structure): deflection + local crush of the car before the contact turns rigid [m];
  * - e, mu: restitution and friction of the contact; size: radius of a post / half-thickness of a barrier [m].
  */
 export interface ObstacleProps {
@@ -30,20 +30,22 @@ export interface ObstacleProps {
   e: number;
   mu: number;
   size: number;
+  /** How far the object itself gives way before it holds for good [m] (cars with a structure that is crushed). */
+  room: number;
   /** Height of the object [m] (3D, and a barrier's lever for tripping the car). */
   height: number;
   line: boolean;
 }
 
 export const OBSTACLE_PROPS: Record<ObstacleKind, ObstacleProps> = {
-  lamp: { label: 'latarnia (słup oświetleniowy)', fMax: 70_000, eBreak: 45_000, dMax: 0.9, e: 0.05, mu: 0.3, size: 0.09, height: 8, line: false },
-  signal: { label: 'słup sygnalizacji świetlnej', fMax: 90_000, eBreak: 70_000, dMax: 0.9, e: 0.05, mu: 0.3, size: 0.1, height: 4.5, line: false },
-  utility: { label: 'słup energetyczny (betonowy)', fMax: 400_000, eBreak: 350_000, dMax: 0.9, e: 0.08, mu: 0.3, size: 0.16, height: 10, line: false },
-  tree: { label: 'drzewo', fMax: 500_000, eBreak: Infinity, dMax: 0.9, e: 0.08, mu: 0.35, size: 0.2, height: 9, line: false },
-  shelter: { label: 'wiata przystankowa', fMax: 90_000, eBreak: 80_000, dMax: 1.0, e: 0.05, mu: 0.4, size: 0, height: 2.6, line: false },
-  guardrail: { label: 'bariera stalowa (energochłonna)', fMax: 110_000, eBreak: Infinity, dMax: 1.2, e: 0.05, mu: 0.25, size: 0.15, height: 0.75, line: true },
-  concrete: { label: 'bariera betonowa', fMax: 1.5e6, eBreak: Infinity, dMax: 0.25, e: 0.15, mu: 0.3, size: 0.3, height: 0.81, line: true },
-  ditch: { label: 'rów', fMax: 0, eBreak: Infinity, dMax: 0, e: 0, mu: 0, size: 0, height: 0, line: true },
+  lamp: { room: 0.6, label: 'latarnia (słup oświetleniowy)', fMax: 70_000, eBreak: 45_000, dMax: 0.9, e: 0.05, mu: 0.3, size: 0.09, height: 8, line: false },
+  signal: { room: 0.5, label: 'słup sygnalizacji świetlnej', fMax: 90_000, eBreak: 70_000, dMax: 0.9, e: 0.05, mu: 0.3, size: 0.1, height: 4.5, line: false },
+  utility: { room: 0.06, label: 'słup energetyczny (betonowy)', fMax: 400_000, eBreak: 350_000, dMax: 0.9, e: 0.08, mu: 0.3, size: 0.16, height: 10, line: false },
+  tree: { room: 0.05, label: 'drzewo', fMax: 500_000, eBreak: Infinity, dMax: 0.9, e: 0.08, mu: 0.35, size: 0.2, height: 9, line: false },
+  shelter: { room: 1, label: 'wiata przystankowa', fMax: 90_000, eBreak: 80_000, dMax: 1.0, e: 0.05, mu: 0.4, size: 0, height: 2.6, line: false },
+  guardrail: { room: 1.1, label: 'bariera stalowa (energochłonna)', fMax: 110_000, eBreak: Infinity, dMax: 1.2, e: 0.05, mu: 0.25, size: 0.15, height: 0.75, line: true },
+  concrete: { room: 0.05, label: 'bariera betonowa', fMax: 1.5e6, eBreak: Infinity, dMax: 0.25, e: 0.15, mu: 0.3, size: 0.3, height: 0.81, line: true },
+  ditch: { room: 0, label: 'rów', fMax: 0, eBreak: Infinity, dMax: 0, e: 0, mu: 0, size: 0, height: 0, line: true },
 };
 
 /** Shelter box half sizes [m]: along its long side, across. */

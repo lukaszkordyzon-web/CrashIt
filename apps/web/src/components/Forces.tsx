@@ -6,6 +6,7 @@ import { STRESS_RAMP } from '../ui-3d/stressLook';
 import { contactIndex, crushedParts, memberText, type PartLoad, partLoads, wheelLoads } from '../forces';
 import { useActive, useApp } from '../store';
 import { looseParts } from '../loose';
+import { OBJECT_ACC } from '../simple/freerun';
 import { useUi } from '../store-extra';
 import { useView3D } from '../ui-3d/viewState';
 import { WHEEL_NAME, wheelText } from './Safety';
@@ -286,7 +287,8 @@ function Damaged({ sc, out, i, loads }: { sc: Scenario; out: SimOutcome; i: 0 | 
       Koło {WHEEL_NAME[b.wheel]}: {wheelText(b.damage)}. {b.damage.state === 'flat' ? 'Najechało na krawężnik' : 'Uderzyło bokiem o krawężnik'} przy {Math.round(b.speed * 3.6)} km/h.
     </p>
   ));
-  if (!dmg || out.status === 'NO_CONTACT')
+  const dents = (out.dents ?? []).filter((d) => d.vehicle === i && d.depth >= 0.02);
+  if (!dmg || (out.status === 'NO_CONTACT' && !dents.length))
     return kerbed.length ? (
       <div className="forces-damage" data-testid="forces-damage">
         <b>Uszkodzone elementy P{i + 1}</b>
@@ -360,6 +362,11 @@ function Damaged({ sc, out, i, loads }: { sc: Scenario; out: SimOutcome; i: 0 | 
           <p className="muted small">Ocena dla typowego układu auta, nie dane tego modelu.</p>
         </div>
       )}
+      {dents.map((d) => (
+        <p key={`d${d.t}`} data-testid="forces-dent">
+          Uderzenie w {sc.obstacles?.[d.obstacle] ? OBJECT_ACC[sc.obstacles[d.obstacle].kind] : 'obiekt przy drodze'}: wgniecenie do {Math.round(d.depth * 100)} cm, prędkość zmieniła się o {Math.round(d.dv * 3.6)} km/h, zgniot auta pochłonął {(d.energy / 1000).toFixed(d.energy < 9500 ? 1 : 0).replace('.', ',')} kJ.
+        </p>
+      ))}
       {late.map((s) => (
         <p key={s.t}>
           Kolejne uderzenie po {s.t.toFixed(1).replace('.', ',')} s: prędkość tego auta zmieniła się o {Math.round(s.dv[i] * 3.6)} km/h, zgniot pochłonął {(s.energy[i] / 1000).toFixed(s.energy[i] < 9500 ? 1 : 0).replace('.', ',')} kJ.

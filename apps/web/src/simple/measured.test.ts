@@ -37,7 +37,7 @@ describe('inspection measurements as evidence', () => {
     expect(sc.evidence.pdof[1]).not.toBeNull();
     const atTruth = computeCost(sc, DEMO_TRUTH, simulate(sc, DEMO_TRUTH)).terms.find((t) => t.key === 'crush2')!;
     expect(Math.abs(atTruth.sigma)).toBeLessThan(0.5);
-    const fast = { ...DEMO_TRUTH, v1: DEMO_TRUTH.v1 * 1.35 };
+    const fast = { ...DEMO_TRUTH, v1: DEMO_TRUTH.v1 * 1.6 };
     const atFast = computeCost(sc, fast, simulate(sc, fast)).terms.find((t) => t.key === 'crush2')!;
     expect(atFast.sigma).toBeGreaterThan(1);
   });

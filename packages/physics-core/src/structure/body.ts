@@ -68,7 +68,7 @@ export const ELASTIC_RANGE = 0.02;
 const COLLAPSE: Record<Face, number> = { front: 1.4, rear: 1.4, left: 2, right: 2 };
 /** The stiff fronts and sides of cars of the last fifteen years or so reach about the same load much earlier. */
 const collapseDepth = (face: Face, B: number): number =>
-  face === 'front' ? Math.max(0.45, 1.4 - (0.95 * Math.max(0, B - 450e3)) / 450e3) : face === 'rear' ? COLLAPSE.rear : Math.max(0.7, 2 - (1.3 * Math.max(0, B - 170e3)) / 160e3);
+  face === 'front' ? Math.max(0.75, 1.4 - (0.65 * Math.max(0, B - 450e3)) / 250e3) : face === 'rear' ? COLLAPSE.rear : Math.max(0.7, 2 - (1.3 * Math.max(0, B - 170e3)) / 160e3);
 /** Slope left after the collapse, as a share of B. */
 const COLLAPSE_SLOPE = 1;
 
@@ -132,8 +132,8 @@ function outlinePoints(v: VehicleParams, spacing: number) {
   const xf = cogToFront(v);
   const xr = -cogToRear(v);
   const hw = v.width / 2;
-  const rf = Math.min(0.34, 0.19 * v.width);
-  const rr = Math.min(0.26, 0.14 * v.width);
+  const rf = v.barrier ? (v.barrier.round ?? 0.02) : Math.min(0.34, 0.19 * v.width);
+  const rr = v.barrier ? rf : Math.min(0.26, 0.14 * v.width);
   type Seg = { kind: 'line'; a: [number, number]; b: [number, number]; n: [number, number] } | { kind: 'arc'; c: [number, number]; r: number; t0: number; t1: number };
   // counter-clockwise starting at the front centre
   const segs: Seg[] = [
@@ -180,12 +180,13 @@ export function buildStructure(v: VehicleParams, spacing = 0.12): Structure {
   const els: CrushElement[] = pts.map((p) => {
     const face = faceOf(p.nx, p.ny);
     const s = face === 'front' || face === 'rear' ? p.y : p.x;
+    if (v.barrier) return { x: p.x, y: p.y, nx: p.nx, ny: p.ny, w: p.w, face, s, part: 'bumper', A: v.barrier.A, B: v.barrier.B, knees: v.barrier.knees ?? [], cs: Infinity, fs: 0, ks: 0 };
     const law = localLaw(v, face, s, p.corner);
     const { A, B } = faceStiffness(v, face);
     return { x: p.x, y: p.y, nx: p.nx, ny: p.ny, w: p.w, face, s, part: law.part, A: A * law.k, B: B * law.k, knees: law.knees.map(([d, k]) => [d, k * law.k] as [number, number]), cs: Infinity, fs: 0, ks: 0 };
   });
   // normalise the local factors per face so that a uniform full-face crush keeps the CRASH3 energy of the face
-  for (const face of ['front', 'rear', 'left', 'right'] as Face[]) {
+  for (const face of v.barrier ? [] : (['front', 'rear', 'left', 'right'] as Face[])) {
     const f = els.filter((e) => e.face === face);
     const { A, B } = faceStiffness(v, face);
     const wsum = f.reduce((s, e) => s + e.w, 0);
@@ -234,6 +235,30 @@ export function buildStructure(v: VehicleParams, spacing = 0.12): Structure {
   });
   const radius = Math.max(...hullPts.map((p) => Math.hypot(p.x, p.y)));
   return { elements: els, hull, hullPts, radius, buckets };
+}
+
+/* ------------------------------ dent shape ------------------------------ */
+
+/**
+ * What stands beside a dent is drawn in with it: sills, beams and sheet metal do not end at the edge of the thing that hit
+ * them. The dent of a 25 cm post in a side is some 60 cm wide at half its depth and fades out over 60–90 cm; the ends of
+ * the car, tied by the bumper beam, give way over a shorter length.
+ */
+const DRAW: Record<Face, number> = { left: 0.62, right: 0.62, front: 0.3, rear: 0.3 };
+export function drawIn(v: VehicleParams, els: CrushElement[], c: ArrayLike<number>): number[] {
+  if (v.barrier) return Array.from(c);
+  const n = els.length;
+  // element to element first: sheet metal does not fold in 12 cm steps
+  const a = els.map((_, i) => Math.max(c[i] * 0.6 + 0.2 * (c[(i + n - 1) % n] + c[(i + 1) % n]), 0.85 * c[i]));
+  return els.map((e, i) => {
+    let m = a[i];
+    for (let j = 0; j < n; j++) {
+      if (els[j].face !== e.face || a[j] <= m) continue;
+      const d = Math.abs(els[j].s - e.s) / DRAW[e.face];
+      if (d < 1) m = Math.max(m, a[j] * (1 - d) ** 1.3);
+    }
+    return m;
+  });
 }
 
 /* --------------------------- force–crush law --------------------------- */

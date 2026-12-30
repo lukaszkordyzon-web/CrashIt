@@ -62,11 +62,23 @@ export const BEAM_TIE = 0.25;
  * partial overlap is stiffer per metre of its width than a full one). `lo`…`hi`: the part of the face that is hit [m].
  */
 export function beamGain(v: VehicleParams, face: Face, lo: number, hi: number): number {
-  if (face === 'left' || face === 'right') return 1;
+  if (v.barrier || face === 'left' || face === 'right') return 1;
   const r = 0.3 * v.width;
   const has = (y: number) => lo < y + 0.05 && hi > y - 0.05;
   // both rails hit: nothing to share; none (a pole in the middle, a scrape along the wing): only in the middle does the beam pull
   if (has(r) && has(-r)) return 1;
   if (has(r) || has(-r)) return 1 + BEAM_TIE;
   return lo < 0.15 && hi > -0.15 ? 1 + BEAM_TIE / 2 : 1;
+}
+
+/**
+ * Sill, roof rail and door beams carry a load on the side past the edges of whatever hits it: this much width of the
+ * side works besides the part that is hit [m]. From the pole and trolley tests of docs/walidacja/testy-nhtsa.json.
+ */
+export const SIDE_SPREAD = 0.6;
+
+/** Stiffness per metre of a side hit over `width` [m], against a hit over a trolley's or a car's front. */
+export function spreadGain(width: number): number {
+  const w = Math.max(0.2, Math.min(1.7, width));
+  return ((w + SIDE_SPREAD) / w) * (1.7 / (1.7 + SIDE_SPREAD));
 }

@@ -69,10 +69,27 @@ export class DentedShape {
     const k = this.byFace[f].k;
     this.C[k[i]] += d;
     this.C[k[i + 1]] += d;
+    this.pts = null;
     return k[this.part < 0.5 ? i : i + 1];
   }
+  /** Index of the element of a face nearest to s. */
+  elementAt(f: number, s: number): number {
+    const i = this.seat(f, s);
+    return this.byFace[f].k[this.part < 0.5 ? i : i + 1];
+  }
+  /** Pushes one element in to the depth c. */
+  pressTo(k: number, c: number): void {
+    if (c <= this.C[k]) return;
+    this.C[k] = c;
+    this.pts = null;
+  }
+  /** New crush of every element [m]. */
+  set(crush: ArrayLike<number>): void {
+    this.C.set(crush);
+    this.pts = null;
+  }
   private pts: Float64Array | null = null;
-  /** Every element of the outline where it is now [x, y, …]; for a shape that no longer changes. */
+  /** Every element of the outline where it is now [x, y, …]; for a shape changed by its methods only. */
   get outline(): Float64Array {
     if (!this.pts) {
       const q = { x: 0, y: 0 };

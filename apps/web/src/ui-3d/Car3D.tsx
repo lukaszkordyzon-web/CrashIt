@@ -13,7 +13,7 @@ import { heightOn, lieDown, outerPoints } from './rest';
 import { ForceArrows } from './ForceArrows';
 import { bindBars, LOADED, SOFT, stressLook } from './stressLook';
 import { studioLight } from './Studio';
-import { brakingAt, firstCrush, laterCrush, posesAt, steerAt, skidsBefore, rollAt, staticAttitude, suspensionTrack, wheelAngles } from '../playback';
+import { blowsOf, brakingAt, firstCrush, laterCrush, posesAt, steerAt, skidsBefore, rollAt, staticAttitude, suspensionTrack, wheelAngles } from '../playback';
 import { caseCurbs } from '../simple/case';
 import { getActive, replayEnd, useActive, useApp } from '../store';
 import { carBody, type MatName } from './carBody';
@@ -209,7 +209,7 @@ function cutLoose(sc: Scenario, o: SimOutcome, i: number, parts: Part[], body: R
   const list = looseParts(sc, o, i);
   const crushed = [0, 1].map((k) => o.detail!.profile[k].map((e) => ({ x: e.x - e.nx * e.crush, y: e.y - e.ny * e.crush })));
   const loose = list.map((part, no): Loose => {
-    const k = firstCrush(part.t0, o);
+    const k = firstCrush(part.t0, o, i);
     const pieces: Loose['pieces'] = [];
     const box = new THREE.Box3();
     if (!part.key.startsWith('wheel'))
@@ -347,8 +347,7 @@ function cracked(p: Part, index: number[]): Part {
 
 /** When a wheel lost its air or was dented in the impacts: in the first one, or a later one that added to it [s]. */
 function hurtAt(o: SimOutcome | undefined, i: number, j: number): number {
-  const st = o?.stages ?? [];
-  const s = st.find((q) => q.wheels[i][j].flat || (q.wheels[i][j].rim ?? 0) > 0.008);
+  const s = o && blowsOf(o, i).find((q) => q.wheels[j].flat || (q.wheels[j].rim ?? 0) > 0.008);
   return (s?.t ?? 0) + 0.03;
 }
 
@@ -418,7 +417,7 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
       const p = deformAll(custom ? custom.meshes.map((m) => ({ geom: m.geometry, mat: 'custom', material: m.paintable ? paint : m.material })) : body3d.parts, spec.field, spec.v.height, spec.first);
       if (!custom && spec.field) {
         const at = (f: CrushField | null | undefined, d: WheelDamage[] | null | undefined) => body3d.wheels.map((w, j) => wheelAt(w, f, d?.[j]));
-        const [end, first] = [at(spec.field, spec.wheelDmg), at(spec.first, spec.outcome?.stages?.[0]?.wheels[index])];
+        const [end, first] = [at(spec.field, spec.wheelDmg), at(spec.first, spec.outcome && blowsOf(spec.outcome, index)[0]?.wheels)];
         for (const q of p) {
           if (!q.morph || !WRAPS.has(q.mat)) continue;
           roundWheels(q.morph.base, q.morph.delta, body3d.wheels, end);
@@ -592,8 +591,8 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
       body.current.rotation.set(att.roll + sag[1], att.pitch + sag[2], 0, 'YXZ');
       wheels.current.forEach((w, j) => w && (w.position.z = body3d.wheels[j].r + att.wheelZ[j] - (soft[j] ?? 0)));
     }
-    const progress = spec.staticPose ? 1 : firstCrush(st.time, spec.outcome);
-    const later = spec.staticPose ? 1 : laterCrush(st.time, spec.outcome);
+    const progress = spec.staticPose ? 1 : firstCrush(st.time, spec.outcome, index);
+    const later = spec.staticPose ? 1 : laterCrush(st.time, spec.outcome, index);
     // glass and lamps go with the first impact that reaches this car
     const burst = spec.first === null ? later : progress;
     const roofNow = blows.length ? (['left', 'right'] as const).map((s) => blows.reduce((a, h) => (h.side === s ? Math.max(a, h.crush * Math.max(0, Math.min(1, (st.time - h.t + 0.02) / 0.08))) : a), 0)) : null;
@@ -620,7 +619,7 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
         drive(spec.first, progress * (1 - later));
         drive(spec.field, later);
       }
-      const d0 = spec.outcome?.stages?.[0].wheels[index][j] ?? d;
+      const d0 = (spec.outcome && blowsOf(spec.outcome, index)[0]?.wheels[j]) ?? d;
       let lean = d && d0 ? d0.camber * progress + (d.camber - d0.camber) * later : 0;
       let toe = d && d0 ? d0.toe * progress + (d.toe - d0.toe) * later : 0;
       // bent by a kerb, or broken off its arm and folded under the car

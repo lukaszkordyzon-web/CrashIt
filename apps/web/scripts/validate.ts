@@ -12,22 +12,21 @@
 import { computePosterior, ParamSpace, runCem, SyncEvaluator } from '@crashit/cem-solver';
 import {
   allWheels,
-  crash3Energy,
-  eesFromEnergy,
   maxSteer,
   minTurnRadius,
   type ParamValues,
   pathDriver,
   simulate,
-  simulateDeformable,
+  runCrashTest,
   simulatePostImpact,
   type Vec2,
 } from '@crashit/physics-core';
-import { findModel, stiffnessFor, toVehicleParams } from '@crashit/vehicle-db';
+import { findModel, toVehicleParams } from '@crashit/vehicle-db';
 import { readdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { buildScenario } from '../src/simple/case';
 import { DEMO_TRUTH, demoCase } from '../src/simple/demo';
+import { compare, type RefTest, summary } from './crashtests';
 
 const kmh = (v: number) => v / 3.6;
 const D = 180 / Math.PI;
@@ -45,21 +44,50 @@ function rng(seed: number) {
   return { u, n, in: (lo: number, hi: number) => lo + (hi - lo) * u() };
 }
 
-/** Published crush of cars of the list in the NHTSA frontal test: model, load [kg], name, speed [km/h], crush from–to [cm]. */
-const WALL_TESTS: Array<[string, number, string, number, number, number]> = [
-  ['vw-golf-7', 180, 'VW Golf VII (hatchback 2015 i kombi 2016)', 56.1, 36, 45],
-  ['vw-tiguan-2', 180, 'VW Tiguan II (2018)', 56.6, 40, 40],
-  ['bmw-x5-g05', 180, 'BMW X5 G05 (2019)', 56.3, 41, 41],
+/** Cars of the list that NHTSA tested: model of the list, name in the reference data. */
+const LISTED: Array<[string, RegExp]> = [
+  ['vw-tiguan-2', /2018 Volkswagen Tiguan/],
+  ['audi-a4-b9', /2017 Audi A4/],
+  ['audi-q5-fy', /2018 Audi Q5/],
+  ['hyundai-tucson-4', /2022 Hyundai Tucson/],
+  ['bmw-x5-g05', /2019 BMW X5/],
+  ['toyota-corolla-e210', /2019 Toyota Corolla Hatch/],
 ];
+const TESTS = JSON.parse(readFileSync(new URL('../../../docs/walidacja/testy-nhtsa.json', import.meta.url), 'utf8')) as RefTest[];
+const TEST_NAME = { wall: 'ściana sztywna, 56 km/h', side: 'wózek w bok, 62 km/h', pole: 'słup w bok, 32 km/h' };
 
-const NRD = 'https://nrd-static.nhtsa.dot.gov/reports/vehdb/';
-const SOURCES: Array<[string, string, string]> = [
-  ['VW Golf 3-drzwiowy 2015 (O20155803), 56,1 km/h', '356 mm', ''],
-  ['VW Golf SportWagen 2016 (M20165800), 56,05 km/h', '450 mm', ''],
-  ['VW Tiguan 2018 (NCAP-TRC-18-003), 56,64 km/h', '395 mm', ''],
-  ['BMW X5 2019 (NCAP-TRC-19-003), 56,34 km/h', '410 mm', ''],
-  ['baza raportów', 'NHTSA Vehicle Crash Test Database', NRD],
-];
+/** Section of the report on the crash tests. */
+function crashTests(): string[] {
+  const L = ['### Zgniot w testach zderzeniowych', ''];
+  const cm = (x: number) => x.toFixed(1).replace('.', ',');
+  L.push(`Ten sam model zderzenia, który liczy wypadki, przeprowadzono przez ${TESTS.length} prób z raportów NHTSA (\`testy-nhtsa.json\`: masa, wymiary, prędkość i zmierzony zgniot każdego auta). Próby są znormalizowane: ściana sztywna 56 km/h, wózek 1367 kg w bok 62 km/h, słup 254 mm w bok 32 km/h. Próba ze słupem jest taka sama jak w Euro NCAP; Euro NCAP nie publikuje zgniotów w centymetrach, dlatego punktem odniesienia są raporty NHTSA.`, '');
+  L.push('Sztywność dobrano na połowie prób; druga połowa tylko sprawdza wynik.', '');
+  for (const [title, q] of [['Próby użyte do doboru', TESTS.filter((t) => t.fit)], ['Próby tylko sprawdzające', TESTS.filter((t) => !t.fit)]] as const) {
+    L.push(`**${title}**`, '', '| próba | miejsce | pomiar, średnio [cm] | rozrzut między autami | model, średnio [cm] | średni błąd dla jednego auta [cm] |', '|---|---|---|---|---|---|');
+    for (const s of summary(q.map((t) => compare(t)))) for (const k of s.stats) L.push(`| ${TEST_NAME[s.test]} (${s.n}) | ${k.label} | ${cm(k.m)} | ± ${cm(k.sd)} | ${cm(k.c)} | ${cm(k.abs)} |`);
+    L.push('');
+  }
+  L.push('**Auta z listy programu, które były w tych próbach** (największy zgniot; ściana: środek przodu)', '', '| auto | ściana: pomiar / model [cm] | wózek w bok | słup w bok |', '|---|---|---|---|');
+  for (const [id, re] of LISTED) {
+    const v = toVehicleParams(findModel(id)!, 180);
+    const cell = (kind: RefTest['test']) => {
+      const q = TESTS.filter((t) => t.test === kind && re.test(t.name));
+      if (!q.length) return '–';
+      const c = q.map((t) => compare(t, {}, v));
+      return `${c.map((r) => r.m[0].toFixed(0)).join(' i ')} / ${c[0].c[0].toFixed(0)}`;
+    };
+    L.push(`| ${findModel(id)!.make} ${findModel(id)!.model} | ${cell('wall')} | ${cell('side')} | ${cell('pole')} |`);
+  }
+  L.push('', 'Sztywność tych aut dobrano osobno do ich własnych prób, więc ta tabela pokazuje dopasowanie, a nie niezależny sprawdzian. Dwie próby tego samego auta potrafią się różnić o ponad 10 cm.', '');
+  const odb = LISTED.map(([id]) => {
+    const r = runCrashTest('odb', toVehicleParams(findModel(id)!, 180));
+    const most = (k: 0 | 1) => Math.max(...r.profile[k].filter((e) => e.face === 'front').map((e) => e.dynamic)) * 100;
+    return most(0) + most(1);
+  });
+  L.push(`Dawna próba Euro NCAP (przesunięta bariera odkształcalna, 64 km/h): auto i bariera razem uginają się w modelu o ${Math.min(...odb).toFixed(0)}–${Math.max(...odb).toFixed(0)} cm; w opublikowanych próbach IIHS z tą samą barierą 125–159 cm (Nolan, 17. konferencja ESV).`, '');
+  L.push('Narożniki przodu gniotą się w modelu za głęboko: prawdziwe auto ma przód zaokrąglony, a pomiar odnosi się do kształtu sprzed próby. Sztywność tyłu jest orientacyjna i niesprawdzona. Uderzenie przodem w słup lub drzewo nie ma tu własnej próby.', '');
+  return L;
+}
 
 function physics() {
   const oct = toVehicleParams(findModel('skoda-octavia-3')!, 75, 'front');
@@ -130,38 +158,6 @@ function physics() {
     basis: 'zasada zachowania energii',
     ok: out.impact.eDef <= lost * 1.01,
   });
-  // 5. CRASH3 stiffness table against a frontal rigid-barrier test at 56 km/h (NCAP-like)
-  const mid = stiffnessFor(findModel('skoda-octavia-3')!, 'front');
-  const mass = 1400;
-  const target = 0.5 * mass * kmh(56) ** 2;
-  let lo = 0;
-  let hi = 2;
-  for (let k = 0; k < 60; k++) {
-    const c = 0.5 * (lo + hi);
-    if (crash3Energy([c, c], 1.6, mid.A, mid.B) < target) lo = c;
-    else hi = c;
-  }
-  res.push({
-    name: 'Zgniot czołowy przy 56 km/h w sztywną ścianę (1400 kg, szer. 1,6 m, sztywność klasy „mid”)',
-    model: `${(lo * 100).toFixed(0)} cm (EES kontrolnie ${(eesFromEnergy(crash3Energy([lo, lo], 1.6, mid.A, mid.B), mass) * 3.6).toFixed(0)} km/h)`,
-    reference: '36–45 cm',
-    basis: 'największy zgniot aut z listy w testach NHTSA (tabela niżej)',
-    ok: lo > 0.3 && lo < 0.51,
-  });
-  // 6. the same with the structure model, car by car, against the crush measured by NHTSA
-  for (const [id, load, name, v, lo2, hi2] of WALL_TESTS) {
-    const c = toVehicleParams(findModel(id)!, load, 'front');
-    const u = kmh(v);
-    const r = simulateDeformable([c, c], [{ x: -4, y: 0, psi: 0, vx: u, vy: 0, omega: 0 }, { x: 4, y: 0, psi: Math.PI, vx: -u, vy: 0, omega: 0 }], { e: 0.1, muC: 0.5 })!;
-    const m = Math.max(...r.profile[0].filter((e) => e.face === 'front' && Math.abs(e.s) < 0.5).map((e) => e.crush)) * 100;
-    res.push({
-      name: `Test NHTSA, ściana sztywna ${String(v).replace('.', ',')} km/h: ${name}`,
-      model: `${m.toFixed(0)} cm`,
-      reference: lo2 === hi2 ? `${lo2} cm` : `${lo2}–${hi2} cm`,
-      basis: 'największy zgniot trwały podany w raportach NHTSA NCAP; w modelu zgniot środkowej części przodu',
-      ok: m > lo2 - 6 && m < hi2 + 6,
-    });
-  }
   return res;
 }
 
@@ -222,17 +218,14 @@ function report(dir: string, outPath: string) {
   L.push(
     '- **Weryfikacja fizyki** (rozdz. 1): czy model zgadza się z rozwiązaniami w postaci zamkniętej i zasadami zachowania oraz czy jego parametry dają typowe rzędy wielkości.',
     '- **Eksperymenty bliźniacze** (rozdz. 2): czy metoda odwrotna odnajduje znaną „prawdę” i czy jej przedziały 90 % są uczciwe (zawierają prawdę w ok. 90 % przypadków). Dowody generuje sam model, z dodanym szumem pomiarowym.',
-    '- **Porównanie z testami rzeczywistymi** jest na razie wąskie: największy zgniot trwały trzech aut z listy w czołowym teście NHTSA (ściana sztywna, ok. 56 km/h). Do tych samych testów dobrano sztywność przodów, więc zgodność pokazuje, że model je odtwarza, a nie że przewidział je niezależnie.',
+    '- **Porównanie z testami zderzeniowymi** (rozdz. 1): zgniot w ok. 160 próbach NHTSA (ściana, wózek w bok, słup w bok), z podziałem na próby użyte do doboru sztywności i próby tylko sprawdzające.',
     '- **Czego tu nie ma:** porównania ruchu po zderzeniu z testami dwóch aut (RICSAC) ani uderzeń w tył. Eksperyment bliźniaczy nie wykryje błędu modelu fizycznego, który jest wspólny dla generowania i odtwarzania dowodów.',
     '',
   );
   L.push('## 1. Weryfikacja fizyki', '', '| wielkość | model | odniesienie | podstawa | wynik |', '|---|---|---|---|---|');
   for (const p of phys) L.push(`| ${p.name} | ${p.model} | ${p.reference} | ${p.basis} | ${p.ok ? '✓' : '⚠ odbiega'} |`);
   L.push('');
-  L.push('Źródła zgniotów w testach NHTSA (wartości z publicznych raportów, odczytane z wyników wyszukiwania — pełnych plików nie dało się pobrać w środowisku, w którym powstał raport):', '');
-  for (const [name, crush, url] of SOURCES) L.push(`- ${name}: ${crush}${url ? ` — <${url}>` : ''}`);
-  L.push('', 'Obciążenie aut w teście (180 kg ponad masę własną) jest przyjęte, nie odczytane z raportów.', '');
-  L.push('Uderzenie w bok barierą NHTSA (ok. 62 km/h) sprawdzono tylko zgrubnie, bo opublikowane zgnioty dotyczą innych aut (Tiguan z 2025 r. 163 mm, Tesla Model 3 176 mm, Mazda 3 198 mm, Hyundai Santa Fe 220 mm, Buick LaCrosse 332 mm). Model daje średnio ok. 23–24 cm, a w najgłębszym miejscu 41–45 cm, czyli w jednym punkcie za dużo. Sztywność tyłu jest orientacyjna i niesprawdzona.', '');
+  L.push(...crashTests());
   L.push('## 2. Eksperymenty bliźniacze', '');
   L.push(
     'Scenariusz: zderzenie boczne na skrzyżowaniu (jak przykład w programie). Losowane: v₁ 30–80 km/h, v₂ 20–60 km/h, miejsce zderzenia ±0,6 m, korekty kierunków ±3,4°, restytucja 0,05–0,25, tarcie karoserii 0,3–0,7, μ jezdni 0,8 ± 0,06.',
@@ -281,7 +274,8 @@ function report(dir: string, outPath: string) {
 }
 
 const [mode, a, b] = process.argv.slice(2);
-if (mode === 'physics') console.log(JSON.stringify(physics()));
+if (mode === 'tests') console.log(crashTests().join('\n'));
+else if (mode === 'physics') console.log(JSON.stringify(physics()));
 else if (mode === 'twin') console.log(JSON.stringify(await twin(Number(a), b === 'minimal' ? 'minimal' : 'full')));
 else if (mode === 'report') report(a, b);
 else {

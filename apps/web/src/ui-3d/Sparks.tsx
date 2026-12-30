@@ -3,7 +3,7 @@ import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import { useApp } from '../store';
-import { posesAt } from '../playback';
+import { objectHits, posesAt } from '../playback';
 
 interface Spark {
   t0: number;
@@ -43,6 +43,14 @@ export function Sparks({ sc, out }: { sc: Scenario; out: SimOutcome }) {
       const next = posesAt(sc, out, q.t + 0.05);
       for (const i of [0, 1]) burst(Math.round(Math.min(120, q.energy / 700)), q.point, 0.4, { x: (next[i].x - at[i].x) / 0.05, y: (next[i].y - at[i].y) / 0.05 }, () => q.t + 0.004 + Math.min(0.12, q.duration!) * r(), 3);
     });
+    // steel, concrete and wood by the road
+    for (const d of out.dents ?? []) {
+      if (d.energy < 2000) continue;
+      const at = posesAt(sc, out, d.t)[d.vehicle];
+      const next = posesAt(sc, out, d.t + 0.05)[d.vehicle];
+      const ev = objectHits(out).find((e) => e.vehicle === d.vehicle && e.obstacle === d.obstacle);
+      if (ev && sc.obstacles?.[d.obstacle]?.kind !== 'tree') burst(Math.round(Math.min(120, d.energy / 700)), ev.point, 0.4, { x: (next.x - at.x) / 0.05, y: (next.y - at.y) / 0.05 }, () => d.t + 0.004 + Math.min(0.12, d.duration) * r(), 3);
+    }
     // the roof on the road
     for (const h of out.post?.roofHits ?? []) {
       const at = posesAt(sc, out, h.t)[h.vehicle];

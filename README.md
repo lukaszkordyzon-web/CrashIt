@@ -34,8 +34,11 @@ dwóch brył sztywnych zderzenie jest liczone **w czasie** (krok 0,4 ms) od pier
   ściana grodziowa / poprzeczki podłogi i foteli (koniec strefy kontrolowanego zgniotu) — współczynniki znormalizowane
   tak, by równomierny zgniot całej ściany dawał energię CRASH3;
   powyżej granicy nośności (ok. 1 MN na cały przód) struktura zapada się, zamiast dalej sztywnieć;
-- **sztywność** (`vehicle-db/params.ts`): przody dobrane do zgniotów z testów NHTSA (Golf VII, Tiguan II, X5 G05; ściana, 56 km/h),
-  boki zgrubnie do testów z ruchomą barierą, tyły orientacyjne;
+- **sztywność** (`vehicle-db/params.ts`): przody i boki dobrane do 159 prób z raportów NHTSA (ściana 56 km/h, wózek w bok 62 km/h,
+  słup w bok 32 km/h, jak w Euro NCAP; `docs/walidacja/testy-nhtsa.json`), tyły orientacyjne; wirtualne stanowiska (także ODB i MPDB
+  Euro NCAP) w `structure/rigs.ts`, porównanie: `npx tsx apps/web/scripts/crashtests.ts`;
+- **słupy, drzewa i bariery** (`dynamics/object-crush.ts`) wgniatają auto tym samym prawem siła–zgniot; ustępuje słabszy: obiekt
+  (latarnia się łamie, bariera stalowa ugina) albo auto;
 - **wysokość** (`structure/heights.ts`): gdy podłużnice i zderzaki się mijają (SUV–osobówka, nurkowanie przy hamowaniu), niższe auto
   jest miększe i gniecie się wyżej; belka zderzaka przenosi część siły na drugą podłużnicę;
 - **kolejne uderzenia**: każdy następny styk aut liczony tym samym modelem, od nadwozi już zgniecionych (`SimOutcome.stages`);

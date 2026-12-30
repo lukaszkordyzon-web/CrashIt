@@ -7,7 +7,9 @@ import { bodyCorners } from '../model/vehicle';
 import { applyWheelDamage } from '../damage/wheels';
 import { allWheels } from '../model/wheel';
 import type { RigidState } from '../impact/kudlich-slibar';
-import { type SimOutcome, simulate } from './simulate';
+import { DentedShape } from '../structure/shape';
+import { structureOf } from '../impact/deformable';
+import { dentDamage, type SimOutcome, simulate } from './simulate';
 
 /**
  * Free run (no solver): the vehicles start at the beginning of their paths with the set speeds, their drivers steer
@@ -113,7 +115,7 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
     recordDt: opts.recordDt ?? 0.04,
     curbs: sc.curbs,
     obstacles: sc.obstacles,
-    ...(sc.sim.full ? { chassis: [chassisAtRest(), chassisAtRest()] as [ReturnType<typeof chassisAtRest>, ReturnType<typeof chassisAtRest>], esp } : {}),
+    ...(sc.sim.full ? { shapes: sc.vehicles.map((v) => new DentedShape(structureOf(v), v)) as [DentedShape, DentedShape], chassis: [chassisAtRest(), chassisAtRest()] as [ReturnType<typeof chassisAtRest>, ReturnType<typeof chassisAtRest>], esp } : {}),
     control: (t, i, st) => {
       const cmd = drivers[i]?.control(t, st) ?? null;
       const l = drivers[i]?.log;
@@ -139,6 +141,8 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
   const fin = run.final;
   const speeds = [0, 1].map((i) => Math.hypot(fin[i][3], fin[i][4])) as [number, number];
   const kerbed = run.wheelBreaks.map((b) => ({ ...b, t: b.t - tEnd }));
+  const hitBefore = run.obstacleEvents.map((e) => ({ ...e, t: e.t - tEnd }));
+  const dents = run.dents.map((d) => ({ ...d, t: d.t - tEnd }));
   const pre = approach.map((q) => ({ ...q, t: q.t - tEnd }));
   const rigid = (i: number): RigidState => {
     const c = Math.cos(fin[i][2]);
@@ -185,9 +189,11 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
       rest: poses,
       energy: [0, 0],
       ees: [0, 0],
-      damage: null,
+      damage: dentDamage(sc, dents),
       pre,
       wheelBreaks: kerbed,
+      dents,
+      hitBefore,
     };
     return { approach, contact: false, tContact: tEnd, outcome: none, logs, minGap: Number.isFinite(minGap) ? minGap : 0, speeds };
   }
@@ -248,6 +254,8 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
   });
   const hit = simulate(sc2, pv, {
     recordDt: opts.recordDt ?? 0.04,
+    dents,
+    hitBefore,
     ...(sc.sim.full && run.chassis ? { chassis: run.chassis, esp, control: (t, i, q) => reacts[i]?.(t, q) ?? null } : {}),
   });
   const outcome: SimOutcome = { ...hit, pre, wheelBreaks: [...kerbed, ...(hit.wheelBreaks ?? [])] };

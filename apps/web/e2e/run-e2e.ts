@@ -337,7 +337,7 @@ try {
   check(/Szkic sytuacyjny w skali/.test(court) && /skala 1:\d+/.test(court) && /ziarno losowania 1/.test(court), 'printable report: scale sketch, solver seed and input fingerprint');
   await page.click('text=✕ Zamknij');
   await page.click('[role=tab] >> text=Siły i osoby');
-  check(/zablokowane/.test(await page.locator('[data-testid=safety1]').innerText()), 'struck wheel of P2 reported as jammed by the crush');
+  check(/wygięte|zablokowane/.test(await page.locator('[data-testid=safety1]').innerText()), 'struck wheel of P2 reported as bent or jammed by the crush');
   check(/szczegółowy/.test(await page.locator('[data-testid=impact-model]').innerText()), 'impact computed with the detailed structure model');
   check(/Co się zgniotło[\s\S]*cm/i.test(await page.locator('[data-testid=safety0]').innerText()), 'crushed structural parts listed from the element crush');
   const t1 = (await state()).time;

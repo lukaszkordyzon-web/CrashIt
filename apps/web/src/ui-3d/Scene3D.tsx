@@ -10,7 +10,7 @@ import { TILE_SOURCES, tilesFor } from '../map/geo';
 import { useBaseSource } from '../map/useTiles';
 import { relief, surroundOffset } from '../simple/surround';
 import { type GroundMark, groundMarks } from '../marks';
-import { posesAt, replayStart, skidMarks, skidStart, toWorld } from '../playback';
+import { blowsOf, posesAt, replayStart, skidMarks, skidStart, toWorld } from '../playback';
 import { caseCurbs, caseVehicleParams, damageSpec, type SimpleCase } from '../simple/case';
 import { hasSolution, PRE_IMPACT_T, useActive, useApp, useStill } from '../store';
 import { useUi } from '../store-extra';
@@ -277,12 +277,12 @@ export function Scene3D() {
       return [0, 1].map((i) => {
         let field: CrushField | null = null;
         const dmg = out.damage?.[i];
-        const met = out.detail ? { match: out.detail.height, car: i } : undefined;
+        const blows = blowsOf(out, i);
+        const met = out.detail && !out.dents?.some((d) => d.vehicle === i) ? { match: out.detail.height, car: i } : undefined;
         // later impacts crushed it further: the shape after the first one is needed as well
-        const st = out.stages;
-        const more = !!st && st.length > 1 && st[st.length - 1].crush[i].some((q, k) => q - st[0].crush[i][k] > 0.01);
+        const more = blows.length > 1 && blows[blows.length - 1].crush.some((q, k) => q - blows[0].crush[k] > 0.01);
         let first: CrushField | null | undefined;
-        if (dmg?.profile && more) first = fieldFromProfile(sc.vehicles[i], { ...dmg, profile: out.detail!.profile[i] }, met);
+        if (dmg?.profile && more) first = fieldFromProfile(sc.vehicles[i], { ...dmg, profile: dmg.profile.map((e, k) => ({ ...e, crush: blows[0].crush[k] })) }, met);
         if (dmg?.profile) field = fieldFromProfile(sc.vehicles[i], dmg, met);
         else if (sc.layout ?? sc.evidence.struck?.map((q) => q!.main)) field = fieldFromDamage(sc.vehicles[i], (sc.layout?.damage ?? sc.evidence.struck?.map((q) => q!.main))![i]!);
         else if (out.status !== 'NO_CONTACT') {

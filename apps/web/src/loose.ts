@@ -41,7 +41,7 @@ export function mounts(v: VehicleParams): Mount[] {
     const w = L ? 'lewy' : 'prawy';
     all.push(
       { key: L ? 'mirrorL' : 'mirrorR', name: `lusterko ${L ? 'lewe' : 'prawe'}`, mass: 1.2, c: [v.lf - 0.75, s * (hw + 0.08), 0.68 * H], press: 9e3, pull: 1000, on: side(L, v.lf - 1.15, v.lf - 0.3) },
-      { key: L ? 'lampL' : 'lampR', name: `reflektor ${w}`, mass: 3, c: [F - 0.25, s * (hw - 0.3), 0.45 * H], press: 75e3, pull: 4200, on: L ? end('front', hw * 0.45, 9) : end('front', -9, -hw * 0.45) },
+      { key: L ? 'lampL' : 'lampR', name: `reflektor ${w}`, mass: 3, c: [F - 0.25, s * (hw - 0.3), 0.45 * H], press: 95e3, pull: 4200, on: L ? end('front', hw * 0.45, 9) : end('front', -9, -hw * 0.45) },
       { key: L ? 'doorFL' : 'doorFR', name: `drzwi ${L ? 'lewe' : 'prawe'} przednie`, mass: 28, c: [v.lf - 0.85, s * (hw - 0.06), 0.45 * H], press: 330e3, pull: 42e3, on: side(L, xB, v.lf - 0.3) },
     );
     if (!van && v.bodyType !== 'city') all.push({ key: L ? 'doorRL' : 'doorRR', name: `drzwi ${L ? 'lewe' : 'prawe'} tylne`, mass: 25, c: [xB - 0.45, s * (hw - 0.06), 0.45 * H], press: 330e3, pull: 38e3, on: side(L, xB - 0.95, xB) });

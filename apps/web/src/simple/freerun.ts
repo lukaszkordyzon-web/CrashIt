@@ -1,4 +1,5 @@
 import {
+  type ObstacleKind,
   type AfterImpact,
   bendSpeeds,
   bodyCorners,
@@ -290,9 +291,17 @@ export function skidWord(l: DriverLog): string | null {
 }
 const SKID_TEXT = { under: 'przód się ślizga i auto wyjeżdża na zewnątrz mimo skręconych kół (podsterowność)', over: 'tył traci przyczepność i wyprzedza przód (nadsterowność)' } as const;
 
-/** Impacts after the first one that left something, and roll-overs. */
-export function laterText(o: SimOutcome): string[] {
+/** Objects as something that was hit. */
+export const OBJECT_ACC: Record<ObstacleKind, string> = { lamp: 'latarnię', signal: 'słup sygnalizacji', utility: 'słup energetyczny', tree: 'drzewo', shelter: 'wiatę przystankową', guardrail: 'barierę stalową', concrete: 'barierę betonową', ditch: 'rów' };
+
+/** What the cars hit by the road, impacts after the first one that left something, and roll-overs. */
+export function laterText(o: SimOutcome, sc?: Pick<Scenario, 'obstacles'>): string[] {
   const out: string[] = [];
+  (o.dents ?? []).forEach((d) => {
+    if (d.depth < 0.03) return;
+    const ob = sc?.obstacles?.[d.obstacle];
+    out.push(`P${d.vehicle + 1} uderzył w ${ob ? OBJECT_ACC[ob.kind] : 'obiekt przy drodze'}: wgniecenie do ${Math.round(d.depth * 100)} cm, prędkość zmieniła się o ${kmh(d.dv)}.`);
+  });
   (o.stages ?? []).slice(1).forEach((s) => {
     if (s.energy[0] + s.energy[1] < 1000) return;
     out.push(`Kolejne uderzenie po ${s.t.toFixed(1).replace('.', ',')} s: prędkość P1 zmieniła się o ${kmh(s.dv[0])}, P2 o ${kmh(s.dv[1])}, zgniot pochłonął ${Math.max(1, Math.round((s.energy[0] + s.energy[1]) / 1000))} kJ.`);
@@ -323,11 +332,11 @@ export function espCompare(c: SimpleCase, i: 0 | 1): string | null {
 
 const WHEEL = ['przednie lewe', 'przednie prawe', 'tylne lewe', 'tylne prawe'];
 /** Plain-language lines describing the run. */
-export function freeSummary(r: FreeRunResult): string[] {
+export function freeSummary(r: FreeRunResult, sc?: Pick<Scenario, 'obstacles'>): string[] {
   const out: string[] = [];
   if (r.contact) out.push(`Zderzenie po ${r.tContact.toFixed(1)} s: P1 ${kmh(r.speeds[0])}, P2 ${kmh(r.speeds[1])} w chwili kontaktu.`);
   else out.push(`Pojazdy minęły się — najmniejszy odstęp ${r.minGap.toFixed(1)} m.`);
-  out.push(...laterText(r.outcome));
+  out.push(...laterText(r.outcome, sc));
   const after = (l: DriverLog) => (l.crippled ? ' Z wyłamanym kołem już nie pojechał.' : l.halted ? ' Obrócone auto stanęło tyłem do dalszej drogi i tam zostało.' : l.returns.length ? ` Wrócił na tor po ${l.returns.map((q) => q.t.toFixed(1)).join(' i ')} s.` : '');
   r.logs.forEach((l, i) => {
     if (!l) return;

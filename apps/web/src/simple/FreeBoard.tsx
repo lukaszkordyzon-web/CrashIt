@@ -47,8 +47,8 @@ export function FreeBoard() {
     const n = new Set((freeRun?.result.outcome.wheelBreaks ?? []).filter((b) => b.vehicle === i && b.damage.flat && b.damage.state !== 'broken').map((b) => b.wheel)).size;
     if (n) lost.push(`P${i + 1}: ${n > 1 ? `przebite opony (${n})` : 'przebita opona'} na krawężniku.`);
   }
-  const later = freeRun ? laterText(freeRun.result.outcome) : [];
-  const lines = freeRun ? freeSummary(freeRun.result).filter((l) => !later.includes(l)) : [];
+  const later = freeRun ? laterText(freeRun.result.outcome, freeRun.scenario) : [];
+  const lines = freeRun ? freeSummary(freeRun.result, freeRun.scenario).filter((l) => !later.includes(l)) : [];
   return (
     <>
       <div className="scroll free-board" data-testid="free-board">

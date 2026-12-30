@@ -24,11 +24,11 @@ describe('simple case → scenario', () => {
     expect(ees[1] * 3.6).toBeGreaterThan(40);
   });
 
-  it('wheel damage comes from the physics: the demo side impact jams the struck front wheel', () => {
+  it('wheel damage comes from the physics: the demo side impact bends the struck front wheel', () => {
     const v = demoCase().vehicles[1];
     expect(wheelsFor({ ...v, braking: 'none' }).every((w) => w.mode === 'rolling'));
     const out = simulate(buildScenario(demoCase())!.scenario, DEMO_TRUTH);
-    expect(out.damage![1].wheels.map((w) => w.state)).toEqual(['jammed', 'ok', 'ok', 'ok']);
+    expect(out.damage![1].wheels.map((w) => w.state)).toEqual(['bent', 'ok', 'ok', 'ok']);
     expect(out.damage![0].wheels.every((w) => w.state === 'ok')).toBe(true);
   });
 

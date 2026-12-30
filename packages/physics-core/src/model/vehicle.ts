@@ -58,6 +58,11 @@ export interface VehicleParams {
   crumpleSide?: number;
   /** CRASH3 stiffness of each face [A N/m, B N/m²] for the detailed structure model; crushA/B when absent. */
   stiffness?: Partial<Record<'front' | 'rear' | 'side', { A: number; B: number }>>;
+  /**
+   * Not a car but a test barrier, wall or post: the same force–crush law all round, A [N/m] + B [N/m²]·c + Σ k·(c − d)₊
+   * with the knees [d, k]; no rails, pillars or wheels. `round`: corner radius [m].
+   */
+  barrier?: { A: number; B: number; knees?: Array<[number, number]>; round?: number };
   /** Height of the load-bearing structure above the road [m] (see structureBand); from the body height when absent. */
   bands?: Partial<Record<'front' | 'rear' | 'side', { lo: number; hi: number }>>;
 }

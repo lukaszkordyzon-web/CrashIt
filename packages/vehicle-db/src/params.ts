@@ -1,27 +1,36 @@
 import { type Face, type VehicleParams } from '@crashit/physics-core';
-import { type BodyType, type VehicleModel, VEHICLES } from './models';
+import { type VehicleModel, VEHICLES } from './models';
 import { BODY_PROFILES } from './shape';
 
 /**
- * CRASH3 stiffness [A N/m, B N/m²] by body class and face. Front: set so that a car run into a rigid wall at 56 km/h is
- * crushed as in the NHTSA NCAP reports of cars from this list (Golf VII 36 cm, Golf VII estate 45, Tiguan II 40,
- * X5 G05 41); the older tables gave 60 cm. Sides: against the NHTSA barrier at 62 km/h (Tiguan 16 cm, Model 3 18,
- * Mazda 3 20, Edge 20, Santa Fe 22, LaCrosse 33). Rear: indicative, not checked against tests.
+ * CRASH3 stiffness [A N/m, B N/m²] per kilogram of the car as tested (curb mass + 180 kg) and metre of the face. Set so
+ * that cars run through the standard tests on the model (physics-core/structure/rigs.ts) are crushed as in some 160 NHTSA
+ * reports (docs/walidacja/testy-nhtsa.json): rigid wall at 56 km/h, trolley into the side at 62 km/h, post at 32 km/h.
+ * Makers build cars to pass these tests, so the stiffness goes with the mass. Rear: indicative, not checked against tests.
  */
-const STIFFNESS: Record<'small' | 'mid' | 'large' | 'suv' | 'van', Record<'front' | 'rear' | 'side', [number, number]>> = {
-  small: { front: [40_000, 910_000], rear: [25_000, 230_000], side: [18_000, 330_000] },
-  mid: { front: [48_000, 1_080_000], rear: [30_000, 280_000], side: [21_000, 390_000] },
-  large: { front: [54_000, 1_250_000], rear: [33_000, 320_000], side: [22_000, 435_000] },
-  suv: { front: [60_000, 1_440_000], rear: [36_000, 360_000], side: [25_000, 480_000] },
-  van: { front: [66_000, 1_560_000], rear: [40_000, 420_000], side: [26_000, 510_000] },
+const PER_MASS = { front: [70, 1000], rear: [38, 370], side: [190, 3300] } as const;
+
+/**
+ * Models of the list that were tested themselves: stiffness against the average car of their mass. Two tests of one car
+ * can differ by 10 cm, so the factors are kept within 0.7–1.4. Made with apps/web/scripts/crashtests.ts --tune.
+ */
+const TESTED: Record<string, { front?: number; side?: number }> = {
+  'toyota-corolla-e210': { front: 0.95, side: 1.35 },
+  'toyota-corolla-e210-sedan': { front: 0.95, side: 1.35 },
+  'audi-a4-b9': { front: 1.15, side: 0.8 },
+  'audi-a4-b9-avant': { front: 1.15, side: 0.8 },
+  'audi-q5-fy': { front: 1, side: 0.8 },
+  'vw-tiguan-2': { front: 1.4, side: 1.4 },
+  'hyundai-tucson-4': { front: 1.25, side: 0.95 },
+  'bmw-x5-g05': { front: 1.3, side: 0.85 },
 };
 
-const sizeClass = (body: BodyType, mass: number): keyof typeof STIFFNESS =>
-  body === 'van' ? 'van' : body === 'suv' ? 'suv' : mass < 1150 ? 'small' : mass < 1400 ? 'mid' : 'large';
-
 export function stiffnessFor(model: VehicleModel, face: Face): { A: number; B: number } {
-  const [A, B] = STIFFNESS[sizeClass(model.body, model.mass)][face === 'left' || face === 'right' ? 'side' : face];
-  return { A, B };
+  const key = face === 'left' || face === 'right' ? 'side' : face;
+  const q = (model.mass + 180) / (key === 'side' ? model.length : model.width);
+  const own = key === 'rear' ? 1 : (TESTED[model.id]?.[key] ?? 1);
+  const [a, b] = PER_MASS[key];
+  return { A: Math.round((own * a * q) / 100) * 100, B: Math.round((own * b * q) / 1000) * 1000 };
 }
 
 export const findModel = (id: string): VehicleModel | undefined => VEHICLES.find((v) => v.id === id);

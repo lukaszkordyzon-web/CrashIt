@@ -1,7 +1,7 @@
 import { bodyCorners, layoutGeometry, NEUTRAL_VALUES, type Obstacle, OBSTACLE_PROPS, type Pose } from '@crashit/physics-core';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { EVIDENCE_COLOR, VEH_COLORS } from '../colors';
-import { crushProgress, posesAt, skidMarks, steerAt, smoothPath, toWorld } from '../playback';
+import { crushProgress, objectHits, posesAt, skidMarks, steerAt, smoothPath, toWorld } from '../playback';
 import { groundMarks } from '../marks';
 import { driveOf, leadIn, pathCheck } from '../simple/freerun';
 import { caseRoadGeometry, caseVehicleParams, CONTACT_EFFECT, SURFACES, damageSpec, layoutPreview, REST_ATTITUDE, SKID_KINDS, vehicleName, onRails } from '../simple/case';
@@ -725,7 +725,7 @@ export function MapPlan() {
             obstacles={caseData.obstacles ?? []}
             tx={tx}
             draft={objDraw?.a && hover ? { kind: objDraw.kind, a: objDraw.a, b: hover, width: objDraw.width, depth: objDraw.depth } : null}
-            broken={replay && out?.post ? out.post.obstacleEvents.filter((ev) => ev.broken && ev.t <= t).map((ev) => ev.obstacle) : []}
+            broken={replay && out ? objectHits(out).filter((ev) => ev.broken && ev.t <= t).map((ev) => ev.obstacle) : []}
           />
         )}
 
@@ -1006,7 +1006,7 @@ export function MapPlan() {
               ))}
             {poses &&
               poses.map((p, i) => (
-                <CarTop key={`cur${i}`} v={sc.vehicles[i]} pose={p} color={VEH_COLORS[i]} crush={replayFields[i]} progress={crushProgress(t, out)} steer={steerAt(sc, out, t, i)} sx={sx} sy={sy} k={view.k} testId={`car${i}`} />
+                <CarTop key={`cur${i}`} v={sc.vehicles[i]} pose={p} color={VEH_COLORS[i]} crush={replayFields[i]} progress={crushProgress(t, out, i)} steer={steerAt(sc, out, t, i)} sx={sx} sy={sy} k={view.k} testId={`car${i}`} />
               ))}
             {out.status !== 'NO_CONTACT' && !simple && (
               <g>

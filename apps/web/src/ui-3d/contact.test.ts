@@ -23,7 +23,7 @@ describe('parts of a crushed car push each other away', () => {
   });
 
   const cases: Array<[string, number, number]> = [
-    ['door', -0.2, 90],
+    ['door', -0.2, 130],
     ['front', 0, 130],
   ];
   it.each(cases)('%s: no metal inside the seats and the engine, layers on their own side', (name, x, kmh) => {

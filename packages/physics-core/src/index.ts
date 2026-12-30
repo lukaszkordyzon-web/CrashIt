@@ -29,3 +29,5 @@ export * from './structure/members';
 export * from './structure/frame';
 export * from './impact/deformable';
 export * from './timespace';
+export * from './structure/rigs';
+export * from './dynamics/object-crush';

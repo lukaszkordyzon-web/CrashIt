@@ -1,5 +1,5 @@
 import { approaches } from './approach';
-import { groundHeight, obstacleGround, type Pose, type RigidState, type Scenario, type SimOutcome, wheelPositions, type VehicleParams } from '@crashit/physics-core';
+import { groundHeight, obstacleGround, type Pose, type RigidState, type Scenario, type ObstacleEvent, type SimOutcome, type WheelDamage, wheelPositions, type VehicleParams } from '@crashit/physics-core';
 
 /** States at the start of the impact (first contact for the detailed model, the POI for the impulse model). */
 const preStates = (o: SimOutcome): [RigidState, RigidState] => o.impact.pre;
@@ -178,7 +178,42 @@ export const toWorld = (p: Pose, lx: number, ly: number) => {
  * deformation is grown during the last instants of approach and is complete at the moment of impact.
  */
 export const CRUSH_ENGAGE = 0.05;
-export function crushProgress(t: number, o?: SimOutcome | null): number {
+
+/** One blow that crushed a car: the first impact of the two cars (`main`), a further one, or a roadside object. */
+export interface Blow {
+  t: number;
+  duration: number;
+  energy: number;
+  crush: Float64Array;
+  wheels: WheelDamage[];
+  main?: boolean;
+}
+const blowCache = new WeakMap<SimOutcome, [Blow[], Blow[]]>();
+/** Everything that crushed car i, in the order it came. */
+export function blowsOf(o: SimOutcome, i: number): Blow[] {
+  let b = blowCache.get(o);
+  if (!b) {
+    b = [0, 1].map((k) =>
+      [
+        ...(o.stages ?? []).map((s, n): Blow => ({ t: s.t, duration: s.duration, energy: s.energy[k], crush: s.crush[k], wheels: s.wheels[k], main: n === 0 })),
+        ...(o.dents ?? []).filter((d) => d.vehicle === k).map((d): Blow => ({ t: d.t, duration: d.duration, energy: d.energy, crush: d.crush, wheels: d.wheels })),
+      ].sort((x, y) => x.t - y.t),
+    ) as [Blow[], Blow[]];
+    blowCache.set(o, b);
+  }
+  return b[i];
+}
+/** Share of a blow's crush that is there at time t; most of the work is done in the first half of the contact. */
+const grown = (b: Blow, t: number, o: SimOutcome): number => (b.main ? firstCrush(t, o) : Math.max(0, Math.min(1, (t - b.t) / Math.max(0.02, Math.min(0.12, 0.6 * b.duration)))));
+
+/** Roadside objects hit, before the cars met as well. */
+export const objectHits = (o: SimOutcome): ObstacleEvent[] => [...(o.hitBefore ?? []), ...(o.post?.obstacleEvents ?? [])];
+export function crushProgress(t: number, o?: SimOutcome | null, i?: number): number {
+  if (o?.dents?.length && i !== undefined) {
+    const b = blowsOf(o, i);
+    const E = b.map((q) => q.energy + 1);
+    return b.length ? b.reduce((a, q, k) => a + E[k] * grown(q, t, o), 0) / E.reduce((a, e) => a + e, 0) : 1;
+  }
   const st = o?.stages;
   if (!st || st.length < 2) return firstCrush(t, o);
   const E = st.map((s) => s.energy[0] + s.energy[1]);
@@ -186,7 +221,12 @@ export function crushProgress(t: number, o?: SimOutcome | null): number {
   return all > 0 ? (E[0] * firstCrush(t, o) + (all - E[0]) * laterCrush(t, o)) / all : 1;
 }
 /** Share of the crush of the impacts after the first one that is there at time t. */
-export function laterCrush(t: number, o?: SimOutcome | null): number {
+export function laterCrush(t: number, o?: SimOutcome | null, i?: number): number {
+  if (o?.dents?.length && i !== undefined) {
+    const b = blowsOf(o, i).slice(1);
+    const E = b.map((q) => q.energy + 1);
+    return b.length ? b.reduce((a, q, k) => a + E[k] * grown(q, t, o), 0) / E.reduce((a, e) => a + e, 0) : 0;
+  }
   const st = o?.stages?.slice(1) ?? [];
   const E = st.map((s) => s.energy[0] + s.energy[1] + 1);
   const all = E.reduce((a, b) => a + b, 0);
@@ -194,7 +234,11 @@ export function laterCrush(t: number, o?: SimOutcome | null): number {
   return all > 0 ? st.reduce((a, s, k) => a + E[k] * Math.max(0, Math.min(1, (t - s.t) / Math.max(0.02, Math.min(0.12, 0.6 * s.duration)))), 0) / all : 0;
 }
 /** Share of the crush of the first impact that is there at time t. */
-export function firstCrush(t: number, o?: SimOutcome | null): number {
+export function firstCrush(t: number, o?: SimOutcome | null, i?: number): number {
+  if (o?.dents?.length && i !== undefined) {
+    const b = blowsOf(o, i)[0];
+    if (b && !b.main) return grown(b, t, o);
+  }
   const d = o?.detail;
   if (d && d.samples.length) {
     if (t <= 0) return 0;

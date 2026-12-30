@@ -1,16 +1,20 @@
 import { computeCost, type Marginal, markFit } from '@crashit/cem-solver';
-import { BRAKE_BUILD_UP, crushAt, OBSTACLE_PROPS, pdofToClock, speedBeforeBraking } from '@crashit/physics-core';
+import { BRAKE_BUILD_UP, crushAt, type ObstacleEvent, OBSTACLE_PROPS, pdofToClock, type SimOutcome, speedBeforeBraking } from '@crashit/physics-core';
 import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { VEH_COLORS } from '../colors';
 import { Tabs } from '../components/fields';
 import { SafetyPanel } from '../components/Safety';
+import { objectHits } from '../playback';
 import { useStill } from '../store';
 import { caseMu, CONTACT_EFFECT, gradeAlong, headingOf, LIGHT, REST_ATTITUDE, SKY, skidBeforeOf, solveItem, SURFACES, vehicleName } from './case';
 import { solveAlerts } from './solve-check';
 import { CourtReport } from './CourtReport';
 import { TimeSpacePanel } from './TimeSpace';
 import { headingWord } from './Questions';
+
+/** Dent an object left in the car [m]. */
+const dentOf = (o: SimOutcome, ev: ObstacleEvent) => Math.max(0, ...(o.dents ?? []).filter((d) => d.vehicle === ev.vehicle && d.obstacle === ev.obstacle).map((d) => d.depth));
 
 const kmh = (v: number) => Math.round(v * 3.6);
 
@@ -216,15 +220,15 @@ export function Report() {
             </>
           )}
         </p>
-        {(out.post?.obstacleEvents.length ?? 0) > 0 && (
+        {objectHits(out).length > 0 && (
           <p data-testid="obstacle-events">
-            {out.post!.obstacleEvents.map((ev, k) => {
+            {objectHits(out).map((ev, k) => {
               const o = sc.obstacles?.[ev.obstacle];
               if (!o) return null;
               return (
                 <span key={k}>
                   <b style={{ color: VEH_COLORS[ev.vehicle] }}>{vehicleName(caseData.vehicles[ev.vehicle], ev.vehicle)}</b> uderzył w obiekt: {OBSTACLE_PROPS[o.kind].label} (pochłonięte ok.{' '}
-                  {Math.round(ev.energy / 1000)} kJ{ev.deflection > 0.05 ? `, ugięcie i zgniot ok. ${Math.round(ev.deflection * 100)} cm` : ''}){ev.broken ? ' — obiekt został ścięty / przewrócony' : ''}.{' '}
+                  {Math.round(ev.energy / 1000)} kJ{ev.deflection > 0.05 ? `, ugięcie i zgniot ok. ${Math.round(ev.deflection * 100)} cm` : ''}{dentOf(out, ev) > 0.02 ? `, wgniecenie w aucie ${Math.round(dentOf(out, ev) * 100)} cm` : ''}){ev.broken ? ' — obiekt został ścięty / przewrócony' : ''}.{' '}
                 </span>
               );
             })}
