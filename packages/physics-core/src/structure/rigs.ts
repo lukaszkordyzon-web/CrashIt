@@ -39,7 +39,7 @@ const POLE = body('słup 254 mm', FIXED, 0.254, 0.254, { ...RIGID, round: 0.12 }
 const TROLLEY = body('wózek NHTSA', 1367, 4.1, 1.676, { A: 230e3, B: 0, knees: [[0.38, 6e6]] });
 /** 342 kPa, of which a car loads some 0.4 m of the 0.65 m height; 0.54 m deep, 1 m wide, on a rigid block. */
 const ODB = body('bariera ODB', FIXED, 2, 1, { A: 135e3, B: 0, knees: [[0.5, 2e7]] });
-/** Set to the 76–93 kJ that the block took in three tests by ADAC (24th ESV, paper 389); 0.79 m deep. */
+/** 0.79 m deep. Too soft for its energy: takes 119–180 kJ here, 76–93 kJ in three tests by ADAC (24th ESV, paper 389). */
 const PDB = body('wózek MPDB', 1400, 4.1, 1, { A: 330e3, B: 0, knees: [[0.15, 1.6e6], [0.7, 1e7]] });
 
 const at = (x: number, y: number, psi = 0, vx = 0, vy = 0): RigidState => ({ x, y, psi, vx, vy, omega: 0 });
