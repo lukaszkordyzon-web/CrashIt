@@ -6,12 +6,14 @@ import { type Design, designOf } from './carDesign';
 import { fillet, type Finish, type Line, lineDist, polyDist, type Pt, segDist } from './carLook';
 import { structure } from './carStructure';
 import { type Hub, type Link } from './linkage';
+import { layout } from './bodyInWhite';
+import { exhaustOf, trayWidth } from './underbody';
 import { extract, type Field, grad, Mesh3, smax, type Soup, soup, walls } from './skin';
 
 export const MATS = [
   'paint', 'trim', 'gloss', 'seal', 'seam', 'glass', 'privacy', 'dark', 'chrome', 'lampBase', 'lens', 'projector', 'drl', 'beam', 'indicator', 'tailBase', 'tailLens', 'tailLed', 'slat',
   'interior', 'seat', 'mirror', 'plate', 'satin',
-  'steel', 'boron', 'crash', 'door', 'alloy', 'iron', 'cooler', 'spring', 'exhaust', 'tank',
+  'steel', 'boron', 'crash', 'door', 'alloy', 'iron', 'cooler', 'spring', 'exhaust', 'tank', 'floor', 'shield',
 ] as const;
 export type MatName = (typeof MATS)[number];
 
@@ -79,12 +81,17 @@ function build(v: VehicleParams): CarBody {
   const dArch: Field = (X, _y, z) => Math.hypot(X - nearW(X), z - wr) - archR;
   const outer = (_t: number, _x: number, y: number) => Math.abs(y) > ht - 0.2;
   m.split(dArch, outer);
+  m.split((_x, y) => Math.abs(y) - ht + 0.2, (_t, x, _y, z) => z < d.clear + 0.05 && dArch(x, 0, z) < 0.06);
   m.mark(T.CUT, (x, y, z) => Math.abs(y) > ht - 0.2 && dArch(x, y, z) < 0);
   // plastic lower edge; SUVs carry cladding round the arches
   const clad = look ? (look.cladding ?? 0) : suv ? 0.055 : 0;
   const sill = d.clear + (suv ? (look ? 0.09 : 0.13) : van ? 0.1 : 0.05);
   m.split((_x, _y, z) => z - sill, (t) => t === T.SKIN);
   m.mark(T.PLASTIC, (_x, _y, z, o) => o === T.SKIN && z < sill);
+  // open from below, between the sills and the bumpers: there is the floor with all that hangs under it
+  const open: Field = (x, y, z) => Math.max(f(x, y, d.clear + 0.22) + 0.13, z - d.clear - 0.045, x > Xf ? Math.abs(y) - trayWidth(d) + 0.012 : -1);
+  m.split(open, (t, _x, _y, z) => t === T.PLASTIC && z < d.clear + 0.05);
+  m.mark(T.CUT, (x, y, z, o) => o === T.PLASTIC && open(x, y, z) < 0);
   if (clad) {
     m.split((x, y, z) => dArch(x, y, z) - clad, (t, _x, y) => t === T.SKIN && Math.abs(y) > hw * 0.75);
     m.mark(T.PLASTIC, (x, y, z, o) => o === T.SKIN && Math.abs(y) > hw * 0.75 && dArch(x, y, z) < clad);
@@ -594,8 +601,8 @@ function build(v: VehicleParams): CarBody {
   // ---- interior
   const yS = Math.min(0.38, hw - 0.52);
   const zc = d.clear + (van ? 0.42 : suv ? 0.3 : 0.16);
-  const seat = (X: number, y: number, w: number) => {
-    add('seat', new RoundedBoxGeometry(0.5, w, 0.16, 4, 0.06), at(X, y, zc + 0.1, 0, -0.1));
+  const seat = (X: number, y: number, w: number, low = zc + 0.02) => {
+    add('seat', new RoundedBoxGeometry(0.5, w, zc + 0.18 - low, 4, 0.05), at(X, y, (zc + 0.18 + low) / 2, 0, -0.1));
     add('seat', new RoundedBoxGeometry(0.14, w, 0.6, 4, 0.06), at(X - 0.31, y, zc + 0.42, 0, -0.32));
   };
   const xs = d.Xb + 0.32;
@@ -606,7 +613,8 @@ function build(v: VehicleParams): CarBody {
   }
   if (!van) {
     const xr = Math.max(Xr + 0.2, xs - 1.0);
-    seat(xr, 0, 2 * (hw - 0.24));
+    // the floor rises under the back seat, where the tank is
+    seat(xr, 0, 2 * (hw - 0.24), Math.max(zc + 0.02, d.clear + 0.25));
     for (const y of [yS, -yS]) add('seat', new RoundedBoxGeometry(0.08, 0.24, 0.13, 4, 0.04), at(xr - 0.42, y, zc + 0.78, 0, -0.2));
     // parcel shelf
     const zsb = d.belt(Xr) - 0.06;
@@ -619,7 +627,9 @@ function build(v: VehicleParams): CarBody {
   add('interior', new RoundedBoxGeometry(0.52, 2 * (hw - 0.13), 0.24, 4, 0.08), at(xd, 0, zd));
   add('interior', blob(0.14, 0.2, 0.05), at(xd - 0.16, yS, zd + 0.13));
   add('gloss', new RoundedBoxGeometry(0.02, 0.27, 0.15, 3, 0.008), at(xd - 0.27, 0, zd + 0.13, 0, -0.15));
-  add('interior', new RoundedBoxGeometry(0.9, 0.2, 0.3, 4, 0.05), at(xs - 0.1, 0, zc + 0.05));
+  // the console sits on the tunnel
+  const zk = Math.max(zc - 0.1, d.clear + 0.262);
+  add('interior', new RoundedBoxGeometry(0.9, 0.2, zc + 0.2 - zk, 4, 0.045), at(xs - 0.1, 0, (zc + 0.2 + zk) / 2));
   const tilt = van ? 0.75 : 0.42;
   const xw = xd - 0.42;
   add('interior', new THREE.TorusGeometry(0.185, 0.016, 12, 48), at(xw, yS, zd + 0.08, 0, Math.PI / 2 + tilt, 0));
@@ -627,7 +637,6 @@ function build(v: VehicleParams): CarBody {
   add('interior', new RoundedBoxGeometry(0.02, 0.34, 0.03, 2, 0.008), at(xw + 0.01, yS, zd + 0.08, 0, tilt));
   add('interior', new THREE.CylinderGeometry(0.035, 0.045, 0.3, 14), at(xw + 0.15, yS, zd + 0.02, 0, 0, Math.PI / 2 + 0.3));
   add('interior', blob(0.02, 0.11, 0.035), at(d.header[0] + 0.08, 0, d.top(d.header[0] + 0.08, 0) - 0.09));
-  add('interior', new THREE.BoxGeometry(xd - 0.3, 2 * (hw - 0.12), 0.03), at(xd / 2 + 0.15, 0, d.clear + 0.12));
 
   const links: Link[] = [];
   structure(d, v, add, zc, (l) => links.push(l));
@@ -685,7 +694,10 @@ function build(v: VehicleParams): CarBody {
   ];
   const COVER = new Set<MatName>(['paint', 'trim', 'gloss', 'seam', 'chrome', 'satin', 'slat', 'dark', 'plate', 'tailLens', 'tailBase']);
   const LAMP = new Set<MatName>(['lens', 'lampBase', 'projector', 'drl', 'beam', 'indicator']);
-  const INSIDE = new Set<MatName>(['interior', 'seat', 'iron', 'boron', 'crash', 'alloy', 'cooler', 'spring', 'exhaust', 'tank']);
+  const INSIDE = new Set<MatName>(['interior', 'seat', 'iron', 'boron', 'crash', 'alloy', 'cooler', 'spring', 'exhaust', 'tank', 'floor', 'shield']);
+  const pipes = exhaustOf(d, v, layout(d));
+  /** Tailpipe: comes and goes with the silencer. */
+  const tip = (mat: MatName, X: number, y: number, z: number) => mat === 'chrome' && X < pipes.silencer[0][0] && pipes.tips.some((t) => Math.abs(y - t[2][1]) < 0.07 && Math.abs(z - t[2][2]) < 0.045);
   const doors = { doorFL: ['doorF', 1], doorFR: ['doorF', -1], doorRL: ['doorR', 1], doorRR: ['doorR', -1] } as const;
   const inPart: CarBody['inPart'] = (key, mat, x, y, z) => {
     const X = x - dx;
@@ -704,14 +716,16 @@ function build(v: VehicleParams): CarBody {
       case 'bumperF':
       case 'bumperR':
         // the liners of the wheel arches stay on the body
-        return COVER.has(mat) && (key === 'bumperF' ? X > Xf : X < Xr) && !(mat === 'dark' && dArch(X, y, z) < 0.01 && Math.abs(y) > ht - 0.2) && q!(X, y, z) < 0.004 && f(X, y, z) > -0.1;
+        return COVER.has(mat) && !tip(mat, X, y, z) && (key === 'bumperF' ? X > Xf : X < Xr) && !(mat === 'dark' && dArch(X, y, z) < 0.01 && Math.abs(y) > ht - 0.2) && q!(X, y, z) < 0.004 && f(X, y, z) > -0.1;
       case 'bonnet':
         return COVER.has(mat) && mat !== 'dark' && X > d.cowl[0] - 0.4 && z > d.top(X, Math.abs(y)) - 0.12 && q!(X, y, z) < 0.004 && f(X, y, z) > -0.03;
       case 'gate':
         if (van) return !INSIDE.has(mat) && mat !== 'steel' && X < 0.12 && z > H * 0.3 && z < H * 0.93 && Math.abs(y) < hw - 0.14;
         return !INSIDE.has(mat) && mat !== 'steel' && mat !== 'door' && z > zBr && q!(X, y, z) < 0.004 && f(X, y, z) > -0.08;
       case 'silencer':
-        return mat === 'exhaust' && X < Xr + 0.1;
+        return (mat === 'exhaust' && X < pipes.xJoint) || tip(mat, X, y, z);
+      case 'exhaust':
+        return mat === 'exhaust' && X > pipes.xJoint && X < pipes.xFlex;
       case 'doorFL':
       case 'doorFR':
       case 'doorRL':

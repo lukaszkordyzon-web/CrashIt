@@ -5,7 +5,7 @@ import { VEH_COLORS } from '../colors';
 import { STRESS_RAMP } from '../ui-3d/stressLook';
 import { contactIndex, crushedParts, memberText, type PartLoad, partLoads, wheelLoads } from '../forces';
 import { useActive, useApp } from '../store';
-import { looseParts } from '../loose';
+import { hangingPart, looseParts } from '../loose';
 import { OBJECT_ACC } from '../simple/freerun';
 import { useUi } from '../store-extra';
 import { useView3D } from '../ui-3d/viewState';
@@ -298,6 +298,7 @@ function Damaged({ sc, out, i, loads }: { sc: Scenario; out: SimOutcome; i: 0 | 
       <p className="muted small">Auta się nie zderzyły, więc nic nie jest uszkodzone.</p>
     );
   const off = looseParts(sc, out, i);
+  const hanging = hangingPart(sc, out, i);
   const parts = dmg.profile ? crushedParts(sc.vehicles[i], dmg.profile) : [];
   const members = dmg.profile ? memberDamage(sc.vehicles[i], dmg.profile, out.detail?.samples.map((s) => ({ t: s.t, crush: s.crush?.[i] })), out.post?.roofHits.filter((h) => h.vehicle === i)) : [];
   const late = (out.stages ?? []).slice(1).filter((s) => s.energy[0] + s.energy[1] >= 1000);
@@ -347,6 +348,9 @@ function Damaged({ sc, out, i, loads }: { sc: Scenario; out: SimOutcome; i: 0 | 
           </ul>
           <p className="muted small">Mocowania o typowej wytrzymałości, nie dane tego modelu. Odpadłe części nie zmieniają ruchu aut w obliczeniach.</p>
         </div>
+      )}
+      {hanging && (
+        <p data-testid="forces-hanging">Tłumik: po {Math.round(hanging.t * 1000)} ms puściły gumowe wieszaki, wisi na rurze i trze o jezdnię.</p>
       )}
       {members.length > 0 && (
         <div data-testid="forces-members">

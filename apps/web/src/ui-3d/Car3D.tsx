@@ -4,7 +4,7 @@ import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { type Paint, VEH_COLORS } from '../colors';
 import { carStress } from '../stress';
-import { type LoosePart, looseParts } from '../loose';
+import { hangingPart, type LoosePart, looseParts } from '../loose';
 import { useUi } from '../store-extra';
 import { patchMesh } from './ContactShade';
 import { flight } from './flight';
@@ -17,7 +17,7 @@ import { blowsOf, brakingAt, firstCrush, laterCrush, posesAt, steerAt, skidsBefo
 import { caseCurbs } from '../simple/case';
 import { getActive, replayEnd, useActive, useApp } from '../store';
 import { carBody, type MatName } from './carBody';
-import { carMaterials, crackMaterial, ghostMaterial, paintMaterial, plateMaterial, polish, reflect, tuck } from './carMaterials';
+import { carMaterials, coat, crackMaterial, ghostMaterial, paintMaterial, plateMaterial, polish, reflect, tuck } from './carMaterials';
 import { wheelGeometry } from './carWheel';
 import { useCustomModel } from './customModel';
 import { roofShape, type CrushField, fieldsOf, shatter, tornAt, wheelPush } from './deformation';
@@ -200,13 +200,18 @@ interface Loose {
   part: LoosePart;
   /** Pieces of the part, one per material, about its middle. */
   pieces: Array<{ mat: MatName; geom: THREE.BufferGeometry }>;
-  fly: ReturnType<typeof flight>;
+  /** Motion of a part that came off; null: it hangs by its front end and drags along the ground. */
+  fly: ReturnType<typeof flight> | null;
+  mid: THREE.Vector3;
+  far: Float32Array;
+  front: number;
 }
 
 /** Parts that come off this car: cut out of the body in the shape they have at that moment, with their motion. */
 function cutLoose(sc: Scenario, o: SimOutcome, i: number, parts: Part[], body: ReturnType<typeof carBody>, wheel: ReturnType<typeof wheelGeometry>): { loose: Loose[]; label: Map<Part, Uint8Array> } {
   const label = new Map<Part, Uint8Array>();
-  const list = looseParts(sc, o, i);
+  const hanging = hangingPart(sc, o, i);
+  const list = [...looseParts(sc, o, i), ...(hanging ? [hanging] : [])];
   const crushed = [0, 1].map((k) => o.detail!.profile[k].map((e) => ({ x: e.x - e.nx * e.crush, y: e.y - e.ny * e.crush })));
   const loose = list.map((part, no): Loose => {
     const k = firstCrush(part.t0, o, i);
@@ -273,7 +278,8 @@ function cutLoose(sc: Scenario, o: SimOutcome, i: number, parts: Part[], body: R
             }
           far.push(...at);
         }
-    return { part, pieces, fly: flight(sc, o, i, part, mid, Float32Array.from(far), crushed, replayEnd(o)) };
+    const points = Float32Array.from(far);
+    return { part, pieces, mid, far: points, front: box.isEmpty() ? 0 : box.max.x, fly: part === hanging ? null : flight(sc, o, i, part, mid, points, crushed, replayEnd(o)) };
   });
   for (const [p, l] of label) scraps(p.morph?.base ?? (p.geom.attributes.position.array as Float32Array), p.whole?.array ?? p.geom.index!.array, (p.brokenIndex ?? p.geom.index!).array, l);
   return { loose, label };
@@ -323,6 +329,25 @@ export function scraps(pos: ArrayLike<number>, whole: ArrayLike<number>, left: A
     for (let a = 0; a < 3; a++) add.push([left[t + a], lost.get(before(left[t]))!]);
   }
   for (const [v, k] of add) label[v] = k;
+}
+/** Place of a part that hangs by its front end `s` seconds after its hangers gave way: down to the ground, or as far as it bends. */
+function dangle(l: Loose, car: THREE.Matrix4, s: number): THREE.Matrix4 {
+  const at = (a: number) => new THREE.Matrix4().multiplyMatrices(car, new THREE.Matrix4().makeRotationY(-a).setPosition(l.front, l.mid.y, l.mid.z)).multiply(new THREE.Matrix4().makeTranslation(l.mid.x - l.front, 0, 0));
+  const p = new THREE.Vector3();
+  const low = (m: THREE.Matrix4) => {
+    let z = Infinity;
+    for (let k = 0; k < l.far.length; k += 3) z = Math.min(z, p.fromArray(l.far, k).applyMatrix4(m).z);
+    return z;
+  };
+  let [a, b] = [0, Math.min(0.55, 14 * Math.max(0, s) ** 2)];
+  if (low(at(b)) < 0.004)
+    for (let k = 0; k < 10; k++) {
+      const m = (a + b) / 2;
+      if (low(at(m)) < 0.004) b = m;
+      else a = m;
+    }
+  else a = b;
+  return at(a);
 }
 const WHEEL_KEYS = ['wheelFL', 'wheelFR', 'wheelRL', 'wheelRR'];
 
@@ -680,7 +705,11 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
     cut?.loose.forEach((l, k) => {
       const g = flying.current[k];
       if (g) g.visible = !!gone[k];
-      if (g && gone[k]) l.fly.at(st.time, g.position, g.quaternion);
+      if (g && gone[k] && l.fly) l.fly.at(st.time, g.position, g.quaternion);
+      else if (g && gone[k] && body.current) {
+        body.current.updateWorldMatrix(true, false);
+        dangle(l, bodyAt.copy(body.current.matrixWorld).multiply(lower.makeTranslation(0, 0, -hc)), Math.abs(phi) < 0.6 ? st.time - l.part.t0 : 0).decompose(g.position, g.quaternion, more);
+      }
       const j = WHEEL_KEYS.indexOf(l.part.key);
       if (j >= 0 && wheels.current[j]) wheels.current[j]!.visible = !gone[k];
     });
@@ -739,7 +768,7 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
     {cut?.loose.map((l, k) => (
       <group key={l.part.key} ref={(g) => void (flying.current[k] = g)} visible={false}>
         {l.pieces.map((p, m) => {
-          const mat = p.mat === 'paint' ? paint : p.mat === 'plate' ? plate : M.m[p.mat as keyof typeof M.m];
+          const mat = p.mat === 'paint' ? paint : p.mat === 'plate' ? plate : M.m[(xray ? p.mat : coat(p.mat as MatName)) as keyof typeof M.m];
           return (
             <group key={m}>
               <mesh geometry={p.geom} material={mat} castShadow={!CLEAR.has(p.mat)} receiveShadow />
@@ -770,7 +799,7 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
                   <mesh
                     key={`${p.mat}${k}`}
                     geometry={p.geom}
-                    material={p.mat === 'custom' ? p.material : xray && GHOST.has(p.mat) ? ghostMaterial() : look?.materials[p.mat as MatName] ? look.materials[p.mat as MatName]! : p.mat === 'paint' ? paint : p.mat === 'plate' ? plate : p.mat === 'tailLed' ? tail : M.m[p.mat as keyof typeof M.m]}
+                    material={p.mat === 'custom' ? p.material : xray && GHOST.has(p.mat) ? ghostMaterial() : look?.materials[p.mat as MatName] ? look.materials[p.mat as MatName]! : p.mat === 'paint' ? paint : p.mat === 'plate' ? plate : p.mat === 'tailLed' ? tail : M.m[(xray ? p.mat : coat(p.mat as MatName)) as keyof typeof M.m]}
                     castShadow={!CLEAR.has(p.mat) && (xray ? !GHOST.has(p.mat) : !HIDDEN.has(p.mat))}
                     receiveShadow={!CLEAR.has(p.mat)}
                     visible={!(look && SOFT.has(p.mat))}
@@ -809,7 +838,7 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
   );
 }
 /** Sheet metal and plastic round the wheels. */
-const WRAPS = new Set<Part['mat']>(['paint', 'trim', 'gloss', 'seam', 'dark', 'satin', 'steel', 'boron', 'crash', 'door', 'interior']);
+const WRAPS = new Set<Part['mat']>(['paint', 'trim', 'gloss', 'seam', 'dark', 'satin', 'steel', 'boron', 'crash', 'door', 'floor', 'interior']);
 /** What the suspension is bolted to. */
 const FRAME = new Set<Part['mat']>(['steel', 'boron', 'crash', 'iron', 'alloy', 'interior']);
 const bodyAt = new THREE.Matrix4();
@@ -819,7 +848,7 @@ const more = new THREE.Vector3();
 const SKIN = new Set<Part['mat']>(['paint', 'trim', 'gloss', 'seal', 'seam', 'slat', 'satin', 'chrome', 'lampBase', 'tailBase', 'dark']);
 const GHOST = new Set<Part['mat']>([...SKIN, 'glass', 'privacy']);
 /** Structure under the skin: the skin casts the shadow for it. */
-const HIDDEN = new Set<Part['mat']>(['iron', 'boron', 'crash', 'alloy', 'cooler', 'spring', 'exhaust', 'tank', 'steel']);
+const HIDDEN = new Set<Part['mat']>(['iron', 'boron', 'crash', 'alloy', 'cooler', 'spring', 'exhaust', 'tank', 'steel', 'floor', 'shield']);
 const CLEAR = new Set<Part['mat']>(['glass', 'privacy', 'lens', 'tailLens']);
 
 let room: { gl: THREE.WebGLRenderer; rt: THREE.WebGLRenderTarget } | null = null;

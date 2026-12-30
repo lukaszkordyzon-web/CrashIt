@@ -5,6 +5,8 @@ import { bodyInWhite, layout } from './bodyInWhite';
 import type { MatName } from './carBody';
 import type { Link, LinkKind } from './linkage';
 import type { Design } from './carDesign';
+import { section } from './pressed';
+import { underbody } from './underbody';
 
 type P3 = [number, number, number];
 type Add = (mat: MatName, g: THREE.BufferGeometry, M?: THREE.Matrix4) => void;
@@ -88,7 +90,8 @@ export function structure(d: Design, v: VehicleParams, add: Add, seatZ: number, 
   const rod = (a: P3, b: P3, r: number) => tube([a, [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2], b], r, 8, 8);
   const under = (X: number, y: number, gap: number) => d.top(X, y) - gap;
 
-  const { inside, endX, zs, zl, yl, xw, xFront, xRear } = layout(d);
+  const K = layout(d);
+  const { inside, zs, zl, yl, xw, xFront } = K;
   bodyInWhite(d, v, add);
 
   // ---- front end: bumper beam, end panel (upper and lower rail), cooling pack
@@ -270,29 +273,26 @@ export function structure(d: Design, v: VehicleParams, add: Add, seatZ: number, 
   }
   add('iron', tube([[Xf + 0.11, -yl + 0.02, clear + 0.12], [Xf - 0.1, -yl + 0.08, clear + 0.13], [Xf - 0.1, yl - 0.08, clear + 0.13], [Xf + 0.11, yl - 0.02, clear + 0.12]], 0.011)); // anti-roll bar
   add('alloy', cyl(0.028, 0.6, 18), at(Xf - 0.17, 0, clear + 0.17)); // steering rack
-  add('iron', beam([[Xf - 0.24, -yl, clear + 0.07], [Xf - 0.24, yl, clear + 0.07]], 0.1, 0.06)); // subframe
-  add('iron', beam([[Xf + 0.14, -yl, clear + 0.07], [Xf + 0.14, yl, clear + 0.07]], 0.08, 0.05));
-  for (const g of [1, -1]) add('iron', beam([[Xf - 0.24, g * (yl - 0.04), clear + 0.07], [Xf + 0.14, g * (yl - 0.04), clear + 0.07]], 0.08, 0.05));
-  if (drv === 'FWD' && d.style !== 'suv') add('iron', beam([[Xr + 0.2, -(ht - 0.2), wr - 0.09], [Xr + 0.2, ht - 0.2, wr - 0.09]], 0.07, 0.08)); // torsion beam
-  else for (const X of [0.18, -0.16]) add('iron', beam([[Xr + X, -0.36, clear + 0.15], [Xr + X, 0.36, clear + 0.15]], 0.07, 0.06));
+  add('iron', section([[Xf - 0.24, -yl, clear + 0.075], [Xf - 0.25, 0, clear + 0.066], [Xf - 0.24, yl, clear + 0.075]], 0.11, 0.056, { r: 0.02, lip: 0.012 })); // subframe
+  add('iron', section([[Xf + 0.14, -yl, clear + 0.07], [Xf + 0.17, 0, clear + 0.07], [Xf + 0.14, yl, clear + 0.07]], 0.075, 0.05, { r: 0.018 }));
+  for (const g of [1, -1]) add('iron', section([[Xf - 0.26, g * (yl - 0.03), clear + 0.072], [Xf - 0.05, g * (yl - 0.055), clear + 0.07], [Xf + 0.17, g * (yl - 0.03), clear + 0.07]], 0.085, 0.052, { r: 0.018, lip: 0.01 }));
+  if (drv === 'FWD' && d.style !== 'suv') add('iron', section([[Xr + 0.2, -(ht - 0.2), wr - 0.09], [Xr + 0.2, 0, wr - 0.09], [Xr + 0.2, ht - 0.2, wr - 0.09]], 0.085, 0.076, { r: 0.03, scale: (t) => [1 + 0.25 * Math.abs(2 * t - 1) ** 3, 1] })); // torsion beam
+  else for (const X of [0.18, -0.16]) add('iron', section([[Xr + X, -0.37, clear + 0.155], [Xr + X, 0, clear + 0.15], [Xr + X, 0.37, clear + 0.155]], 0.075, 0.058, { r: 0.02, lip: 0.01 }));
   if (drv !== 'FWD') {
-    add('alloy', new THREE.SphereGeometry(0.12, 24, 16), at(Xr + 0.03, 0, wr - 0.03));
+    // final drive: casing, nose with the flange, cover with screws, stubs of the half shafts
+    const zd = wr - 0.03;
+    add('alloy', new THREE.SphereGeometry(0.105, 28, 18), at(Xr + 0.01, 0, zd).multiply(new THREE.Matrix4().makeScale(0.95, 1.12, 0.95)));
+    add('alloy', new THREE.CylinderGeometry(0.045, 0.078, 0.13, 22), at(Xr + 0.12, 0, zd, 0, 0, -Math.PI / 2));
+    add('alloy', new THREE.CylinderGeometry(0.1, 0.1, 0.022, 28), at(Xr - 0.055, 0, zd, 0, 0, Math.PI / 2));
+    for (let k = 0; k < 8; k++) add('iron', cyl(0.007, 0.03, 8), at(Xr - 0.058, 0.09 * Math.cos((k * Math.PI) / 4), zd + 0.09 * Math.sin((k * Math.PI) / 4), 0, 0, Math.PI / 2));
+    for (const k of [-0.5, 0, 0.5]) add('alloy', slab(0.13, 0.008, 0.05), at(Xr + 0.03, 0.13 * k, zd - 0.09));
+    add('iron', cyl(0.055, 0.014, 24), at(Xr + 0.18, 0, zd, 0, 0, Math.PI / 2));
+    for (const g of [1, -1]) add('iron', cyl(0.042, 0.05, 20), at(Xr + 0.015, g * 0.13, zd));
     const xg = lengthways ? xw - 0.58 : xe - 0.2;
     add('iron', rod([xg, 0, clear + 0.2], [Xr + 0.14, 0, wr - 0.03], 0.03));
   }
 
-  // ---- exhaust, tank, lines
-  const zx = clear + 0.055;
-  const xm = xRear + 0.24;
-  const yx = -0.12;
-  const pipe: P3[] = [[tb[0] - 0.02, tb[1], tb[2] - 0.04], [xw + 0.05, yx, zx + 0.06], [xw - 0.3, yx, zx], [Xf - 1.4, yx, zx], [Xr + 0.75, yx, zx], [Xr + 0.25, yx - 0.1, wr - 0.13], [xm + 0.1, -0.35, clear + 0.12]];
-  add('exhaust', tube(pipe, 0.026, 110, 10));
-  add('exhaust', new THREE.CapsuleGeometry(0.062, 0.2, 6, 20), at(xw - 0.02, yx, zx + 0.04, 0, 0, Math.PI / 2 + 0.12)); // catalyst
-  add('exhaust', new THREE.CapsuleGeometry(0.066, 0.28, 6, 20), at(d.Xb - 0.1, yx, zx, 0, 0, Math.PI / 2)); // front silencer
-  add('exhaust', box(0.22, 0.52, 0.16, 0.07), at(xm, -0.36, clear + 0.13)); // rear silencer
-  add('chrome', tube([[xm - 0.05, -0.55, clear + 0.12], [xRear + 0.06, -0.58, clear + 0.11], [Math.max(0.02, xRear - 0.06), -0.58, clear + 0.1]], 0.026, 12, 14));
-  add('iron', box(0.44, 0.44, 0.2, 0.05), at(Xr + 0.55, 0.2, clear + 0.19)); // fuel tank
-  for (const y of [0.13, 0.155]) add('iron', tube([[Xr + 0.7, y, clear + 0.07], [d.Xb, y, clear + 0.065], [xw - 0.1, y, clear + 0.07], [Xf - 0.25, y, clear + 0.18]], 0.005, 30, 6));
+  underbody(d, v, K, add, tb);
   // ---- front seats: side bolsters, belts with buckles; door trims with armrest, speaker and window lifter
   const ys = Math.min(0.38, hw - 0.52);
   const xs = d.Xb + 0.32;

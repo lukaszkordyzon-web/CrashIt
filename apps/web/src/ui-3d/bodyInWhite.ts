@@ -4,6 +4,7 @@ import type { MatName } from './carBody';
 import type { Design } from './carDesign';
 import { geometry, mirrored, type P3, pressed, section, type Sheet, step01 } from './pressed';
 import { smax } from './skin';
+import { floorOf } from './underbody';
 
 type Add = (mat: MatName, g: THREE.BufferGeometry, M?: THREE.Matrix4) => void;
 
@@ -144,7 +145,8 @@ export function bodyInWhite(d: Design, _v: VehicleParams, add: Add): void {
       return (at(i, j) * (1 - p) + at(i + 1, j) * p) * (1 - q) + (at(i, j + 1) * (1 - p) + at(i + 1, j + 1) * p) * q;
     };
   };
-  const flank = table(0.03, 0.02, (X, z) => inside(X, Math.min(z, edge(X) - 0.004), 0.012));
+  // the rounded underside is not a side
+  const flank = table(0.03, 0.02, (X, z) => inside(X, Math.min(Math.max(z, clear + 0.06), edge(X) - 0.004), 0.012));
   // under the edge of the roof the skin turns in quickly: that part follows the edge
   const rim = table(0.04, 0.015, (X, s) => inside(X, edge(X) - 0.004 - s, 0.012));
   const wide = (X: number, z: number) => {
@@ -262,29 +264,8 @@ export function bodyInWhite(d: Design, _v: VehicleParams, add: Add): void {
   shell(frontDoor, d.Xb + bw, xa - 0.055, 1);
   if (!van) shell(rearDoor, Math.max(d.Xc, Xr + 0.1), d.Xb - bw, 0);
 
-  // ---- floor in one panel: tunnel, ribs, kick-up over the rear axle, boot floor with the spare-wheel well
-  const zf = clear + 0.075;
-  const awd = (_v.drive ?? 'FWD') !== 'FWD';
-  const zBoot = awd ? Math.max(clear + 0.17, wr + 0.1) : clear + 0.2;
-  const well: [number, number] = [xRear + 0.46, 0.29];
-  const floorZ = (X: number, y: number) => {
-    const back = step01((Xr + 0.55 - X) / 0.22);
-    let z = zf + (zBoot - zf) * back;
-    const tun = 0.17 * step01((0.16 - Math.abs(y)) / 0.075) * (1 - back);
-    z += tun;
-    // toe board
-    z += 0.34 * step01((X - (xw - 0.26)) / 0.3) * (1 - 0.4 * step01((0.16 - Math.abs(y)) / 0.08));
-    for (const q of [0.27, 0.37, 0.57, 0.67]) z += 0.009 * step01(1 - Math.abs(Math.abs(y) - q) / 0.016) * step01((X - Xr - 0.65) / 0.06) * step01((xw - 0.34 - X) / 0.06);
-    if (!van) z -= 0.13 * step01((well[1] - Math.hypot(X - well[0], y)) / 0.08);
-    if (van) z += 0.012 * step01(1.6 * Math.cos(y * 38) - 0.4) * step01((d.Xb - 0.3 - X) / 0.05);
-    return z;
-  };
-  const halfFloor = (X: number) => {
-    const cab = inside(d.Xb, zs, 0.1);
-    const nar = Math.min(cab, ht - 0.16);
-    return cab + (nar - cab) * step01((Xr + archR + 0.08 - X) / 0.08) - 0.05 * step01((xT + 0.1 - X) / 0.1);
-  };
-  add('steel', geometry(pressed({ u: [xT, xw + 0.03], v: [-hw, hw], step: 0.034, sd: (X, y) => Math.max(Math.abs(y) - halfFloor(X), X - xw - 0.02, xT - X), at: (X, y) => [X, y, floorZ(X, y)], depth: () => 0, face: [0, 0, 1] })));
+  // the floor itself is drawn with what hangs under it (`underbody`)
+  const { z: floorZ, zBoot } = floorOf(d, _v, K);
 
   // ---- firewall with ribs and the opening of the steering column, up to the cowl
   const zw1 = Math.min(d.top(xw + 0.05, 0.5), d.cowl[1]) - 0.06;
@@ -365,16 +346,19 @@ export function bodyInWhite(d: Design, _v: VehicleParams, add: Add): void {
 
   // ---- cross-members: seats, heel board, cowl, behind the rear axle; tube under the dashboard
   const across = (X: number, half: number, lift: number, w: number, h: number, mat: MatName = 'steel') => {
-    const line: P3[] = [];
-    for (let k = -14; k <= 14; k++) {
-      const y = (k / 14) * half;
-      line.push([X, y, floorZ(X, y) + lift]);
-    }
-    add(mat, section(line, w, h, { ...lipped, flat: true }));
+    // welded to the walls of the tunnel, not over it
+    pair(mat, (g) => {
+      const line: P3[] = [];
+      for (let k = 0; k <= 10; k++) {
+        const y = 0.15 + (k / 10) * (half - 0.15);
+        line.push([X, g * y, floorZ(X, Math.max(0.17, y)) + lift + 0.004]);
+      }
+      return section(line, w, h, { ...lipped, flat: true });
+    });
   };
   const cab = inside(d.Xb, zs, 0.12);
   for (const X of [d.Xb + 0.02, d.Xb + 0.44]) across(X, cab, 0.03, 0.09, 0.06, 'boron');
-  if (!van) across(Xr + 0.5, Math.min(cab, ht - 0.18), 0.0, 0.08, 0.08);
+  if (!van) across(Xr + 0.93, cab, 0.03, 0.08, 0.06);
   add('steel', section([[Xr + 0.02, -yl, zrr], [Xr + 0.02, 0, zrr], [Xr + 0.02, yl, zrr]], 0.07, 0.07, lipped));
   const zc = Math.min(d.top(xw + 0.1, 0) - 0.05, zw1 + 0.03);
   const yc = inside(xw + 0.02, zc - 0.05, 0.08);

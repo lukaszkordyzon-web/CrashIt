@@ -43,9 +43,10 @@ export function flight(sc: Scenario, o: SimOutcome, i: number, part: LoosePart, 
   const p = new THREE.Vector3(pose.x + rx, pose.y + ry, mid.z);
   // away from the car, the harder the more its mounting was overloaded
   const spare = Math.min(2.5, part.force / (part.by === 'press' ? part.press : part.pull));
-  const kick = (wheel ? 2.2 : 1.2) * spare;
+  const under = key === 'silencer' || key === 'exhaust'; // drops from below the floor
+  const kick = (wheel ? 2.2 : under ? 0.4 : 1.2) * spare;
   const out = world(Math.abs(part.c[0]) > 1.4 ? Math.sign(part.c[0]) * 0.6 : 0, Math.abs(part.c[1]) > 0.3 ? Math.sign(part.c[1]) : r() - 0.5);
-  const v = new THREE.Vector3((next.x - pose.x) / 0.02 - om * ry + kick * out[0], (next.y - pose.y) / 0.02 + om * rx + kick * out[1], (key === 'bonnet' ? 2.6 : wheel ? 1.2 : 0.7 + r()) * Math.sqrt(spare));
+  const v = new THREE.Vector3((next.x - pose.x) / 0.02 - om * ry + kick * out[0], (next.y - pose.y) / 0.02 + om * rx + kick * out[1], under ? -0.4 : (key === 'bonnet' ? 2.6 : wheel ? 1.2 : 0.7 + r()) * Math.sqrt(spare));
   const q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 0, 1), pose.psi);
   const w = new THREE.Vector3(3 * (r() - 0.5), 3 * (r() - 0.5), om + 5 * (r() - 0.5));
   const lie = new THREE.Quaternion().setFromEuler(new THREE.Euler(...(LIE.find(([k]) => k.test(key))?.[1] ?? [0, 0, 0])));

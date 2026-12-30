@@ -3,7 +3,8 @@ import { useFrame } from '@react-three/fiber';
 import { useEffect, useMemo } from 'react';
 import * as THREE from 'three';
 import { useApp } from '../store';
-import { objectHits, posesAt } from '../playback';
+import { hangingPart } from '../loose';
+import { objectHits, posesAt, rollAt } from '../playback';
 
 interface Spark {
   t0: number;
@@ -61,6 +62,20 @@ export function Sparks({ sc, out }: { sc: Scenario; out: SimOutcome }) {
       const at = posesAt(sc, out, b.t)[b.vehicle];
       const next = posesAt(sc, out, b.t + 0.05)[b.vehicle];
       burst(b.damage.state === 'broken' ? 90 : 25, b.point, 0.08, { x: (next.x - at.x) / 0.05, y: (next.y - at.y) / 0.05 }, () => b.t + 0.25 * r() ** 2, 2.2);
+    }
+    // a silencer dragged along the road
+    for (const i of [0, 1]) {
+      const part = hangingPart(sc, out, i);
+      const end = out.post?.trajectory?.at(-1)?.t ?? 0;
+      for (let t = part ? part.t0 + 0.2 : Infinity, n = 0; t < end && n < 160; t += 0.03) {
+        const [a, b] = [posesAt(sc, out, t)[i], posesAt(sc, out, t + 0.03)[i]];
+        const v = { x: (b.x - a.x) / 0.03, y: (b.y - a.y) / 0.03 };
+        if (Math.hypot(v.x, v.y) < 3 || Math.abs(rollAt(out, t, i)) > 0.6) continue;
+        const [x, y] = [part!.c[0] - 0.2, part!.c[1]];
+        const [c, s2] = [Math.cos(a.psi), Math.sin(a.psi)];
+        list.push({ t0: t, life: 0.1 + 0.25 * r(), p: [a.x + c * x - s2 * y, a.y + s2 * x + c * y, 0.02], v: [v.x * (0.4 + 0.4 * r()) + r() - 0.5, v.y * (0.4 + 0.4 * r()) + r() - 0.5, 0.4 + 1.6 * r()] });
+        n++;
+      }
     }
     return list;
   }, [sc, out]);

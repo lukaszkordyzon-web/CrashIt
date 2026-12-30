@@ -90,7 +90,10 @@ const tucked = (m: THREE.Material): void => {
   };
   m.customProgramCacheKey = () => 'tucked';
 };
-const UNDER: Array<Exclude<MatName, 'paint' | 'plate'>> = ['steel', 'boron', 'crash', 'door', 'alloy', 'iron', 'cooler', 'spring', 'exhaust', 'tank', 'interior', 'seat'];
+const UNDER: Array<Exclude<MatName, 'paint' | 'plate'>> = ['steel', 'boron', 'crash', 'door', 'alloy', 'iron', 'cooler', 'spring', 'exhaust', 'tank', 'floor', 'shield', 'interior', 'seat'];
+
+/** On the road the shell is painted; bare metal by grade of steel only in the view of the structure. */
+export const coat = (mat: MatName): MatName => (mat === 'steel' || mat === 'boron' ? 'floor' : mat);
 
 let shared: ReturnType<typeof make> | null = null;
 function make() {
@@ -125,8 +128,11 @@ function make() {
     iron: P({ color: '#33363a', metalness: 0.5, roughness: 0.55, side: DS }),
     cooler: P({ color: '#3f4347', metalness: 0.6, roughness: 0.6, side: DS }),
     spring: P({ color: '#a8322a', metalness: 0.2, roughness: 0.4 }),
-    exhaust: P({ color: '#8a7f73', metalness: 0.8, roughness: 0.5, side: DS }),
+    exhaust: P({ color: '#a0958a', metalness: 0.8, roughness: 0.5, side: DS }),
     tank: P({ color: '#b9bcb4', roughness: 0.45 }),
+    // painted at the works, sprayed with a rubbery coat against stones
+    floor: P({ color: '#6a7075', metalness: 0.15, roughness: 0.62, side: DS }),
+    shield: P({ color: '#c9ccce', metalness: 0.95, roughness: 0.34, side: DS }),
     mirror: P({ color: '#dfe6ec', metalness: 1, roughness: 0.02 }),
   };
   for (const k of Object.keys(m) as Array<keyof typeof m>) if (!['glass', 'privacy', 'lens', 'tailLens', 'drl', 'tailLed', 'beam'].includes(k)) tearable(m[k]);
@@ -270,7 +276,7 @@ export const ghostMaterial = () => {
 /** Reflections of the sky on polished surfaces are stronger than the ambient light that the same panorama gives. */
 const POLISHED: MatName[] = ['glass', 'privacy', 'lens', 'tailLens', 'gloss', 'chrome', 'satin', 'mirror'];
 /** Bare metal of the structure mirrors the lamps of a studio: an even sky would leave it flat. */
-const BARE: MatName[] = ['steel', 'boron', 'crash', 'door', 'alloy', 'iron', 'exhaust', 'cooler', 'spring', 'tank'];
+const BARE: MatName[] = ['steel', 'boron', 'crash', 'door', 'alloy', 'iron', 'exhaust', 'cooler', 'spring', 'shield'];
 export function polish(scene: THREE.Scene, env: THREE.Texture, own: Partial<Record<MatName, THREE.Material>>): void {
   const { m } = carMaterials();
   for (const q of [...BARE.map((k) => m[k as keyof typeof m]), ...Object.values(own)] as THREE.MeshPhysicalMaterial[]) {

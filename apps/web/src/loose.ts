@@ -1,7 +1,7 @@
 import { cogToFront, cogToRear, type ElementCrush, type Scenario, type SimOutcome, type VehicleParams, wheelPositions } from '@crashit/physics-core';
 
 /** Parts of a car that come off when the forces on them are greater than what holds them. */
-export type LooseKey = 'bumperF' | 'bumperR' | 'bonnet' | 'gate' | 'doorFL' | 'doorFR' | 'doorRL' | 'doorRR' | 'mirrorL' | 'mirrorR' | 'lampL' | 'lampR' | 'plateF' | 'plateR' | 'silencer' | 'wheelFL' | 'wheelFR' | 'wheelRL' | 'wheelRR';
+export type LooseKey = 'bumperF' | 'bumperR' | 'bonnet' | 'gate' | 'doorFL' | 'doorFR' | 'doorRL' | 'doorRR' | 'mirrorL' | 'mirrorR' | 'lampL' | 'lampR' | 'plateF' | 'plateR' | 'silencer' | 'exhaust' | 'wheelFL' | 'wheelFR' | 'wheelRL' | 'wheelRR';
 
 export interface Mount {
   key: LooseKey;
@@ -34,7 +34,9 @@ export function mounts(v: VehicleParams): Mount[] {
     { key: 'bumperR', name: 'zderzak tylny', mass: 6, c: [R + 0.2, 0, 0.45], press: 170e3, pull: 8500, on: end('rear') },
     { key: 'bonnet', name: 'pokrywa silnika', mass: 16, c: [van ? F - 0.4 : v.lf + 0.1, 0, van ? 1 : 0.6 * H], press: 560e3, pull: 30e3, on: end('front') },
     { key: 'gate', name: van ? 'drzwi tylne' : 'pokrywa bagażnika', mass: 22, c: [R + 0.25, 0, 0.62 * H], press: 420e3, pull: 28e3, on: end('rear') },
-    { key: 'silencer', name: 'tłumik', mass: 9, c: [R + 0.45, -0.36, 0.3], press: 260e3, pull: 10e3, on: end('rear', -hw, 0.1) },
+    { key: 'silencer', name: 'tłumik', mass: 9, c: [R + 0.45, -0.32, 0.27], press: 260e3, pull: 10e3, on: end('rear', -hw, 0.1) },
+    // reached only once the rear or a side is crushed as far as the tunnel
+    { key: 'exhaust', name: 'rura wydechowa z tłumikiem środkowym', mass: 13, c: [(v.lf - v.lr) / 2 - 0.2, -0.08, 0.26], press: 420e3, pull: 13e3, on: (e) => (e.face === 'rear' ? e.dynamic > 0.35 : e.face !== 'front' && Math.abs(e.x) < 1 && e.dynamic > 0.3) },
   ];
   for (const s of [1, -1]) {
     const L = s > 0;
@@ -68,34 +70,43 @@ export interface LoosePart extends Mount {
   force: number;
 }
 
-const cache = new WeakMap<object, LoosePart[][]>();
+const cache = new WeakMap<object, Array<{ off: LoosePart[]; hanging: LoosePart | null }>>();
+/** Share of its strength at which the rubber hangers of the silencer give way, while the pipe still holds it. */
+const HANGERS = 0.6;
 
 /** Parts of car i that come off in the impact, in order. Only the detailed model knows the forces on the parts. */
-export function looseParts(sc: Scenario, o: SimOutcome, i: number): LoosePart[] {
+export const looseParts = (sc: Scenario, o: SimOutcome, i: number): LoosePart[] => partsOf(sc, o, i).off;
+/** Silencer torn from its hangers, but still on its pipe: its end drags along the ground. */
+export const hangingPart = (sc: Scenario, o: SimOutcome, i: number): LoosePart | null => partsOf(sc, o, i).hanging;
+
+function partsOf(sc: Scenario, o: SimOutcome, i: number): { off: LoosePart[]; hanging: LoosePart | null } {
   const d = o.detail;
-  if (!d?.samples.some((s) => s.load)) return [];
+  if (!d?.samples.some((s) => s.load)) return { off: [], hanging: null };
   let all = cache.get(d);
   if (!all)
     cache.set(
       d,
-      (all = [0, 1].map((k) =>
-        mounts(sc.vehicles[k])
-          .flatMap((m): LoosePart[] => {
-            const on = d.profile[k].flatMap((e, j) => (m.on(e) ? [j] : []));
-            for (const s of d.samples) {
-              const press = on.reduce((a, j) => a + (s.load?.[k][j] ?? 0), 0);
-              const a = s.veh[k];
-              // acceleration of the car where the part sits
-              const g = Math.hypot(a.ax - a.alpha * m.c[1] - a.omega ** 2 * m.c[0], a.ay + a.alpha * m.c[0] - a.omega ** 2 * m.c[1]);
-              const pull = m.mass * g;
-              if (press / m.press + pull / m.pull < 1) continue;
-              const by = press / m.press > pull / m.pull ? 'press' : 'pull';
-              return [{ ...m, t: s.t, t0: by === 'press' ? Math.max(s.t, d.duration) : s.t, by, force: by === 'press' ? press : pull }];
-            }
-            return [];
-          })
-          .sort((a, b) => a.t - b.t),
-      )),
+      (all = [0, 1].map((k) => {
+        const first = (m: Mount, share: number): LoosePart[] => {
+          const on = d.profile[k].flatMap((e, j) => (m.on(e) ? [j] : []));
+          for (const s of d.samples) {
+            const press = on.reduce((a, j) => a + (s.load?.[k][j] ?? 0), 0);
+            const a = s.veh[k];
+            // acceleration of the car where the part sits
+            const g = Math.hypot(a.ax - a.alpha * m.c[1] - a.omega ** 2 * m.c[0], a.ay + a.alpha * m.c[0] - a.omega ** 2 * m.c[1]);
+            const pull = m.mass * g;
+            if (press / m.press + pull / m.pull < share) continue;
+            const by = press / m.press > pull / m.pull ? 'press' : 'pull';
+            return [{ ...m, t: s.t, t0: by === 'press' ? Math.max(s.t, d.duration) : s.t, by, force: by === 'press' ? press : pull }];
+          }
+          return [];
+        };
+        const list = mounts(sc.vehicles[k]);
+        const off = list.flatMap((m) => first(m, 1)).sort((a, b) => a.t - b.t);
+        // nothing is left to hold it when the pipe in front of it is gone
+        const free = off.some((p) => p.key === 'silencer' || p.key === 'exhaust') ? [] : first(list.find((m) => m.key === 'silencer')!, HANGERS);
+        return { off, hanging: free.length ? { ...free[0], t0: Math.max(free[0].t, d.duration) } : null };
+      })),
     );
   return all[i];
 }

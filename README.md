@@ -61,15 +61,16 @@ dwóch brył sztywnych zderzenie jest liczone **w czasie** (krok 0,4 ms) od pier
   odpychają się zamiast przenikać (`ui-3d/contact.ts`: fotele, silnik ze skrzynią, blachy leżące blisko siebie); zawieszenie wisi między kołem
   a nadwoziem i nie przechodzi przez koło ani wgniecioną blachę, blacha układa się wokół koła (`ui-3d/linkage.ts`); pod poszyciem jest typowa konstrukcja
   auta (`ui-3d/carStructure.ts`: klatka, podłużnice, pas przedni, silnik, chłodnica, zawieszenie, wydech), widoczna przez
-  rozdarcia i w widoku „Konstrukcja”. To ilustracja: obliczenia korzystają tylko z modelu opisanego wyżej.
+  rozdarcia i w widoku „Konstrukcja”; od spodu widać podwozie (`ui-3d/underbody.ts`): tłoczoną podłogę z tunelem i wnęką koła
+  zapasowego, wydech od turbosprężarki do końcówki, osłony termiczne, zbiornik, przewody, osłonę silnika. To ilustracja: obliczenia korzystają tylko z modelu opisanego wyżej.
 - **naprężenia w nadwoziu** (`physics-core/src/structure/frame.ts`, `ui-3d/carFrame.ts`, `stress.ts`): siły ze zderzenia
   obciążają szkielet z ok. 265 węzłów połączonych belkami (podłużnice, progi, słupki, dach, poprzeczki) o typowych
   przekrojach i gatunkach stali, liniowo-sprężyście w kolejnych chwilach kontaktu. Widok „Konstrukcja” barwi elementy
   naprężeniem względem granicy plastyczności, panel „Naprężenia” pokazuje listę i wykres. To ocena dla auta tej wielkości,
   nie dane modelu, i nie wpływa na wynik zderzenia. Iskry są ilustracją.
-- **odpadające części** (`loose.ts`, `ui-3d/flight.ts`): tablice, zderzaki, reflektory, lusterka, maska, klapa, drzwi, tłumik i koła
+- **odpadające części** (`loose.ts`, `ui-3d/flight.ts`): tablice, zderzaki, reflektory, lusterka, maska, klapa, drzwi, tłumik, rura wydechowa i koła
   odrywają się, gdy nacisk drugiego auta albo szarpnięcie przekroczy typową wytrzymałość mocowania; lecą, ślizgają się i zostają
-  na jezdni, nie zmieniając ruchu aut. Ślady (`marks.ts`) zostawia tylko koło, które dotyka ziemi i się ślizga; auto na boku lub dachu
+  na jezdni, nie zmieniając ruchu aut. Przy słabszym uderzeniu tłumik zrywa się tylko z wieszaków i trze o jezdnię. Ślady (`marks.ts`) zostawia tylko koło, które dotyka ziemi i się ślizga; auto na boku lub dachu
   rysuje ziemię nadwoziem i leży na tym, co z niego zostało (`ui-3d/rest.ts`).
 - **opony i felgi** (`damage/wheels.ts`, `ui-3d/hurtWheel.ts`): opona traci powietrze, gdy sięgnie do niej zgniot, gdy koło uderzy
   bokiem o krawężnik albo najedzie na niego zbyt szybko (ok. 40 km/h przy 15 cm); felga dostaje wgniecenie w miejscu uderzenia.

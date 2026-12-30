@@ -2,7 +2,7 @@ import type { VehicleParams } from '@crashit/physics-core';
 import * as THREE from 'three';
 import type { Paint } from '../colors';
 import { carBody } from './carBody';
-import { carMaterials } from './carMaterials';
+import { carMaterials, coat } from './carMaterials';
 import { wheelGeometry } from './carWheel';
 import { linkage } from './linkage';
 
@@ -12,7 +12,7 @@ export function carGroup(v: VehicleParams, paint: THREE.Material, plate: THREE.M
   const M = carMaterials();
   const g = new THREE.Group();
   for (const p of b.parts) {
-    const mesh = new THREE.Mesh(p.geom, p.mat === 'paint' ? paint : p.mat === 'plate' ? plate : M.m[p.mat]);
+    const mesh = new THREE.Mesh(p.geom, p.mat === 'paint' ? paint : p.mat === 'plate' ? plate : M.m[coat(p.mat) as keyof typeof M.m]);
     mesh.userData.mat = p.mat;
     mesh.castShadow = !['glass', 'lens', 'tailLens'].includes(p.mat);
     mesh.receiveShadow = true;

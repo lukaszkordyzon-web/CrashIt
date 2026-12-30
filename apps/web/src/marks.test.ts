@@ -1,6 +1,6 @@
 import { wheelPositions } from '@crashit/physics-core';
 import { describe, expect, it } from 'vitest';
-import { looseParts, tornOff } from './loose';
+import { hangingPart, looseParts, tornOff } from './loose';
 import { groundMarks } from './marks';
 import { rollAt } from './playback';
 import { type SimpleCase } from './simple/case';
@@ -71,5 +71,19 @@ describe('parts coming off', () => {
     expect(n[0]).toBe(0);
     expect(n[1]).toBeGreaterThan(0);
     expect(n[2]).toBeGreaterThan(n[1]);
+  });
+  it('exhaust: a hard blow from behind tears the silencer off its hangers, a harder one takes all of it', () => {
+    const [soft, mid, hard] = [40, 80, 100].map((v) => {
+      const c = cross(v, 10);
+      c.vehicles[0].path = [{ x: -30, y: 0 }, { x: 60, y: 0 }];
+      c.vehicles[1].path = [{ x: 0, y: -0.3 }, { x: 60, y: -0.3 }];
+      const { sc, o } = run(c);
+      return { hangs: !!hangingPart(sc, o, 1), off: looseParts(sc, o, 1).map((p) => p.key) };
+    });
+    expect(soft.hangs || soft.off.includes('silencer')).toBe(false);
+    expect(mid.hangs).toBe(true);
+    expect(mid.off).not.toContain('silencer');
+    expect(hard.hangs).toBe(false);
+    expect(hard.off).toEqual(expect.arrayContaining(['silencer', 'exhaust']));
   });
 });

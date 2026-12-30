@@ -8,7 +8,7 @@ import { carMaterials, tearable } from './carMaterials';
 export const STRESS_RAMP = ['#20245c', '#5a2a8f', '#b0327f', '#ea6a45', '#fbb13c', '#fff3a6'];
 
 /** Sheet-metal parts that take the colours. */
-export const LOADED: MatName[] = ['boron', 'steel', 'crash', 'door'];
+export const LOADED: MatName[] = ['boron', 'steel', 'crash', 'door', 'floor'];
 /** Not metal: taken out of sight while the stress is shown. */
 export const SOFT = new Set<string>(['seat', 'interior']);
 
