@@ -55,7 +55,8 @@ dwóch brył sztywnych zderzenie jest liczone **w czasie** (krok 0,4 ms) od pier
 
 - **obraz zgniecenia** (`ui-3d/sheet.ts`): panele zaginają się i pękają na szwach, ale nie rozciągają się (granica wydłużenia
   blachy), części twarde (silnik, lampy, lusterka, fotele) przesuwają się jako bryły; stykające się elementy
-  odpychają się zamiast przenikać (`ui-3d/contact.ts`: fotele, silnik ze skrzynią, blachy leżące blisko siebie); pod poszyciem jest typowa konstrukcja
+  odpychają się zamiast przenikać (`ui-3d/contact.ts`: fotele, silnik ze skrzynią, blachy leżące blisko siebie); zawieszenie wisi między kołem
+  a nadwoziem i nie przechodzi przez koło ani wgniecioną blachę, blacha układa się wokół koła (`ui-3d/linkage.ts`); pod poszyciem jest typowa konstrukcja
   auta (`ui-3d/carStructure.ts`: klatka, podłużnice, pas przedni, silnik, chłodnica, zawieszenie, wydech), widoczna przez
   rozdarcia i w widoku „Konstrukcja”. To ilustracja: obliczenia korzystają tylko z modelu opisanego wyżej.
 - **naprężenia w nadwoziu** (`physics-core/src/structure/frame.ts`, `ui-3d/carFrame.ts`, `stress.ts`): siły ze zderzenia

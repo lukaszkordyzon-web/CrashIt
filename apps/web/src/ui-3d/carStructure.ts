@@ -3,10 +3,12 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import type { VehicleParams } from '@crashit/physics-core';
 import { bodyInWhite, layout } from './bodyInWhite';
 import type { MatName } from './carBody';
+import type { Link, LinkKind } from './linkage';
 import type { Design } from './carDesign';
 
 type P3 = [number, number, number];
 type Add = (mat: MatName, g: THREE.BufferGeometry, M?: THREE.Matrix4) => void;
+type AddLink = (l: Link) => void;
 
 /** Box section swept along a line, cut every few centimetres so that it can buckle. */
 export function beam(line: P3[], w: number, h: number, step = 0.05): THREE.BufferGeometry {
@@ -71,7 +73,7 @@ export function beam(line: P3[], w: number, h: number, step = 0.05): THREE.Buffe
  * gearbox (across for front-wheel drive, lengthways for rear-wheel drive), cooling, steering, suspension, exhaust, tank.
  * Coordinates: X from the rear bumper, y left, z up.
  */
-export function structure(d: Design, v: VehicleParams, add: Add, seatZ: number): void {
+export function structure(d: Design, v: VehicleParams, add: Add, seatZ: number, link: AddLink): void {
   const { Xr, Xf, hw, H, ht, wr, clear, f } = d;
   const van = d.style === 'van';
   const drv = v.drive ?? 'FWD';
@@ -204,36 +206,67 @@ export function structure(d: Design, v: VehicleParams, add: Add, seatZ: number):
   const mix = (a: P3, b: P3, t: number): P3 => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
   for (const g of [1, -1]) {
     const yh = ht - 0.13; // inner face of the hub carrier
+    let wheel = g > 0 ? 0 : 1;
+    // the parts between the wheel and the body: from a point on the wheel carrier to a point on the body
+    const hang = (kind: LinkKind, mat: MatName, a: P3, b: P3, geom: THREE.BufferGeometry, M?: THREE.Matrix4) => {
+      const q = M ? geom.applyMatrix4(M) : geom;
+      if (!q.index) q.setIndex([...Array(q.attributes.position.count).keys()]);
+      link({ wheel, kind, mat, a, b, geom: q });
+    };
+    const arm = (mat: MatName, a: P3, b: P3, geom: THREE.BufferGeometry) => hang('arm', mat, a, b, geom);
     // front: strut, wishbone, hub carrier, track rod, drive shaft
     const top: P3 = [Xf - 0.05, g * (yh - 0.13), Math.min(under(Xf, yh - 0.12, 0.08), wr + 0.54)];
-    const low: P3 = [Xf, g * (yh - 0.01), wr + 0.05];
-    add('iron', rod(low, mix(low, top, 0.55), 0.027));
-    add('chrome', rod(mix(low, top, 0.5), top, 0.012));
-    add('alloy', cyl(0.085, 0.014, 24), at(...mix(low, top, 0.42), Math.PI / 2));
-    add('spring', coil(mix(low, top, 0.43), mix(low, top, 0.95), 0.066));
-    add('iron', cyl(0.06, 0.03, 24), at(...top, Math.PI / 2));
-    add('iron', box(0.09, 0.05, 0.24, 0.02), at(Xf, g * yh, wr - 0.01));
-    const ball: P3 = [Xf + 0.01, g * (yh - 0.02), wr - 0.13];
-    for (const X of [0.12, -0.24]) add('iron', beam([ball, [Xf + X, g * (yl - 0.05), clear + 0.09]], 0.045, 0.028, 0.08));
-    add('iron', rod([Xf - 0.13, g * (yh - 0.02), wr - 0.02], [Xf - 0.17, g * 0.3, clear + 0.17], 0.009)); // track rod
-    add('interior', new THREE.CylinderGeometry(0.03, 0.022, 0.12, 14), at(Xf - 0.17, g * 0.32, clear + 0.17));
-    add('iron', rod([Xf + 0.13, g * (yh - 0.06), wr + 0.02], [Xf + 0.11, g * (yl - 0.02), clear + 0.12], 0.009)); // anti-roll bar end
+    const low: P3 = [Xf, g * (yh - 0.04), wr + 0.05];
+    hang('tube', 'iron', low, top, rod(low, mix(low, top, 0.55), 0.027));
+    hang('rod', 'chrome', low, top, rod(mix(low, top, 0.5), top, 0.012));
+    hang('tube', 'alloy', low, top, cyl(0.07, 0.014, 24), at(...mix(low, top, 0.42), Math.PI / 2));
+    hang('coil', 'spring', low, top, coil(mix(low, top, 0.43), mix(low, top, 0.95), 0.062));
+    hang('body', 'iron', low, top, cyl(0.06, 0.03, 24), at(...top, Math.PI / 2));
+    const hub: P3 = [Xf, g * yh, wr];
+    hang('hub', 'iron', hub, hub, box(0.09, 0.05, 0.24, 0.02), at(Xf, g * (yh - 0.01), wr - 0.01));
+    const ball: P3 = [Xf + 0.01, g * (yh - 0.03), wr - 0.13];
+    for (const X of [0.12, -0.24]) {
+      const b: P3 = [Xf + X, g * (yl - 0.05), clear + 0.09];
+      arm('iron', ball, b, beam([ball, b], 0.045, 0.028, 0.08));
+    }
+    const t0: P3 = [Xf - 0.13, g * (yh - 0.03), wr - 0.02];
+    const t1: P3 = [Xf - 0.17, g * 0.3, clear + 0.17];
+    arm('iron', t0, t1, rod(t0, t1, 0.009)); // track rod
+    hang('body', 'interior', t0, t1, new THREE.CylinderGeometry(0.03, 0.022, 0.12, 14), at(Xf - 0.17, g * 0.32, clear + 0.17));
+    const s0: P3 = [Xf + 0.13, g * (yh - 0.06), wr + 0.02];
+    const s1: P3 = [Xf + 0.11, g * (yl - 0.02), clear + 0.12];
+    arm('iron', s0, s1, rod(s0, s1, 0.009)); // anti-roll bar end
     if (drv !== 'RWD') {
-      add('iron', rod([Xf, g * (yh - 0.02), wr], [Xf - 0.04, g * 0.24, z0 + 0.26 * he], 0.014));
-      for (const p of [[Xf, g * (yh - 0.06), wr], [Xf - 0.035, g * 0.28, z0 + 0.27 * he]] as P3[]) add('interior', new THREE.CylinderGeometry(0.045, 0.03, 0.09, 16), at(...p));
+      const a: P3 = [Xf, g * (yh - 0.02), wr];
+      const b: P3 = [Xf - 0.04, g * 0.24, z0 + 0.26 * he];
+      arm('iron', a, b, rod(a, b, 0.014));
+      hang('hub', 'interior', a, b, new THREE.CylinderGeometry(0.045, 0.03, 0.09, 16), at(Xf, g * (yh - 0.06), wr));
+      hang('body', 'interior', a, b, new THREE.CylinderGeometry(0.045, 0.03, 0.09, 16), at(Xf - 0.035, g * 0.28, z0 + 0.27 * he));
     }
     // rear: damper and spring, trailing arm or links, hub
+    wheel += 2;
     const rt: P3 = [Xr + 0.1, g * (yh - 0.13), Math.min(wr + 0.42, d.belt(Xr) - 0.12)];
     const rl: P3 = [Xr - 0.1, g * (yh - 0.05), wr - 0.06];
-    add('iron', rod(rl, mix(rl, rt, 0.6), 0.025));
-    add('chrome', rod(mix(rl, rt, 0.55), rt, 0.01));
-    add('spring', coil([Xr + 0.12, g * (yh - 0.17), wr - 0.06], [Xr + 0.12, g * (yh - 0.17), wr + 0.2], 0.06, 4.5));
-    add('iron', box(0.09, 0.05, 0.18, 0.02), at(Xr, g * yh, wr));
-    add('iron', beam([[Xr, g * (yh - 0.03), wr - 0.03], [Xr + 0.2, g * (yh - 0.06), wr - 0.09], [Xr + 0.42, g * (yh - 0.1), clear + 0.14]], 0.05, 0.07));
-    if (drv !== 'FWD' || d.style === 'suv') {
-      for (const X of [-0.13, 0.1]) add('iron', beam([[Xr + X * 0.6, g * (yh - 0.02), wr - 0.1], [Xr + X, g * 0.3, clear + 0.14]], 0.04, 0.025, 0.08));
+    hang('tube', 'iron', rl, rt, rod(rl, mix(rl, rt, 0.6), 0.025));
+    hang('rod', 'chrome', rl, rt, rod(mix(rl, rt, 0.55), rt, 0.01));
+    const c0: P3 = [Xr + 0.12, g * (yh - 0.17), wr - 0.06];
+    const c1: P3 = [Xr + 0.12, g * (yh - 0.17), wr + 0.2];
+    hang('coil', 'spring', c0, c1, coil(c0, c1, 0.06, 4.5));
+    const rh: P3 = [Xr, g * yh, wr];
+    hang('hub', 'iron', rh, rh, box(0.09, 0.05, 0.18, 0.02), at(Xr, g * (yh - 0.01), wr));
+    const r0: P3 = [Xr, g * (yh - 0.045), wr - 0.03];
+    const r1: P3 = [Xr + 0.42, g * (yh - 0.1), clear + 0.14];
+    arm('iron', r0, r1, beam([r0, [Xr + 0.2, g * (yh - 0.075), wr - 0.09], r1], 0.05, 0.07));
+    if (drv !== 'FWD' || d.style === 'suv')
+      for (const X of [-0.13, 0.1]) {
+        const a: P3 = [Xr + X * 0.6, g * (yh - 0.03), wr - 0.1];
+        const b: P3 = [Xr + X, g * 0.3, clear + 0.14];
+        arm('iron', a, b, beam([a, b], 0.04, 0.025, 0.08));
+      }
+    if (drv !== 'FWD') {
+      const b: P3 = [Xr + 0.02, g * 0.12, wr - 0.03];
+      arm('iron', rh, b, rod(rh, b, 0.014));
     }
-    if (drv !== 'FWD') add('iron', rod([Xr, g * yh, wr], [Xr + 0.02, g * 0.12, wr - 0.03], 0.014));
   }
   add('iron', tube([[Xf + 0.11, -yl + 0.02, clear + 0.12], [Xf - 0.1, -yl + 0.08, clear + 0.13], [Xf - 0.1, yl - 0.08, clear + 0.13], [Xf + 0.11, yl - 0.02, clear + 0.12]], 0.011)); // anti-roll bar
   add('alloy', cyl(0.028, 0.6, 18), at(Xf - 0.17, 0, clear + 0.17)); // steering rack

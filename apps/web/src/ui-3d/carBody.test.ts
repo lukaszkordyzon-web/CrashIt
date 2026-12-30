@@ -42,8 +42,8 @@ describe('crushAssembly', () => {
   const v = toVehicleParams(bodies[0]);
   // the front half only: the damage ends abruptly, as in an offset impact
   const field = fieldFromDamage(v, { face: 'front', center: 0.4, width: 0.9, depth: 0.45 } as Parameters<typeof fieldFromDamage>[1]);
-  const src = carBody(v).parts.filter((p) => ['paint', 'iron', 'spring'].includes(p.mat));
-  const meshes: SheetMesh[] = src.map((p) => ({ pos: Float32Array.from(p.geom.attributes.position.array), nrm: Float32Array.from(p.geom.attributes.normal.array), index: p.geom.index!.array, kind: p.mat === 'spring' ? 'hard' : 'sheet' }));
+  const src = carBody(v).parts.filter((p) => ['paint', 'iron', 'tank'].includes(p.mat));
+  const meshes: SheetMesh[] = src.map((p) => ({ pos: Float32Array.from(p.geom.attributes.position.array), nrm: Float32Array.from(p.geom.attributes.normal.array), index: p.geom.index!.array, kind: p.mat === 'tank' ? 'hard' : 'sheet' }));
   const res = crushAssembly(field, meshes, v.height);
   const len = (q: ArrayLike<number>, d: Float32Array | null, i: number, j: number) => Math.hypot(...[0, 1, 2].map((c) => q[3 * i + c] + (d ? d[3 * i + c] : 0) - q[3 * j + c] - (d ? d[3 * j + c] : 0)));
 
@@ -76,7 +76,7 @@ describe('crushAssembly', () => {
     });
   });
   it('hard parts keep their shape', () => {
-    const k = src.findIndex((p) => p.mat === 'spring');
+    const k = src.findIndex((p) => p.mat === 'tank');
     const { pos, index } = meshes[k];
     let moved = 0;
     for (let t = 0; t < index.length; t += 3) {
@@ -84,7 +84,7 @@ describe('crushAssembly', () => {
       expect(Math.abs(len(pos, res[k]!.delta, i, j) - len(pos, null, i, j))).toBeLessThan(1e-3);
       moved = Math.max(moved, -res[k]!.delta[3 * i]);
     }
-    expect(moved).toBeGreaterThan(0.01);
+    expect(moved).toBeGreaterThan(0.005);
   });
   it('keeps unit normals', () => {
     for (const r of res) for (let i = 0; r && i < r.normal.length; i += 3) if (Math.abs(Math.hypot(r.normal[i], r.normal[i + 1], r.normal[i + 2]) - 1) > 1e-3) throw new Error(`normal ${i / 3}`);

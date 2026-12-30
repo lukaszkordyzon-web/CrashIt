@@ -17,10 +17,11 @@ import { brakingAt, firstCrush, laterCrush, posesAt, steerAt, skidsBefore, rollA
 import { caseCurbs } from '../simple/case';
 import { getActive, replayEnd, useActive, useApp } from '../store';
 import { carBody, type MatName } from './carBody';
-import { carMaterials, crackMaterial, ghostMaterial, paintMaterial, plateMaterial, polish, reflect } from './carMaterials';
+import { carMaterials, crackMaterial, ghostMaterial, paintMaterial, plateMaterial, polish, reflect, tuck } from './carMaterials';
 import { wheelGeometry } from './carWheel';
 import { useCustomModel } from './customModel';
 import { roofShape, type CrushField, fieldsOf, shatter, tornAt, wheelPush } from './deformation';
+import { linkage, mountsMoved, roundWheels, underSkin, wheelAt } from './linkage';
 import { type Crushed, crushAssembly, type PartKind, type SheetMesh } from './sheet';
 import { useView3D } from './viewState';
 
@@ -274,7 +275,54 @@ function cutLoose(sc: Scenario, o: SimOutcome, i: number, parts: Part[], body: R
         }
     return { part, pieces, fly: flight(sc, o, i, part, mid, Float32Array.from(far), crushed, replayEnd(o)) };
   });
+  for (const [p, l] of label) scraps(p.morph?.base ?? (p.geom.attributes.position.array as Float32Array), p.whole?.array ?? p.geom.index!.array, (p.brokenIndex ?? p.geom.index!).array, l);
   return { loose, label };
+}
+/** Bits of a panel that would be left hanging in the air when the part next to them comes off go with it (`label` is completed). */
+export function scraps(pos: ArrayLike<number>, whole: ArrayLike<number>, left: ArrayLike<number>, label: Uint8Array, most = 0.4): void {
+  const n = pos.length / 3;
+  const same = new Int32Array(n);
+  const seen = new Map<number, number>();
+  for (let v = 0; v < n; v++) {
+    const k = (Math.round((pos[3 * v] + 8) * 2000) * 16000 + Math.round((pos[3 * v + 1] + 4) * 2000)) * 8000 + Math.round((pos[3 * v + 2] + 1) * 2000);
+    const o = seen.get(k);
+    if (o === undefined) seen.set(k, v);
+    same[v] = o ?? v;
+  }
+  const groups = (I: ArrayLike<number>, use: (t: number) => boolean) => {
+    const up = same.slice();
+    const find = (i: number) => {
+      while (up[i] !== i) i = up[i] = up[up[i]];
+      return i;
+    };
+    for (let t = 0; t < I.length; t += 3)
+      if (use(t)) {
+        up[find(I[t])] = find(I[t + 1]);
+        up[find(I[t + 1])] = find(I[t + 2]);
+      }
+    return find;
+  };
+  const gone = (t: number) => label[left[t]] > 0 && label[left[t + 1]] > 0 && label[left[t + 2]] > 0;
+  const before = groups(whole, () => true);
+  const after = groups(left, (t) => !gone(t));
+  // the part that each panel loses
+  const lost = new Map<number, number>();
+  for (let v = 0; v < n; v++) if (label[v]) lost.set(before(v), label[v]);
+  const box = new Map<number, number[]>();
+  for (let t = 0; t < left.length; t += 3) {
+    if (gone(t) || !lost.has(before(left[t]))) continue;
+    const g = after(left[t]);
+    const b = box.get(g) ?? box.set(g, [9, 9, 9, -9, -9, -9]).get(g)!;
+    for (let a = 0; a < 3; a++) for (let c = 0; c < 3; c++) (b[c] = Math.min(b[c], pos[3 * left[t + a] + c])), (b[c + 3] = Math.max(b[c + 3], pos[3 * left[t + a] + c]));
+  }
+  const add: Array<[number, number]> = [];
+  for (let t = 0; t < left.length; t += 3) {
+    if (gone(t)) continue;
+    const b = box.get(after(left[t]));
+    if (!b || Math.hypot(b[3] - b[0], b[4] - b[1], b[5] - b[2]) > most) continue;
+    for (let a = 0; a < 3; a++) add.push([left[t + a], lost.get(before(left[t]))!]);
+  }
+  for (const [v, k] of add) label[v] = k;
 }
 const WHEEL_KEYS = ['wheelFL', 'wheelFR', 'wheelRL', 'wheelRR'];
 
@@ -368,9 +416,18 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
   const parts = useMemo(
     () => {
       const p = deformAll(custom ? custom.meshes.map((m) => ({ geom: m.geometry, mat: 'custom', material: m.paintable ? paint : m.material })) : body3d.parts, spec.field, spec.v.height, spec.first);
+      if (!custom && spec.field) {
+        const at = (f: CrushField | null | undefined, d: WheelDamage[] | null | undefined) => body3d.wheels.map((w, j) => wheelAt(w, f, d?.[j]));
+        const [end, first] = [at(spec.field, spec.wheelDmg), at(spec.first, spec.outcome?.stages?.[0]?.wheels[index])];
+        for (const q of p) {
+          if (!q.morph || !WRAPS.has(q.mat)) continue;
+          roundWheels(q.morph.base, q.morph.delta, body3d.wheels, end);
+          if (q.morph.first) roundWheels(q.morph.base, q.morph.first.delta, body3d.wheels, first);
+        }
+      }
       return roof ? addRoof(p, roof, spec.v.height) : p;
     },
-    [body3d, custom, spec.field, spec.first, spec.v.height, paint, roof],
+    [body3d, custom, spec.field, spec.first, spec.wheelDmg, spec.outcome, index, spec.v.height, paint, roof],
   );
   const xray = useView3D((q) => q.xray) && !custom;
   useEffect(() => () => parts.forEach((p) => p.morph && p.geom.dispose()), [parts]);
@@ -394,6 +451,14 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
     return all.filter((b, k) => !all.slice(k + 1).some((c) => c.wheel === b.wheel));
   }, [spec.staticPose, active, index]);
   const wheels = useRef<Array<THREE.Group | null>>([]);
+  // suspension: hangs between the wheels and the body
+  const links = useMemo(() => (custom ? null : linkage(body3d.links, body3d.wheels)), [custom, body3d]);
+  useEffect(() => () => links?.meshes.forEach((m) => m.geom.dispose()), [links]);
+  const mounts = useMemo(
+    () => links && mountsMoved(links.links, parts.filter((p) => FRAME.has(p.mat)).map((p) => ({ base: p.morph?.base ?? p.geom.attributes.position.array, delta: p.morph?.delta ?? null, first: p.morph?.first ? p.morph.first.delta : null }))),
+    [links, parts],
+  );
+  const hung = useRef('');
   const spinners = useRef<Array<THREE.Group | null>>([]);
   const cracks = useRef<THREE.Group>(null);
   const beams = useRef<THREE.Group>(null);
@@ -482,6 +547,7 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
 
   useFrame(({ scene, camera }) => {
     camera.layers.enable(1); // tags and lettering
+    tuck.value = xray ? 0 : 0.04;
     reflect(scene, paint);
     if (lamps) polish(scene, lamps, look?.materials ?? {});
     const st = useApp.getState();
@@ -572,6 +638,33 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
       const s = spinners.current[j];
       if (s && mo) s.rotation.y = (j % 2 ? -1 : 1) * mo.spin[j];
     });
+    if (links && mounts && body.current) {
+      wheels.current.forEach((w) => w?.updateMatrix());
+      body.current.updateMatrix();
+      const F = wheels.current.map((w) => w!.matrix);
+      const place = [...F, body.current.matrix].map((m) => m.elements.map((q) => q.toFixed(4)).join()).join() + `${wheels.current.map((w) => +w!.visible)}${progress},${later}`;
+      if (place !== hung.current) {
+        hung.current = place;
+        const two = spec.first !== undefined;
+        const crush = [
+          { f: two ? spec.first : spec.field, k: two ? progress - later : progress },
+          { f: two ? spec.field : null, k: later },
+        ].filter((q): q is { f: CrushField; k: number } => !!q.f && q.k !== 0);
+        // nothing holds a carrier out any more once its wheel is gone: it is pushed in with the body
+        const all = F.map((m, j) => {
+          if (!crush.length || wheels.current[j]!.visible) return m;
+          const p = new THREE.Vector3().setFromMatrixPosition(m);
+          const n = p.clone();
+          underSkin(crush, spec.v.height, -9)(n);
+          n.addScaledVector(p.clone().sub(n).normalize(), n.equals(p) ? 0 : -0.1);
+          return m.clone().setPosition(n);
+        });
+        links.update(all, bodyAt.copy(body.current.matrix).multiply(lower.makeTranslation(0, 0, -hc)), (k, at) =>
+          at.fromArray(two ? mounts.first : mounts.delta, 3 * k).multiplyScalar(two ? progress - later : progress).addScaledVector(more.fromArray(mounts.delta, 3 * k), two ? later : 0),
+          crush.length ? underSkin(crush, spec.v.height, 1.8 * body3d.wheels[0].r) : undefined,
+        );
+      }
+    }
     if (air.current.of !== hurt) air.current = { of: hurt, k: hurt.map(() => [-1, -1]) };
     hurt.forEach((h, j) => {
       if (!h) return;
@@ -598,7 +691,7 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
         p.whole ??= p.geom.index!;
         const I = ((burst > BURST && p.brokenIndex) || p.whole).array;
         const left: number[] = [];
-        for (let k = 0; k < I.length; k += 3) if (!(gone[l[I[k]] - 1] && l[I[k]] === l[I[k + 1]] && l[I[k]] === l[I[k + 2]])) left.push(I[k], I[k + 1], I[k + 2]);
+        for (let k = 0; k < I.length; k += 3) if (!(gone[l[I[k]] - 1] && gone[l[I[k + 1]] - 1] && gone[l[I[k + 2]] - 1])) left.push(I[k], I[k + 1], I[k + 2]);
         p.geom.setIndex(left);
       }
       last.current.gone = state;
@@ -689,6 +782,9 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
               <group ref={cracks}>{parts.filter((p) => p.mat === 'crack').map((p, k) => <mesh key={k} geometry={p.geom} material={crackMaterial()} renderOrder={4} />)}</group>
             </group>
           </group>
+          {links?.meshes.map((m) => (
+            <mesh key={`l${m.mat}`} geometry={m.geom} material={look?.materials[m.mat] ?? M.m[m.mat as keyof typeof M.m]} castShadow={xray} receiveShadow visible={!(look && SOFT.has(m.mat))} />
+          ))}
           {!custom &&
             body3d.wheels.map((w, k) => (
               <group key={`w${k}`} ref={(g) => void (wheels.current[k] = g)} position={[w.x, w.y, w.r]}>
@@ -713,6 +809,13 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
     </>
   );
 }
+/** Sheet metal and plastic round the wheels. */
+const WRAPS = new Set<Part['mat']>(['paint', 'trim', 'gloss', 'seam', 'dark', 'satin', 'steel', 'boron', 'crash', 'door', 'interior']);
+/** What the suspension is bolted to. */
+const FRAME = new Set<Part['mat']>(['steel', 'boron', 'crash', 'iron', 'alloy', 'interior']);
+const bodyAt = new THREE.Matrix4();
+const lower = new THREE.Matrix4();
+const more = new THREE.Vector3();
 /** The skin: torn by heavy damage, transparent in the view of the structure. */
 const SKIN = new Set<Part['mat']>(['paint', 'trim', 'gloss', 'seal', 'seam', 'slat', 'satin', 'chrome', 'lampBase', 'tailBase', 'dark']);
 const GHOST = new Set<Part['mat']>([...SKIN, 'glass', 'privacy']);

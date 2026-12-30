@@ -1,6 +1,7 @@
 import { findModel, toVehicleParams } from '@crashit/vehicle-db';
 import { describe, expect, it } from 'vitest';
 import { mounts } from '../loose';
+import { scraps } from './Car3D';
 import { carBody } from './carBody';
 
 describe('parts that can come off, in the drawn body', () => {
@@ -26,4 +27,21 @@ describe('parts that can come off, in the drawn body', () => {
         lo.forEach((q, c) => expect(Math.abs((q + hi[c]) / 2 - m.c[c]), `${m.key} ${'xyz'[c]}`).toBeLessThan(0.45));
       }
     });
+});
+
+describe('scraps', () => {
+  it('a bit cut off by the part that leaves goes with it, the panel stays', () => {
+    // strip of squares 0.1 m wide along x: the part takes the middle, and with it a bit of two squares beyond it
+    const pos: number[] = [];
+    const idx: number[] = [];
+    for (let k = 0; k <= 14; k++) pos.push(k * 0.1, 0, 0, k * 0.1, 0.1, 0);
+    for (let k = 0; k < 14; k++) idx.push(2 * k, 2 * k + 2, 2 * k + 1, 2 * k + 1, 2 * k + 2, 2 * k + 3);
+    const label = Uint8Array.from({ length: pos.length / 3 }, (_, v) => (v >> 1 >= 8 && v >> 1 <= 11 ? 1 : 0));
+    // torn between the part and its neighbours
+    const left = idx.filter((_, i) => ![7, 11].includes(Math.floor(i / 6)));
+    scraps(pos, idx, left, label);
+    const on = (k: number) => label[2 * k] && label[2 * k + 1];
+    expect(on(13) && on(14)).toBeTruthy();
+    expect(on(0) || on(5)).toBeFalsy();
+  });
 });

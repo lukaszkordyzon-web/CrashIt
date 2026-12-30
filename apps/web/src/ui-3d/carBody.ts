@@ -5,6 +5,7 @@ import type { LooseKey } from '../loose';
 import { type Design, designOf } from './carDesign';
 import { fillet, type Finish, type Line, lineDist, polyDist, type Pt, segDist } from './carLook';
 import { structure } from './carStructure';
+import { type Hub, type Link } from './linkage';
 import { extract, type Field, grad, Mesh3, smax, type Soup, soup, walls } from './skin';
 
 export const MATS = [
@@ -17,7 +18,9 @@ export type MatName = (typeof MATS)[number];
 export interface CarBody {
   /** One merged geometry per material, body frame (x forward from the CoG, y left, z up). */
   parts: Array<{ mat: MatName; geom: THREE.BufferGeometry }>;
-  wheels: Array<{ x: number; y: number; r: number }>;
+  wheels: Hub[];
+  /** Suspension between the wheels and the body. */
+  links: Link[];
   /** Eye point of the driver (left-hand drive). */
   eye: { x: number; y: number; z: number };
   wheelStyle: number;
@@ -626,12 +629,19 @@ function build(v: VehicleParams): CarBody {
   add('interior', blob(0.02, 0.11, 0.035), at(d.header[0] + 0.08, 0, d.top(d.header[0] + 0.08, 0) - 0.09));
   add('interior', new THREE.BoxGeometry(xd - 0.3, 2 * (hw - 0.12), 0.03), at(xd / 2 + 0.15, 0, d.clear + 0.12));
 
-  structure(d, v, add, zc);
+  const links: Link[] = [];
+  structure(d, v, add, zc, (l) => links.push(l));
 
   // ---- to three.js, body frame
   const dx = -cogToRear(v);
   let triangles = 0;
   const parts: CarBody['parts'] = [];
+  for (const l of links) {
+    l.geom.translate(dx, 0, 0);
+    l.a = [l.a[0] + dx, l.a[1], l.a[2]];
+    l.b = [l.b[0] + dx, l.b[1], l.b[2]];
+    triangles += l.geom.index!.count / 3;
+  }
   for (const [mat, s] of out) {
     if (!s.idx.length) continue;
     const g = new THREE.BufferGeometry();
@@ -716,7 +726,7 @@ function build(v: VehicleParams): CarBody {
         return false; // wheels are meshes of their own
     }
   };
-  return { parts, inPart, wheels, eye: { x: xs - 0.2 + dx, y: yS, z: zc + 0.83 }, wheelStyle: look ? look.wheel : van ? 3 : d.pick(3, 3), lowProfile: !!look, triangles };
+  return { parts, inPart, wheels, links, eye: { x: xs - 0.2 + dx, y: yS, z: zc + 0.83 }, wheelStyle: look ? look.wheel : van ? 3 : d.pick(3, 3), lowProfile: !!look, triangles };
 }
 const plateFaces: Array<{ X: number; z: number; front: boolean }> = [];
 

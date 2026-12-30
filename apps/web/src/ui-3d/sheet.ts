@@ -304,13 +304,25 @@ export function crushAssembly(field: CrushField, meshes: SheetMesh[], height: nu
     let out = 0;
     const to = c.v.map((q) => {
       const v = [0, 1, 2].map((i) => c1[i] + M[3 * i] * (X[3 * q] - c0[0]) + M[3 * i + 1] * (X[3 * q + 1] - c0[1]) + M[3 * i + 2] * (X[3 * q + 2] - c0[2]));
-      out = Math.max(out, (P[3 * q] - v[0]) * o.x + (P[3 * q + 1] - v[1]) * o.y);
       return v;
     });
+    // a plate lies on the outermost point of the panel behind it, whatever side was struck
+    const nx = c.onTop ? Math.sign(c0[0]) : 0;
+    if (c.onTop) {
+      const lo = [1, 2].map((j) => Math.min(...c.v.map((q) => X[3 * q + j])) - 0.01);
+      const hi = [1, 2].map((j) => Math.max(...c.v.map((q) => X[3 * q + j])) + 0.01);
+      for (const q of top.sheet) {
+        const [x, y, z] = [X[3 * q], X[3 * q + 1], X[3 * q + 2]];
+        if (y < lo[0] || y > hi[0] || z < lo[1] || z > hi[1] || Math.abs(x - c0[0]) > 0.08) continue;
+        const [a, b, d] = [P[3 * q] - c1[0], P[3 * q + 1] - c1[1], P[3 * q + 2] - c1[2]];
+        out = Math.max(out, nx * (M[0] * a + M[3] * b + M[6] * d) + 0.004);
+      }
+      out = Math.min(out, 0.12);
+    }
     c.v.forEach((q, k) => {
-      P[3 * q] = to[k][0] + (c.onTop ? out * o.x : 0);
-      P[3 * q + 1] = to[k][1] + (c.onTop ? out * o.y : 0);
-      P[3 * q + 2] = to[k][2];
+      P[3 * q] = to[k][0] + nx * out * M[0];
+      P[3 * q + 1] = to[k][1] + nx * out * M[3];
+      P[3 * q + 2] = to[k][2] + nx * out * M[6];
     });
   }
 

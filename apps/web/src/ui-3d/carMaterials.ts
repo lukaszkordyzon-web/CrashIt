@@ -74,6 +74,24 @@ export const tearable = <M extends THREE.Material>(m: M): M => {
   return m;
 };
 
+/** How far what lies under the skin is set back in depth [m]; 0 in the view of the structure. */
+export const tuck = { value: 0.04 };
+/**
+ * Under the skin: where folded sheets lie against each other their triangles cross by millimetres, and the metal
+ * beneath would show through the paint in patches. Set back along the line of sight it stays behind the skin; its
+ * place in the picture does not change.
+ */
+const tucked = (m: THREE.Material): void => {
+  const before = m.onBeforeCompile;
+  m.onBeforeCompile = (s, r) => {
+    before.call(m, s, r);
+    s.uniforms.uTuck = tuck;
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nuniform float uTuck;').replace('#include <project_vertex>', '#include <project_vertex>\ngl_Position = projectionMatrix * vec4(mvPosition.xyz * (1.0 + uTuck / max(0.1, length(mvPosition.xyz))), 1.0);');
+  };
+  m.customProgramCacheKey = () => 'tucked';
+};
+const UNDER: Array<Exclude<MatName, 'paint' | 'plate'>> = ['steel', 'boron', 'crash', 'door', 'alloy', 'iron', 'cooler', 'spring', 'exhaust', 'tank', 'interior', 'seat'];
+
 let shared: ReturnType<typeof make> | null = null;
 function make() {
   const m: Record<Exclude<MatName, 'paint' | 'plate'>, THREE.Material> = {
@@ -112,9 +130,11 @@ function make() {
     mirror: P({ color: '#dfe6ec', metalness: 1, roughness: 0.02 }),
   };
   for (const k of Object.keys(m) as Array<keyof typeof m>) if (!['glass', 'privacy', 'lens', 'tailLens', 'drl', 'tailLed', 'beam'].includes(k)) tearable(m[k]);
+  const liner = tearable(P({ color: '#5c5e60', roughness: 0.95, side: THREE.BackSide, envMapIntensity: 0.5 }));
+  for (const q of [liner, ...UNDER.map((k) => m[k])]) tucked(q);
   return {
     m,
-    liner: tearable(P({ color: '#5c5e60', roughness: 0.95, side: THREE.BackSide, envMapIntensity: 0.5 })),
+    liner,
     tyre: P({ color: '#2b2b2c', roughness: 0.8, bumpMap: tyreBump(), bumpScale: 2.2 }),
     rim: P({ color: '#b4b8bd', metalness: 0.95, roughness: 0.27, clearcoat: 0.4, clearcoatRoughness: 0.1, side: DS }),
     rimDark: P({ color: '#2a2c2f', metalness: 0.8, roughness: 0.4, side: DS }),

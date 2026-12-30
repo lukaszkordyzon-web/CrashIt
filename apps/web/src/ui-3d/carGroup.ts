@@ -4,6 +4,7 @@ import type { Paint } from '../colors';
 import { carBody } from './carBody';
 import { carMaterials } from './carMaterials';
 import { wheelGeometry } from './carWheel';
+import { linkage } from './linkage';
 
 /** Static car for previews (body shop page, thumbnails); the animated one lives in Car3D. */
 export function carGroup(v: VehicleParams, paint: THREE.Material, plate: THREE.Material): THREE.Group {
@@ -22,6 +23,7 @@ export function carGroup(v: VehicleParams, paint: THREE.Material, plate: THREE.M
       g.add(liner);
     }
   }
+  for (const l of linkage(b.links, b.wheels).meshes) g.add(Object.assign(new THREE.Mesh(l.geom, M.m[l.mat as keyof typeof M.m]), { receiveShadow: true, userData: { mat: l.mat } }));
   for (const w of b.wheels) {
     const wg = wheelGeometry(w.r, b.wheelStyle, b.lowProfile);
     const k = new THREE.Group();
