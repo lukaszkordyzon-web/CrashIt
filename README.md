@@ -52,7 +52,8 @@ dwóch brył sztywnych zderzenie jest liczone **w czasie** (krok 0,4 ms) od pier
 - koszt: ~5 ms na zderzenie (całość symulacji ok. 2× dłużej niż model impulsowy).
 
 - **obraz zgniecenia** (`ui-3d/sheet.ts`): panele zaginają się i pękają na szwach, ale nie rozciągają się (granica wydłużenia
-  blachy), części twarde (silnik, lampy, lusterka, fotele) przesuwają się jako bryły; pod poszyciem jest typowa konstrukcja
+  blachy), części twarde (silnik, lampy, lusterka, fotele) przesuwają się jako bryły; stykające się elementy
+  odpychają się zamiast przenikać (`ui-3d/contact.ts`: fotele, silnik ze skrzynią, blachy leżące blisko siebie); pod poszyciem jest typowa konstrukcja
   auta (`ui-3d/carStructure.ts`: klatka, podłużnice, pas przedni, silnik, chłodnica, zawieszenie, wydech), widoczna przez
   rozdarcia i w widoku „Konstrukcja”. To ilustracja: obliczenia korzystają tylko z modelu opisanego wyżej.
 - **naprężenia w nadwoziu** (`physics-core/src/structure/frame.ts`, `ui-3d/carFrame.ts`, `stress.ts`): siły ze zderzenia

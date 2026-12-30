@@ -11,7 +11,6 @@ import { flight } from './flight';
 import { type HurtWheel, hurtWheel, setMorph } from './hurtWheel';
 import { heightOn, lieDown, outerPoints } from './rest';
 import { ForceArrows } from './ForceArrows';
-import { StressWords } from './StressWords';
 import { bindBars, LOADED, SOFT, stressLook } from './stressLook';
 import { studioLight } from './Studio';
 import { brakingAt, firstCrush, laterCrush, posesAt, steerAt, skidsBefore, rollAt, staticAttitude, suspensionTrack, wheelAngles } from '../playback';
@@ -66,6 +65,8 @@ const KIND: Partial<Record<Part['mat'], PartKind>> = {
 };
 /** Long rails and pipes of these materials bend all the same. */
 const LONG = new Set<Part['mat']>(['iron', 'alloy']);
+/** Solid parts: those that touch make one unit (a seat, the engine with its gearbox) up to this size [m]. */
+const SOLID: Partial<Record<Part['mat'], number>> = { seat: 1.75, chrome: 1.75, iron: 1.3, alloy: 1.3, tank: 1.3, exhaust: 1.3 };
 
 interface Source {
   geom: THREE.BufferGeometry;
@@ -82,12 +83,27 @@ interface RoofCrush {
   x1: number;
 }
 function addRoof(parts: Part[], roof: RoofCrush, height: number): Part[] {
+  // height of the roof above the seats, in squares of 12 cm
+  const cell = (x: number, y: number) => Math.round(x / 0.12) * 100 + Math.round(y / 0.12);
+  const above = new Map<number, number>();
+  for (const p of parts) {
+    if (p.mat !== 'paint') continue;
+    const q = p.morph?.base ?? p.geom.attributes.position.array;
+    for (let k = 0; k < q.length; k += 3) above.set(cell(q[k], q[k + 1]), Math.max(above.get(cell(q[k], q[k + 1])) ?? 0, q[k + 2]));
+  }
   return parts.map((p) => {
     if (p.mat === 'crack' || p.mat === 'custom') return p;
     const pos = p.morph?.base ?? (p.geom.attributes.position.array as Float32Array);
     const of = (side: 'left' | 'right') => {
       if (!(roof[side] > 0)) return null;
       const d = roofShape(pos, height, roof.width, side, roof.x0, roof.x1);
+      if (p.mat === 'seat')
+        // the seats stand on the floor: the roof reaches the headrests only when it is down to them
+        for (let k = 0; k < pos.length; k += 3) {
+          const gap = Math.max(0.05, (above.get(cell(pos[k], pos[k + 1])) ?? height) - 0.05 - pos[k + 2]);
+          d[k] = d[k + 1] = 0;
+          d[k + 2] = Math.min(0, (d[k + 2] * roof[side] + gap) / roof[side]);
+        }
       return d.some((q) => q !== 0) ? d : null;
     };
     const [l, r] = [of('left'), of('right')];
@@ -108,14 +124,19 @@ function addRoof(parts: Part[], roof: RoofCrush, height: number): Part[] {
   });
 }
 
+/** The parts of a car as the crush sees them. */
+export function sheetMeshes(src: Source[]): SheetMesh[] {
+  return src.map(({ geom, mat }) => {
+    if (!geom.attributes.normal) geom.computeVertexNormals();
+    const pos = Float32Array.from(geom.attributes.position.array as Float32Array);
+    return { pos, nrm: Float32Array.from(geom.attributes.normal.array as Float32Array), index: geom.index?.array ?? Uint32Array.from({ length: pos.length / 3 }, (_, i) => i), kind: LONG.has(mat) ? 'sheet' : (KIND[mat] ?? 'sheet'), onTop: mat === 'plate', solid: SOLID[mat] };
+  });
+}
+
 function deformAll(src: Source[], field: CrushField | null, height: number, first?: CrushField | null): Part[] {
   const whole = (p: Source): Part => ({ mat: p.mat, geom: p.geom, material: p.material, morph: null });
   if (!field) return src.map(whole);
-  const meshes: SheetMesh[] = src.map(({ geom, mat }) => {
-    if (!geom.attributes.normal) geom.computeVertexNormals();
-    const pos = Float32Array.from(geom.attributes.position.array as Float32Array);
-    return { pos, nrm: Float32Array.from(geom.attributes.normal.array as Float32Array), index: geom.index?.array ?? Uint32Array.from({ length: pos.length / 3 }, (_, i) => i), kind: LONG.has(mat) ? 'sheet' : (KIND[mat] ?? 'sheet'), onTop: mat === 'plate' };
-  });
+  const meshes = sheetMeshes(src);
   const res = crushAssembly(field, meshes, height, src);
   const before = first ? crushAssembly(first, meshes, height, src) : null;
   return src.flatMap((p, k) => {
@@ -686,7 +707,7 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
           <group ref={beams}>{lights && !custom && <Beams spec={spec} />}</group>
         </group>
       </group>
-      {xray && !spec.staticPose && (stress ? <StressWords s={stress} index={index} /> : <ForceArrows index={index} />)}
+      {xray && !spec.staticPose && !stress && <ForceArrows index={index} />}
       {!hideTag && <CarTag index={index} z={spec.v.height + 0.6} />}
     </group>
     </>

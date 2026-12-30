@@ -1,3 +1,4 @@
+import { besideLining, keepInside, keepLayers, layersOf, type Layers, type Motion, normalsOf, partSheets, partUnits, roomIn, sheetsNear, squash, type Unit, unitsOf } from './contact';
 import { type CrushField, crushAtPoint, fieldsOf } from './deformation';
 
 /**
@@ -12,6 +13,8 @@ export interface SheetMesh {
   kind: PartKind;
   /** Rests on the outermost point of the panel behind it (number plates). */
   onTop?: boolean;
+  /** Solid parts: what touches moves as one unit no larger than this [m], and pushes other parts away. */
+  solid?: number;
 }
 export interface Crushed {
   delta: Float32Array;
@@ -42,6 +45,7 @@ interface Piece {
   kind: PartKind;
   onTop: boolean;
   v: number[];
+  solid: number;
 }
 interface Topology {
   n: number;
@@ -53,10 +57,15 @@ interface Topology {
   /** Edges of the panels and their lengths. */
   e: Int32Array;
   r: Float64Array;
+  /** Points of the panels, their triangles, the layers lying close together. */
+  sheet: Int32Array;
+  tri: Int32Array;
+  layers: Layers;
+  units: Unit[];
 }
 
 /** What does not depend on the damage: shared points, connected pieces, edges. */
-function topology(meshes: SheetMesh[]): Topology {
+export function topology(meshes: SheetMesh[]): Topology {
   // ---- one vertex per point in space, whatever material it belongs to
   const ids = meshes.map((m) => new Int32Array(m.pos.length / 3));
   const X: number[] = [];
@@ -90,7 +99,7 @@ function topology(meshes: SheetMesh[]): Topology {
     for (const q of ids[k]) {
       const r = uf.find(q);
       let c = kindOf.get(r);
-      if (!c) kindOf.set(r, (c = { kind: m.kind, lo: [9, 9, 9], hi: [-9, -9, -9], onTop: !!m.onTop, v: [] }));
+      if (!c) kindOf.set(r, (c = { kind: m.kind, lo: [9, 9, 9], hi: [-9, -9, -9], onTop: !!m.onTop, v: [], solid: m.solid ?? 0 }));
       for (let j = 0; j < 3; j++) {
         c.lo[j] = Math.min(c.lo[j], X[3 * q + j]);
         c.hi[j] = Math.max(c.hi[j], X[3 * q + j]);
@@ -101,9 +110,12 @@ function topology(meshes: SheetMesh[]): Topology {
   const pieces: Piece[] = [];
   const no = new Map<number, number>();
   for (const [root, c] of kindOf) {
-    const size = Math.hypot(c.hi[0] - c.lo[0], c.hi[1] - c.lo[1], c.hi[2] - c.lo[2]);
+    const ext = [0, 1, 2].map((j) => c.hi[j] - c.lo[j]).sort((a, b) => b - a);
+    const size = Math.hypot(...ext);
+    // blocks (engine, gearbox, tank) do not bend, long or thin parts do
+    const block = c.solid > 0 && size < 1 && ext[1] > 0.35 * ext[0] && ext[2] > 0.2 * ext[0];
     no.set(root, pieces.length);
-    pieces.push({ kind: c.kind === 'sheet' && size < SMALL ? 'hard' : c.kind, onTop: c.onTop, v: c.v });
+    pieces.push({ kind: c.kind === 'sheet' && (size < SMALL || block) ? 'hard' : c.kind, onTop: c.onTop, v: c.v, solid: c.solid });
   }
   for (let q = 0; q < n; q++) {
     piece[q] = no.get(uf.find(q))!;
@@ -125,7 +137,20 @@ function topology(meshes: SheetMesh[]): Topology {
       R.push(Math.hypot(X[3 * i] - X[3 * j], X[3 * i + 1] - X[3 * j + 1], X[3 * i + 2] - X[3 * j + 2]));
     }
   });
-  return { n, X: Float64Array.from(X), ids, piece, pieces, e: Int32Array.from(E), r: Float64Array.from(R) };
+  const tri: number[] = [];
+  meshes.forEach((m, k) => {
+    if (m.kind === 'sheet')
+      for (let t = 0; t < m.index.length; t += 3) {
+        const i = ids[k][m.index[t]];
+        if (pieces[piece[i]].kind === 'sheet') tri.push(i, ids[k][m.index[t + 1]], ids[k][m.index[t + 2]]);
+      }
+  });
+  const X64 = Float64Array.from(X);
+  const T = Int32Array.from(tri);
+  const sheet = Int32Array.from({ length: n }, (_, q) => q).filter((q) => pieces[piece[q]].kind === 'sheet');
+  const units = unitsOf(X64, pieces, [...pieces.keys()].filter((p) => pieces[p].kind === 'hard' && pieces[p].solid > 0), (p) => pieces[p].solid);
+  besideLining(units, X64, T);
+  return { n, X: X64, ids, piece, pieces, e: Int32Array.from(E), r: Float64Array.from(R), sheet, tri: T, layers: layersOf(X64, sheet, piece, T), units };
 }
 const known = new WeakMap<object, Topology>();
 
@@ -176,7 +201,20 @@ export function crushAssembly(field: CrushField, meshes: SheetMesh[], height: nu
   for (let q = 0; q < top.r.length; q++) if (w[top.e[2 * q]] > 0 || w[top.e[2 * q + 1]] > 0) act.push(q);
   const e = Int32Array.from({ length: 2 * act.length }, (_, q) => top.e[2 * act[q >> 1] + (q & 1)]);
   const r = Float64Array.from(act, (q) => top.r[q]);
-  for (let it = 0; it < SWEEPS; it++) {
+  const lk: number[] = [];
+  for (let k = 0; k < top.layers.d.length; k++) if (w[top.layers.p[2 * k]] > 0 || w[top.layers.p[2 * k + 1]] > 0) lk.push(k);
+  const layers: Layers = { p: Int32Array.from({ length: 2 * lk.length }, (_, q) => top.layers.p[2 * lk[q >> 1] + (q & 1)]), d: Float64Array.from(lk, (k) => top.layers.d[k]), s: Float64Array.from(lk, (k) => top.layers.s[k]) };
+  const N = new Float64Array(3 * n);
+  // normals are needed only where a layer leans on
+  const lean = new Uint8Array(n);
+  for (let k = 0; k < layers.d.length; k++) if (layers.s[k]) lean[layers.p[2 * k + 1]] = 1;
+  const about: number[] = [];
+  for (let t = 0; t < top.tri.length; t += 3) if (lean[top.tri[t]] || lean[top.tri[t + 1]] || lean[top.tri[t + 2]]) about.push(top.tri[t], top.tri[t + 1], top.tri[t + 2]);
+  const tri = Int32Array.from(about);
+  const relax = (sweeps: number) => {
+  for (let it = 0; it < sweeps; it++) {
+    if (it % 12 === 0) normalsOf(P, tri, N);
+    if (it % 3 === 0) keepLayers(layers, P, N, w);
     let moved = 0;
     for (let q = 0; q < r.length; q++) {
       const c = it % 2 ? r.length - 1 - q : q;
@@ -202,8 +240,11 @@ export function crushAssembly(field: CrushField, meshes: SheetMesh[], height: nu
     }
     if (!moved) break;
   }
+  };
+  relax(SWEEPS);
 
   // ---- parts fixed to a panel follow the correction of the closest point of a panel
+  const follow = (which: (piece: number, kind: number) => boolean) => {
   const G = 0.05;
   const cell = (x: number, y: number, z: number) => (Math.floor((x + 8) / G) * 400 + Math.floor((y + 4) / G)) * 200 + Math.floor((z + 1) / G);
   const grid = new Map<number, number[]>();
@@ -216,7 +257,7 @@ export function crushAssembly(field: CrushField, meshes: SheetMesh[], height: nu
       else grid.set(k, [q]);
     }
   for (let q = 0; q < n; q++) {
-    if (kind[q] < 2 || !w[q]) continue;
+    if (kind[q] < 2 || !w[q] || !which(piece[q], kind[q])) continue;
     const [x, y, z] = [X[3 * q], X[3 * q + 1], X[3 * q + 2]];
     let best = -1;
     let bd = 0.07 ** 2;
@@ -229,31 +270,53 @@ export function crushAssembly(field: CrushField, meshes: SheetMesh[], height: nu
           }
     if (best >= 0) for (let c = 0; c < 3; c++) P[3 * q + c] += P[3 * best + c] - X[3 * best + c] - D[3 * best + c];
   }
+  };
+
+  // ---- solid units push each other and the sheets away
+  const units = top.units;
+  const unitOf = new Map<number, number>();
+  units.forEach((u, i) => u.pieces.forEach((p) => unitOf.set(p, i)));
+  // small ones hang on a panel, the big ones stand on their own
+  follow((p) => (units[unitOf.get(p) ?? -1]?.size ?? 9) < 0.6);
+  const at: Motion[] = units.map((u) => fit(u.v, X, P));
+  let near: Int32Array[] = [];
+  let room = roomIn(P, top.tri);
+  for (let it = 0; it < 14; it++) {
+    if (it % 5 === 0) {
+      near = sheetsNear(units, at, P, top.sheet);
+      if (it) room = roomIn(P, top.tri);
+    }
+    const a = Math.max(partUnits(units, at, o), keepInside(units, at, X, room));
+    const b = partSheets(units, at, X, P, w, near);
+    if (Math.max(a, b) < 0.004) break;
+    relax(4);
+  }
+  for (let it = 0; it < 3 && partSheets(units, at, X, P, w, near, true) > 0.002; it++);
+  follow((p) => !unitOf.has(p));
 
   // ---- hard parts: the rigid motion closest to what the crush asks for
   const turn = new Map<number, number[]>();
   for (const [root, c] of pieces.entries()) {
-    if (!hit[root] || c.kind !== 'hard') continue;
-    const m = c.v.length;
-    const c0 = [0, 0, 0];
-    const c1 = [0, 0, 0];
-    for (const q of c.v) for (let j = 0; j < 3; j++) (c0[j] += X[3 * q + j] / m), (c1[j] += P[3 * q + j] / m);
-    const A = new Float64Array(9);
-    for (const q of c.v) for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) A[3 * i + j] += (P[3 * q + i] - c1[i]) * (X[3 * q + j] - c0[j]);
-    const M = rotationOf(A);
+    if (c.kind !== 'hard' || !(hit[root] || unitOf.has(root))) continue;
+    const u = unitOf.get(root);
+    const { M, c0, c1 } = u === undefined ? fit(c.v, X, P) : at[u];
     turn.set(root, M);
     let out = 0;
-    const N = c.v.map((q) => {
+    const to = c.v.map((q) => {
       const v = [0, 1, 2].map((i) => c1[i] + M[3 * i] * (X[3 * q] - c0[0]) + M[3 * i + 1] * (X[3 * q + 1] - c0[1]) + M[3 * i + 2] * (X[3 * q + 2] - c0[2]));
       out = Math.max(out, (P[3 * q] - v[0]) * o.x + (P[3 * q + 1] - v[1]) * o.y);
       return v;
     });
     c.v.forEach((q, k) => {
-      P[3 * q] = N[k][0] + (c.onTop ? out * o.x : 0);
-      P[3 * q + 1] = N[k][1] + (c.onTop ? out * o.y : 0);
-      P[3 * q + 2] = N[k][2];
+      P[3 * q] = to[k][0] + (c.onTop ? out * o.x : 0);
+      P[3 * q + 1] = to[k][1] + (c.onTop ? out * o.y : 0);
+      P[3 * q + 2] = to[k][2];
     });
   }
+
+  squash(units, P, roomIn(P, top.tri));
+  // what the contacts moved outside the damaged zone counts as well
+  for (let q = 0; q < n; q++) if (!kind[q] && (P[3 * q] !== X[3 * q] || P[3 * q + 1] !== X[3 * q + 1] || P[3 * q + 2] !== X[3 * q + 2])) kind[q] = { sheet: 1, on: 2, hard: 3 }[pieces[piece[q]].kind];
 
   // ---- back to the meshes: displacements, normals of the bent surface, tears
   const still = new Uint8Array(n);
@@ -352,6 +415,16 @@ export function crushAssembly(field: CrushField, meshes: SheetMesh[], height: nu
     }
     return { delta, normal, torn: tears ? torn : null, tear };
   });
+}
+
+/** The rigid motion of the points v closest to what the crush asks for. */
+export function fit(v: number[], X: Float64Array, P: Float64Array): Motion {
+  const c0 = [0, 0, 0];
+  const c1 = [0, 0, 0];
+  for (const q of v) for (let j = 0; j < 3; j++) (c0[j] += X[3 * q + j] / v.length), (c1[j] += P[3 * q + j] / v.length);
+  const A = new Float64Array(9);
+  for (const q of v) for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) A[3 * i + j] += (P[3 * q + i] - c1[i]) * (X[3 * q + j] - c0[j]);
+  return { M: rotationOf(A), c0, c1 };
 }
 
 /** Rotation closest to the matrix A (row-major), by the iteration of Müller et al. (2016): stable for flat parts too. */
