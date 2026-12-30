@@ -8,8 +8,8 @@ import { kerbPinch, kerbWheelDamage, type WheelDamage } from '../damage/wheels';
 import { type Penetration, polygonPenetration } from './contact';
 import { DentedShape, dentedPenetration } from '../structure/shape';
 import { type WheelConfig, staticNormalLoads, wheelPositions } from '../model/wheel';
-import { type Curb, crossedCurb, groundHeight } from '../model/curb';
-import { type Obstacle, type ObstacleEvent, OBSTACLE_PROPS, ditchDepthAt, obstacleOutline, restOrientation, type RollGeom, rollCorners } from '../model/obstacle';
+import { type Curb, crossedCurb, groundHeight, offRoad } from '../model/curb';
+import { type Obstacle, type ObstacleEvent, OBSTACLE_PROPS, ditchDepthAt, obstacleOutline, restOrientation, rollSection } from '../model/obstacle';
 
 /**
  * Per-vehicle state layout: [x, y, ψ, u, v, r, W, aₓ, a_y] — W = accumulated friction work [J]; aₓ, a_y = body-frame
@@ -226,21 +226,19 @@ export interface RoofHit {
 
 /**
  * Strength of a roof over the weight of the car, and the crush at which it is reached [m]. Regulations ask for 3 (US, since
- * 2009) within 127 mm; today's cars reach 4–5. ROOF_SHARE: part of the energy of a ground strike that goes into the roof;
- * the rest goes into the ground, the wings and bonnet, and the sliding. Orders of magnitude, not data of a model.
+ * 2009) within 127 mm; today's cars reach 4–5. The energy is that of
+ * the downward motion stopped by the strike. Orders of magnitude, not data of a model.
  */
 export const ROOF_STRENGTH = 4.5;
 const ROOF_YIELD = 0.06;
-const ROOF_SHARE = 0.5;
 /** Pillars folded this far carry the car on the bonnet and the boot as well: hardly anything goes further [m]. */
 const ROOF_MOST = 0.35;
 /** Crush of a roof edge after ground strikes with the energy E in all [m]. */
 export function roofCrush(E: number, mass: number, g = 9.81): number {
   const F = ROOF_STRENGTH * mass * g;
   const E0 = 0.5 * F * ROOF_YIELD;
-  const e = ROOF_SHARE * E;
   // only what goes beyond the elastic part stays
-  return e <= 0.3 * E0 ? 0 : e < E0 ? 0.5 * ROOF_YIELD * (e / E0) ** 2 : Math.min(ROOF_MOST, 0.5 * ROOF_YIELD + (e - E0) / F);
+  return E <= 0.3 * E0 ? 0 : E < E0 ? 0.5 * ROOF_YIELD * (E / E0) ** 2 : Math.min(ROOF_MOST, 0.5 * ROOF_YIELD + (E - E0) / F);
 }
 
 export type PostImpactStatus = 'OK' | 'NOT_STOPPED';
@@ -298,6 +296,13 @@ interface VehCtx {
   /** Tyre-force scale (0 while the car is on its side / roof) and body sliding friction (μ·g) then. */
   tyre: number;
   slide: number;
+  /** Where it lies on the ground then: front and rear distance from the CoG [m], and sideways speed of the lying edge due to the rolling. */
+  xf: number;
+  xr: number;
+  edge: number;
+  /** Height of the CoG over the ground then [m], and how far beside it the friction acts, times μ [m]. */
+  up: number;
+  aside: number;
   /** Downhill pull of gravity on a sloped road, global frame [m/s²]. */
   gsx: number;
   gsy: number;
@@ -355,6 +360,11 @@ function makeCtx(v: VehicleParams, wheels: WheelConfig[], mu: number, g: number,
     transfer,
     tyre: 1,
     slide: 0,
+    xf: v.lf + 0.3,
+    xr: v.lr + 0.2,
+    edge: 0,
+    up: 0,
+    aside: 0,
     gsx: 0,
     gsy: 0,
     soil: new Float64Array(4),
@@ -489,13 +499,27 @@ function vehicleRhs(c: VehCtx, s: Float64Array, o: number, out: Float64Array, ep
   c.Fy = Fy;
   if (c.slide > 0) {
     // on its side / roof: the body slides on the ground (sideways: with the rolling, at the edge it lies on, in stepRoll)
-    const sp2 = Math.sqrt(u * u + v * v + eps2);
+    // each end by its own slip: a car that slides fast keeps turning, as friction acts against the way it slides
     const F = c.slide * c.m;
-    const Mf = -(c.slide * c.I * r) / Math.sqrt(r * r + 0.01);
-    Fx -= (F * u) / sp2;
-    M += Mf;
-    // power of the sliding friction (negative: dissipated)
-    P += (-F * u * u) / sp2 + Mf * r;
+    const l = c.xf + c.xr;
+    const ahead = u / Math.sqrt(u * u + v * v + eps2);
+    // slowed down at the ground, it leans on the end that goes first
+    const onto = Math.min(0.4, (F * c.up) / (c.m * 9.81 * l)) * ahead;
+    const M0 = c.m * 9.81 * c.aside * ahead;
+    M += M0;
+    P += M0 * r;
+    for (let k = 0; k < 2; k++) {
+      const x = k ? -c.xr : c.xf;
+      const share = k ? c.xf / l - onto : c.xr / l + onto;
+      const w = v + c.edge + r * x;
+      const sp2 = Math.sqrt(u * u + w * w + eps2);
+      const fx = (-F * share * u) / sp2;
+      const Mz = (-F * share * w * x) / sp2;
+      Fx += fx;
+      M += Mz;
+      // power of the sliding friction (negative: dissipated)
+      P += fx * u + Mz * r;
+    }
   }
   // slope: the downhill component of gravity (not a tyre force: no load transfer, no dissipation)
   const gu = c.gsx * cp + c.gsy * sp;
@@ -584,7 +608,7 @@ export function simulatePostImpact(
   const rollOn = opts.rollover ?? true;
   const roll = vehicles.map((v) => {
     const h = cogHeightOf(v);
-    const g0: RollGeom = { b: v.track / 2 + 0.08, h, br: 0.36 * v.width, H: v.height };
+    const g0 = rollSection(v, h);
     const Ic = (v.mass * (v.width * v.width + v.height * v.height)) / 12;
     return { g: g0, Ic, phi: 0, p: 0, active: false, max: 0, settled: true, start: null as Vec2 | null };
   });
@@ -862,7 +886,12 @@ export function simulatePostImpact(
   const checkCurbs = (time: number): void => {
     if (!curbs) return;
     for (let i = 0; i < 2; i++) {
-      if (frozen[i] || roll[i].active) continue;
+      if (frozen[i]) continue;
+      if (roll[i].active) {
+        // rolling over the kerb: it comes down on its wheels where it is, not back at the face it tripped on
+        for (let j = 0; j < 4; j++) prevH[i][j] = groundHeight(curbs, (prevW[i][j] = wheelWorld(i, j)));
+        continue;
+      }
       const o = i * STATE_DIM;
       const R = vehicles[i].wheelRadius ?? 0.31;
       for (let j = 0; j < 4; j++) {
@@ -980,7 +1009,26 @@ export function simulatePostImpact(
   const roofHits: RoofHit[] = [];
   const roofE = [[0, 0], [0, 0]];
   let rollT = 0;
+  /** Friction of the body on the road, and on a verge, where its edges dig in: typical values. */
   const MU_BODY = 0.5;
+  const MU_SOIL = 0.75;
+  /** Half width of the dent on which a car lies on its panels [m]. */
+  const GIVE = 0.05;
+  // corners of the section at the present angle and after the step (every step of every car that rolls: no garbage)
+  const at0 = { y: new Float64Array(16), z: new Float64Array(16), low: 0 };
+  const at1 = { y: new Float64Array(16), z: new Float64Array(16), low: 0 };
+  const turnTo = (R: (typeof roll)[number], phi: number, to: typeof at0): void => {
+    const co = Math.cos(phi);
+    const si = Math.sin(phi);
+    const { pts, h: up } = R.g;
+    to.low = 0;
+    for (let k = 0; k < pts.length; k++) {
+      const z = pts[k].z - up;
+      to.y[k] = co * pts[k].y - si * z;
+      to.z[k] = si * pts[k].y + co * z;
+      if (to.z[k] < to.z[to.low]) to.low = k;
+    }
+  };
   const stepRoll = (i: number): void => {
     const R = roll[i];
     const c = ctx[i];
@@ -997,76 +1045,120 @@ export function simulatePostImpact(
     c.ch?.reset();
     const o = i * STATE_DIM;
     const m = c.m;
-    const corners = rollCorners(R.g, R.phi);
-    let zmin = Infinity;
-    for (const q of corners) zmin = Math.min(zmin, q.z);
-    // pivot: lowest corner; on a tie the one the rotation turns about (positive roll lifts the +y side)
-    let piv = 0;
-    let best = -Infinity;
-    corners.forEach((q, k) => {
-      if (q.z > zmin + 1e-4) return;
-      const key = (R.p || -s[o + IV]) >= 0 ? -q.y : q.y;
-      if (key > best) (best = key), (piv = k);
-    });
-    const q = corners[piv];
-    const Ip = R.Ic + m * (q.y * q.y + q.z * q.z);
-    // the edge stays on the ground: weight and centrifugal force turn the car about it, a little air/structure damping
-    const zc = -q.z;
-    const Iy = R.Ic + m * q.y * q.y;
-    const turn = (q.y * m * (g - R.p * R.p * zc)) / Iy;
-    const N = Math.max(0, m * (g - turn * q.y - R.p * R.p * zc));
-    R.p += turn * h;
-    R.p *= 1 - 0.4 * h;
-    // friction at the edge, against its own sliding: rolling carries the car along, an edge that holds lets it tip over
-    const slip = s[o + IV] + R.p * zc;
-    const mEff = 1 / (1 / m + (zc * zc) / Iy);
+    const parts = R.g.pts;
+    const last = parts.length - 1;
+    const broken = (k: number) => hurt[i][k ? 1 : 0] === 3 && hurt[i][k ? 3 : 2] === 3;
+    // rubber grips more than sheet metal does
+    const body = offRoad(curbs ?? undefined, { x: s[o + IX], y: s[o + IY] }) ? MU_SOIL : MU_BODY;
+    const mu = (k: number) => (parts[k].part === 'tyre' && !broken(k) ? Math.max(body, opts.mu) : body);
+    const n = parts.length;
+    turnTo(R, R.phi, at0);
+    const { y: Y, z: Z } = at0;
+    const zmin = Z[at0.low];
     const T0 = kineticOf(c, s, o);
-    let dJ = -slip * mEff;
-    const lim = (MU_BODY * N * h * (Math.abs(R.phi) > 0.25 ? 1 : 0.3) * Math.abs(slip)) / (Math.hypot(slip, s[o + IU]) || 1);
-    if (dJ > lim) dJ = lim;
-    else if (dJ < -lim) dJ = -lim;
-    s[o + IV] += dJ / m;
-    R.p += (zc * dJ) / Iy;
-    const phi2 = R.phi + R.p * h;
-    // a new corner touching down: impact with the ground
-    const c2 = rollCorners(R.g, phi2);
-    let z2 = Infinity;
-    let k2 = piv;
-    c2.forEach((qq, k) => {
-      if (qq.z < z2 - 1e-6) (z2 = qq.z), (k2 = k);
-    });
-    let phiNew = phi2;
+    const v0 = s[o + IV];
+    const rz = s[o + IR];
+    /** Share of the friction that acts sideways, front and rear end taken together. */
+    const across = (slip: number) => {
+      const at = (x: number) => (slip + rz * x) / (Math.hypot(slip + rz * x, s[o + IU]) || 1);
+      return Math.abs((c.xr * at(c.xf) + c.xf * at(-c.xr)) / (c.xf + c.xr));
+    };
+    c.aside = 0;
+    let phiNew = R.phi;
     let flat = false;
-    if (k2 !== piv && c2[k2].z < c2[piv].z - 1e-6) {
-      const wheelsDown = k2 === 0 || k2 === 3;
-      const before = R.p;
-      R.p *= wheelsDown ? 0.25 : 0.55;
-      if (!wheelsDown) {
-        // the edge of the roof takes what the car does not keep of its turning
-        const e = 0.5 * Ip * (before * before - R.p * R.p);
-        const side = k2 === 1 ? 'left' : 'right';
-        const n = side === 'left' ? 0 : 1;
-        roofE[i][n] += e;
-        // rocking on the edge at the end is no blow
-        if (e > 300) roofHits.push({ t: rollT, vehicle: i, side, energy: e, crush: roofCrush(roofE[i][n], m, g) });
+    let lead = -1;
+    if (R.p === 0) {
+      // lying on a face: friction shifts the weight to the leading edge, and once all of it is there the car tips over
+      let [a, b] = [at0.low, at0.low];
+      for (let k = 0; k < n; k++)
+        if (Z[k] < zmin + 1e-3) {
+          if (v0 < 0 ? Y[k] < Y[a] : Y[k] > Y[a]) a = k;
+          if (v0 < 0 ? Y[k] > Y[b] : Y[k] < Y[b]) b = k;
+        }
+      if (Y[a] * Y[b] < 0) {
+        const d = v0 < 0 ? -1 : 1;
+        const f = across(v0);
+        const [m1, m2] = [f * mu(a), f * mu(b)];
+        const den = d * (Y[a] - Y[b]) + zmin * (m1 - m2);
+        const share = den > 1e-6 ? (-zmin * m2 - d * Y[b]) / den : 1;
+        if (share < 1 || Math.abs(v0) < 0.3) {
+          const k = Math.max(0, Math.min(1, share));
+          s[o + IV] -= d * Math.min(Math.abs(v0), (k * m1 + (1 - k) * m2) * g * h);
+          c.aside = k * mu(a) * Y[a] + (1 - k) * mu(b) * Y[b];
+          flat = true;
+        } else lead = a;
       }
-      if (Math.abs(R.p) < 0.6) {
-        // too slow to vault over the corner: the car comes to rest on this face (snap to the face lying flat)
-        const base = [
-          { y: R.g.b, z: -R.g.h },
-          { y: R.g.br, z: R.g.H - R.g.h },
-          { y: -R.g.br, z: R.g.H - R.g.h },
-          { y: -R.g.b, z: -R.g.h },
-        ];
-        const dy = base[k2].y - base[piv].y;
-        const dz = base[k2].z - base[piv].z;
-        let th = Math.atan2(-dz, dy);
-        // the face is flat at th + kπ: take the one nearest to the current angle with the face below the CoG
-        const cands = [-3, -2, -1, 0, 1, 2, 3].map((k) => th + k * Math.PI).filter((a) => rollCorners(R.g, a)[piv].z < 0);
-        th = cands.reduce((a, b) => (Math.abs(b - phi2) < Math.abs(a - phi2) ? b : a), cands[0] ?? phi2);
-        phiNew = th;
-        R.p = 0;
-        flat = true;
+    }
+    if (!flat) {
+      // pivot: lowest corner; on a tie the one the rotation turns about (positive roll lifts the +y side)
+      let piv = lead;
+      if (piv < 0) {
+        let best = -Infinity;
+        for (let k = 0; k < n; k++) {
+          if (Z[k] > zmin + 1e-4) continue;
+          const key = (R.p || -v0) >= 0 ? -Y[k] : Y[k];
+          if (key > best) (best = key), (piv = k);
+        }
+      }
+      const qy = Y[piv];
+      // the edge stays on the ground: weight and centrifugal force turn the car about it, a little air/structure damping
+      const zc = -Z[piv];
+      c.aside = mu(piv) * qy;
+      const Iy = R.Ic + m * qy * qy;
+      const turn = (qy * m * (g - R.p * R.p * zc)) / Iy;
+      const N = Math.max(0, m * (g - turn * qy - R.p * R.p * zc));
+      R.p += turn * h;
+      R.p *= 1 - 0.4 * h;
+      /** Friction at a contact, against its own sliding: rolling carries the car along, an edge that holds lets it tip over. */
+      const rub = (y: number, z: number, most: number) => {
+        const slip = s[o + IV] + R.p * z;
+        const I = R.Ic + m * y * y;
+        const lim = most * across(slip);
+        const J = Math.max(-lim, Math.min(lim, -slip / (1 / m + (z * z) / I)));
+        s[o + IV] += J / m;
+        R.p += (z * J) / I;
+      };
+      rub(qy, zc, mu(piv) * N * h * (Math.abs(R.phi) > 0.25 ? 1 : 0.3));
+      if (parts[piv].part !== 'tyre') {
+        // panels give way under the car: it does not rock on them like a barrel
+        const most = (GIVE * N * h) / Iy;
+        // a dent holds it only when the next panel is about to touch as well: no balancing on an edge
+        let next = false;
+        for (let k = 0; k < n; k++) if (k !== piv && Z[k] < zmin + 0.04 && Y[k] * qy < 0) next = true;
+        if (Math.abs(R.p) > Math.max(most, next ? 0 : 0.2)) R.p -= Math.sign(R.p) * most;
+        else if (next && Math.abs(v0) < 1) (R.p = 0), (flat = true);
+      }
+      phiNew = R.phi + R.p * h;
+      // a new corner touching down: impact with the ground
+      turnTo(R, phiNew, at1);
+      const k2 = at1.z[at1.low] < at1.z[piv] - 1e-6 ? at1.low : piv;
+      if (k2 !== piv) {
+        const y1 = at1.y[piv];
+        const y2 = at1.y[k2];
+        // plastic blow at the new corner: angular momentum about it is kept, less what the panels take
+        const before = R.p;
+        const J2 = R.Ic + m * y2 * y2;
+        R.p = Math.max(0, (R.Ic + m * y1 * y2) / J2) * before * (parts[k2].part === 'tyre' ? 1 : 0.9);
+        const blow = Math.abs(m * (before * y1 - R.p * y2));
+        if (parts[k2].part === 'roof') {
+          const e = 0.5 * (R.Ic + m * y1 * y1) * before * before - 0.5 * J2 * R.p * R.p;
+          const side = k2 <= last / 2 ? 'left' : 'right';
+          const at = side === 'left' ? 0 : 1;
+          roofE[i][at] += e;
+          // rocking on the edge at the end is no blow
+          if (e > 300) roofHits.push({ t: rollT, vehicle: i, side, energy: e, crush: roofCrush(roofE[i][at], m, g) });
+        }
+        // the tyres or the edge grip while the blow lasts
+        if (blow > 0.02 * m) rub(y2, -at1.z[k2], mu(k2) * blow);
+        if (y1 * y2 < 0 && Math.abs(R.p) < 0.12) {
+          // too slow to go on: it lies on this face
+          for (let it = 0; it < 3; it++) {
+            turnTo(R, phiNew, at1);
+            phiNew -= Math.atan((at1.z[k2] - at1.z[piv]) / (at1.y[k2] - at1.y[piv]));
+          }
+          R.p = 0;
+          flat = true;
+        }
       }
     }
     R.phi = phiNew;
@@ -1081,16 +1173,13 @@ export function simulatePostImpact(
       R.p = 0;
       R.active = false;
       R.settled = true;
-    } else if (flat) R.settled = true;
-    else if (Math.abs(R.p) < 0.08) {
-      // resting on a face: the gravity torque about the pivot pushes into the ground
-      const restoring = m * g * q.y * (R.p >= 0 ? 1 : -1) <= 0 || Math.abs(q.y) < 1e-3;
-      R.settled = restoring && Math.abs(R.p) < 0.08;
-      if (R.settled) R.p = 0;
-    } else R.settled = false;
+    } else R.settled = flat;
     const onWheels = Math.abs(wrapped) < 0.25;
     c.tyre = onWheels ? Math.max(0, 1 - Math.abs(wrapped) / 0.25) : 0;
-    c.slide = onWheels ? 0 : MU_BODY * g;
+    c.slide = onWheels ? 0 : body * g;
+    turnTo(R, R.phi, at0);
+    c.up = -at0.z[at0.low];
+    c.edge = R.p * c.up;
   };
 
   // ---- roadside objects ----

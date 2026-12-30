@@ -25,11 +25,12 @@ const run = (c: SimpleCase) => {
 describe('marks on the ground', () => {
   it('a car on its roof or side leaves no tyre marks, its body scratches the ground', () => {
     let rolled = 0;
-    for (const v1 of [80, 100, 120]) for (const v2 of [80, 100, 120]) {
-      const { sc, o } = run(cross(v1, v2, true));
+    for (const v1 of [80, 100, 120]) for (const v2 of [55, 80]) for (const off of [-1, 1.2]) {
+      const { sc, o } = run(cross(v1, v2, true, off));
       for (const i of [0, 1]) {
         const tr = o.post?.trajectory ?? [];
-        if (!tr.some((q) => Math.abs(q.s[i][6]) > 1.4)) continue;
+        // the rounded side touches the ground from 86° on
+        if (!tr.some((q) => Math.abs(q.s[i][6]) > 1.6)) continue;
         rolled++;
         if (process.env.SHOW) console.log('ROLL', v1, v2, i, tr.at(-1)!.s[i][6].toFixed(2), looseParts(sc, o, i).map((p) => p.key).join());
         const marks = groundMarks(sc, o, i);

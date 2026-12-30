@@ -122,26 +122,41 @@ export interface ObstacleEvent {
 }
 
 /**
- * Roll-over state of a vehicle: its cross-section (half track b, CoG height h, roof half width br, height H) rolls
- * about the lowest corner. phi = cumulative roll angle [rad] (0 = on its wheels, ±π = on the roof).
+ * Roll-over state of a vehicle: its cross-section, a convex outline, rolls about the lowest corner.
+ * phi = cumulative roll angle [rad] (0 = on its wheels, ±π = on the roof).
  */
 export interface RollGeom {
+  /** Half track over the tyres, CoG height, overall height [m]. */
   b: number;
   h: number;
-  br: number;
   H: number;
+  /** Corners from the left tyre over the roof to the right one: y lateral, z above the ground standing on its wheels. */
+  pts: Array<{ y: number; z: number; part: 'tyre' | 'side' | 'roof' }>;
+}
+
+/**
+ * Cross-section of a car. The sides bulge (widest at about the door handles' height or below) and lean in towards the
+ * roof: a car on its side lies on its tyres and the doors, close to tipping over either way. Typical shape, not model data.
+ */
+export function rollSection(v: { track: number; width: number; height: number; bodyType?: string }, h: number): RollGeom {
+  const b = v.track / 2 + 0.08;
+  const [w, H] = [v.width / 2, v.height];
+  const van = v.bodyType === 'van';
+  const half: RollGeom['pts'] = [
+    { y: b, z: 0, part: 'tyre' },
+    { y: Math.max(b + 0.01, w), z: 0.42 * H, part: 'side' },
+    { y: (van ? 0.98 : 0.94) * w, z: (van ? 0.55 : 0.62) * H, part: 'side' },
+    { y: (van ? 0.88 : 0.7) * w, z: 0.95 * H, part: 'roof' },
+    { y: (van ? 0.7 : 0.42) * w, z: H, part: 'roof' },
+  ];
+  return { b, h, H, pts: [...half, ...half.map((q) => ({ ...q, y: -q.y })).reverse()] };
 }
 
 /** Corners of the rolled cross-section relative to the CoG (y lateral, z up), at roll angle phi. */
 export function rollCorners(g: RollGeom, phi: number): Array<{ y: number; z: number }> {
   const c = Math.cos(phi);
   const s = Math.sin(phi);
-  return [
-    { y: g.b, z: -g.h },
-    { y: g.br, z: g.H - g.h },
-    { y: -g.br, z: g.H - g.h },
-    { y: -g.b, z: -g.h },
-  ].map((q) => ({ y: c * q.y - s * q.z, z: s * q.y + c * q.z }));
+  return g.pts.map((q) => ({ y: c * q.y - s * (q.z - g.h), z: s * q.y + c * (q.z - g.h) }));
 }
 
 /** CoG height above the ground at roll angle phi (resting on the lowest corner). */

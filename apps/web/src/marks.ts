@@ -1,4 +1,4 @@
-import { cogHeightOf, rollCorners, type Scenario, type SimOutcome, wheelPositions } from '@crashit/physics-core';
+import { cogHeightOf, rollCorners, rollSection, type Scenario, type SimOutcome, wheelPositions } from '@crashit/physics-core';
 import { tornOff } from './loose';
 import { rollAt, toWorld } from './playback';
 
@@ -21,7 +21,7 @@ const SLOW = 0.6;
 export function groundMarks(sc: Scenario, o: SimOutcome, i: number): GroundMark[] {
   const tr = o.post?.trajectory ?? [];
   const v = sc.vehicles[i];
-  const section = { b: v.track / 2 + 0.08, h: cogHeightOf(v), br: 0.36 * v.width, H: v.height };
+  const section = rollSection(v, cogHeightOf(v));
   const out: GroundMark[] = [];
   const runs = new Map<string, GroundMark>();
   const put = (key: string, kind: GroundMark['kind'] | null, p: P2, t: number) => {
@@ -42,7 +42,7 @@ export function groundMarks(sc: Scenario, o: SimOutcome, i: number): GroundMark[
     const low = Math.min(...corners.map((c) => c.z));
     const moving = Math.hypot(u, w) > 0.5 || Math.abs(r) > 0.4;
     wheels.forEach((p, j) => {
-      const corner = corners[p.b > 0 ? 0 : 3];
+      const corner = corners[p.b > 0 ? 0 : corners.length - 1];
       // both wheels of a side leave the ground together when the car tips over
       const down = Math.abs(phi) < 1.2 && corner.z - low < 0.04 && (q.w?.[i][3 * j + 2] ?? 1000) > 150;
       let kind: GroundMark['kind'] | null = null;
@@ -66,7 +66,7 @@ export function groundMarks(sc: Scenario, o: SimOutcome, i: number): GroundMark[
     // the edge of the roof or side that touches the ground, at two places along the car
     const tipped = Math.abs(Math.atan2(Math.sin(phi), Math.cos(phi))) > 0.9;
     corners.forEach((c, k) => {
-      const on = tipped && moving && (k === 1 || k === 2) && c.z - low < 0.06;
+      const on = tipped && moving && section.pts[k].part !== 'tyre' && c.z - low < 0.06;
       for (const a of [0.45, -0.75]) put(`b${k}${a}`, on ? 'scrape' : null, toWorld(pose, a, c.y), q.t);
     });
   }

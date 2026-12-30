@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { findModel, toVehicleParams } from '../../vehicle-db/src/index';
-import { allWheels, beamGain, cogHeightOf, rollCorners, type DrivePlan, freeRun, heightGains, heightMatch, memberDamage, NEUTRAL_VALUES, type Scenario, simulateDeformable, simulatePostImpact, structureBand } from '../src/index';
+import { allWheels, beamGain, cogHeightOf, offRoad, rollCorners, rollSection, type DrivePlan, freeRun, heightGains, heightMatch, memberDamage, NEUTRAL_VALUES, type Scenario, simulateDeformable, simulatePostImpact, structureBand } from '../src/index';
 
 const car = (id: string, load = 75) => toVehicleParams(findModel(id)!, load);
 const [O, Y, X5] = ['skoda-octavia-3', 'toyota-yaris-4', 'bmw-x5-g05'].map((id) => car(id));
@@ -135,9 +135,33 @@ describe('after the first impact', () => {
       const k = kerb.map((q) => ({ ...q, a: { x: sign * q.a.x, y: sign * q.a.y }, b: { x: sign * q.b.x, y: sign * q.b.y } }));
       const r = simulatePostImpact([O, O], [allWheels('locked'), allWheels('locked')], [[0, 0, 0, u, (sign * v) / 3.6, 0], [1e4, 1e4, 0, 0, 0, 0]], { dt: 0.004, tMax: 15, mu: 0.75, curbs: k, chassis: undefined });
       expect(r.status, `${v} ${u}`).toBe('OK');
-      const z = rollCorners({ b: O.track / 2 + 0.08, h: cogHeightOf(O), br: 0.36 * O.width, H: O.height }, r.roll[0].phi).map((q) => q.z).sort((a, b) => a - b);
+      const z = rollCorners(rollSection(O, cogHeightOf(O)), r.roll[0].phi).map((q) => q.z).sort((a, b) => a - b);
       // two corners of the section on the ground
       expect(z[1] - z[0], `${v} km/h: ${(r.roll[0].phi * D).toFixed(0)}°`).toBeLessThan(0.05);
     }
+  });
+  it('a tripped car rolls on or falls back on its wheels; it does not slide a long way on its side', () => {
+    const kerb = [{ a: { x: -300, y: 2 }, b: { x: 300, y: 2 }, height: 0.15, depth: 2 }];
+    const rest = new Set<string>();
+    for (const u of [0, 12, 25]) for (const v of [30, 45, 60, 80]) for (const w of [0, 1.5]) {
+      const r = simulatePostImpact([O, O], [allWheels('rolling'), allWheels('rolling')], [[0, 0, 0, u, v / 3.6, w], [1e4, 1e4, 0, 0, 0, 0]], { dt: 0.004, tMax: 15, mu: 0.75, curbs: kerb, recordDt: 0.05 });
+      rest.add(r.roll[0].rest);
+      let [run, most] = [0, 0];
+      const tr = r.trajectory!;
+      for (let k = 1; k < tr.length; k++) {
+        const a = Math.abs(Math.atan2(Math.sin(tr[k].s[0][6]), Math.cos(tr[k].s[0][6])));
+        run = a > 1.2 && a < 2.1 ? run + Math.hypot(tr[k].s[0][0] - tr[k - 1].s[0][0], tr[k].s[0][1] - tr[k - 1].s[0][1]) : 0;
+        most = Math.max(most, run);
+      }
+      expect(most, `${u} m/s along, ${v} km/h across, yaw ${w}`).toBeLessThan(w ? 18 : 36);
+      // thrown forward at speed it does not stay on its side
+      if (u === 25) expect(r.roll[0].rest).not.toBe('side');
+    }
+    expect(rest.has('wheels')).toBe(true);
+  });
+  it('the verge begins behind the pavement', () => {
+    const kerb = [{ a: { x: -50, y: 2 }, b: { x: 50, y: 2 }, height: 0.12, depth: 2 }];
+    expect([0, 3, 5].map((y) => offRoad(kerb, { x: 0, y }))).toEqual([false, false, true]);
+    expect(offRoad(undefined, { x: 0, y: 9 })).toBe(false);
   });
 });

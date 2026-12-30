@@ -40,7 +40,9 @@ dwóch brył sztywnych zderzenie jest liczone **w czasie** (krok 0,4 ms) od pier
   jest miększe i gniecie się wyżej; belka zderzaka przenosi część siły na drugą podłużnicę;
 - **kolejne uderzenia**: każdy następny styk aut liczony tym samym modelem, od nadwozi już zgniecionych (`SimOutcome.stages`);
 - **kolejność uszkodzeń** (`structure/members.ts`): belka → crash box → podłużnica (składa się, potem pęka) → silnik → przegroda;
-- **dachowanie**: każde uderzenie o ziemię wgniata krawędź dachu i słupki (`roofHits`, `roofCrush`);
+- **dachowanie**: przekrój nadwozia (opony, wypukłe boki, dach) toczy się po ziemi krawędź po krawędzi; opony trzymają mocniej niż
+  blacha, a na poboczu krawędzie wrzynają się w ziemię, więc auto na boku spada na koła albo toczy się dalej, zamiast długo sunąć;
+  każde uderzenie wgniata krawędź dachu i słupki (`roofHits`, `roofCrush`). Kształt przekroju i tarcia to typowe wartości;
 - **kontakt**: każdy element jednego auta, który wszedł w obrys drugiego, tworzy kolumnę zgniotu wzdłuż normalnej ściany,
   przez którą wszedł; jej długość dzielą dwie konstrukcje połączone szeregowo (równe siły) — o tym, które auto zgniecie się
   bardziej, decyduje lokalna sztywność (np. przód w drzwi, podłużnica w słupek B);

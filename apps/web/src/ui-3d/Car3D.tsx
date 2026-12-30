@@ -1,4 +1,4 @@
-import { cogHeightOf, cogToFront, type Pose, rollCogHeight, type Scenario, type SimOutcome, type VehicleParams, type WheelDamage } from '@crashit/physics-core';
+import { cogHeightOf, cogToFront, type Pose, rollCogHeight, rollSection, type Scenario, type SimOutcome, type VehicleParams, type WheelDamage } from '@crashit/physics-core';
 import { useFrame, useThree } from '@react-three/fiber';
 import { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
@@ -387,7 +387,7 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
   const rollG = useRef<THREE.Group>(null);
   const body = useRef<THREE.Group>(null);
   // cross-section used by the roll-over physics (same as in the post-impact model)
-  const rollGeom = useMemo(() => ({ b: spec.v.track / 2 + 0.08, h: cogHeightOf(spec.v), br: 0.36 * spec.v.width, H: spec.v.height }), [spec.v]);
+  const rollGeom = useMemo(() => rollSection(spec.v, cogHeightOf(spec.v)), [spec.v]);
   const breaks = useMemo(() => {
     const all = (spec.staticPose ? null : active?.outcome.wheelBreaks)?.filter((b) => b.vehicle === index) ?? [];
     // a wheel bent first and broken later: the last one counts

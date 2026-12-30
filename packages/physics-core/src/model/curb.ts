@@ -65,6 +65,26 @@ export function groundHeight(curbs: readonly Curb[] | undefined, p: Vec2): numbe
   return h;
 }
 
+/** Is p off the road and its pavement, on the verge? Told by the nearest kerb; without kerbs the ground is unknown (false). */
+export function offRoad(curbs: readonly Curb[] | undefined, p: Vec2): boolean {
+  if (!curbs || !curbs.length) return false;
+  const a = packed(curbs);
+  let best = Infinity;
+  let off = false;
+  for (let o = 0; o < a.length; o += PACK) {
+    if (a[o + 4] < 0) continue;
+    const px = p.x - a[o];
+    const py = p.y - a[o + 1];
+    const t = px * a[o + 2] + py * a[o + 3];
+    const d = -px * a[o + 3] + py * a[o + 2];
+    const out = t < 0 ? -t : t > a[o + 4] ? t - a[o + 4] : 0;
+    // on a tie (beyond a shared end) the kerb seen more squarely
+    const r = Math.hypot(d, out) + 1e-3 * out;
+    if (r < best) (best = r), (off = d > a[o + 5]);
+  }
+  return off;
+}
+
 /**
  * Local kerb coordinates: `t` along the face (0..len), `d` distance into the raised side, `n` unit normal pointing into
  * the raised side. Null when the point is beyond the ends of the face.
