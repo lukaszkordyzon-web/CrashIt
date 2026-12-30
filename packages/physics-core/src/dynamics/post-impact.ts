@@ -226,16 +226,21 @@ export interface RoofHit {
 
 /**
  * Strength of a roof over the weight of the car, and the crush at which it is reached [m]. Regulations ask for 3 (US, since
- * 2009) within 127 mm; Euro cars reach 3–5. Order of magnitude, not data of a model.
+ * 2009) within 127 mm; today's cars reach 4–5. ROOF_SHARE: part of the energy of a ground strike that goes into the roof;
+ * the rest goes into the ground, the wings and bonnet, and the sliding. Orders of magnitude, not data of a model.
  */
-export const ROOF_STRENGTH = 3.5;
+export const ROOF_STRENGTH = 4.5;
 const ROOF_YIELD = 0.06;
-/** Crush of a roof edge after it took the energy E in all [m]. */
+const ROOF_SHARE = 0.5;
+/** Pillars folded this far carry the car on the bonnet and the boot as well: hardly anything goes further [m]. */
+const ROOF_MOST = 0.35;
+/** Crush of a roof edge after ground strikes with the energy E in all [m]. */
 export function roofCrush(E: number, mass: number, g = 9.81): number {
   const F = ROOF_STRENGTH * mass * g;
   const E0 = 0.5 * F * ROOF_YIELD;
+  const e = ROOF_SHARE * E;
   // only what goes beyond the elastic part stays
-  return E <= 0.3 * E0 ? 0 : E < E0 ? 0.5 * ROOF_YIELD * (E / E0) ** 2 : Math.min(0.5, 0.5 * ROOF_YIELD + (E - E0) / F);
+  return e <= 0.3 * E0 ? 0 : e < E0 ? 0.5 * ROOF_YIELD * (e / E0) ** 2 : Math.min(ROOF_MOST, 0.5 * ROOF_YIELD + (e - E0) / F);
 }
 
 export type PostImpactStatus = 'OK' | 'NOT_STOPPED';
@@ -483,15 +488,14 @@ function vehicleRhs(c: VehCtx, s: Float64Array, o: number, out: Float64Array, ep
   c.Fx = Fx;
   c.Fy = Fy;
   if (c.slide > 0) {
-    // on its side / roof: the body slides on the ground
+    // on its side / roof: the body slides on the ground (sideways: with the rolling, at the edge it lies on, in stepRoll)
     const sp2 = Math.sqrt(u * u + v * v + eps2);
     const F = c.slide * c.m;
     const Mf = -(c.slide * c.I * r) / Math.sqrt(r * r + 0.01);
     Fx -= (F * u) / sp2;
-    Fy -= (F * v) / sp2;
     M += Mf;
     // power of the sliding friction (negative: dissipated)
-    P += (-F * (u * u + v * v)) / sp2 + Mf * r;
+    P += (-F * u * u) / sp2 + Mf * r;
   }
   // slope: the downhill component of gravity (not a tyre force: no load transfer, no dissipation)
   const gu = c.gsx * cp + c.gsy * sp;
@@ -1001,26 +1005,28 @@ export function simulatePostImpact(
     let best = -Infinity;
     corners.forEach((q, k) => {
       if (q.z > zmin + 1e-4) return;
-      const key = R.p >= 0 ? -q.y : q.y;
+      const key = (R.p || -s[o + IV]) >= 0 ? -q.y : q.y;
       if (key > best) (best = key), (piv = k);
     });
     const q = corners[piv];
     const Ip = R.Ic + m * (q.y * q.y + q.z * q.z);
-    // gravity about the pivot, a little air/structure damping
-    R.p += ((m * g * q.y) / Ip) * h;
-    R.p *= 1 - 0.4 * h;
-    // ground friction at the contact couples roll and lateral sliding (rolling carries the car along)
+    // the edge stays on the ground: weight and centrifugal force turn the car about it, a little air/structure damping
     const zc = -q.z;
-    const vLat = s[o + IV];
-    const slip = vLat + R.p * zc;
-    const mEff = 1 / (1 / m + (zc * zc) / R.Ic);
+    const Iy = R.Ic + m * q.y * q.y;
+    const turn = (q.y * m * (g - R.p * R.p * zc)) / Iy;
+    const N = Math.max(0, m * (g - turn * q.y - R.p * R.p * zc));
+    R.p += turn * h;
+    R.p *= 1 - 0.4 * h;
+    // friction at the edge, against its own sliding: rolling carries the car along, an edge that holds lets it tip over
+    const slip = s[o + IV] + R.p * zc;
+    const mEff = 1 / (1 / m + (zc * zc) / Iy);
     const T0 = kineticOf(c, s, o);
     let dJ = -slip * mEff;
-    const lim = MU_BODY * m * g * h * (Math.abs(R.phi) > 0.25 ? 1 : 0.3);
+    const lim = (MU_BODY * N * h * (Math.abs(R.phi) > 0.25 ? 1 : 0.3) * Math.abs(slip)) / (Math.hypot(slip, s[o + IU]) || 1);
     if (dJ > lim) dJ = lim;
     else if (dJ < -lim) dJ = -lim;
     s[o + IV] += dJ / m;
-    R.p += (zc * dJ) / R.Ic;
+    R.p += (zc * dJ) / Iy;
     const phi2 = R.phi + R.p * h;
     // a new corner touching down: impact with the ground
     const c2 = rollCorners(R.g, phi2);
@@ -1030,6 +1036,7 @@ export function simulatePostImpact(
       if (qq.z < z2 - 1e-6) (z2 = qq.z), (k2 = k);
     });
     let phiNew = phi2;
+    let flat = false;
     if (k2 !== piv && c2[k2].z < c2[piv].z - 1e-6) {
       const wheelsDown = k2 === 0 || k2 === 3;
       const before = R.p;
@@ -1059,6 +1066,7 @@ export function simulatePostImpact(
         th = cands.reduce((a, b) => (Math.abs(b - phi2) < Math.abs(a - phi2) ? b : a), cands[0] ?? phi2);
         phiNew = th;
         R.p = 0;
+        flat = true;
       }
     }
     R.phi = phiNew;
@@ -1073,7 +1081,8 @@ export function simulatePostImpact(
       R.p = 0;
       R.active = false;
       R.settled = true;
-    } else if (Math.abs(R.p) < 0.08) {
+    } else if (flat) R.settled = true;
+    else if (Math.abs(R.p) < 0.08) {
       // resting on a face: the gravity torque about the pivot pushes into the ground
       const restoring = m * g * q.y * (R.p >= 0 ? 1 : -1) <= 0 || Math.abs(q.y) < 1e-3;
       R.settled = restoring && Math.abs(R.p) < 0.08;

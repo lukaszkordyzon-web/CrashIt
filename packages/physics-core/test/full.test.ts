@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { findModel, toVehicleParams } from '../../vehicle-db/src/index';
-import { allWheels, beamGain, type DrivePlan, freeRun, heightGains, heightMatch, memberDamage, NEUTRAL_VALUES, type Scenario, simulateDeformable, simulatePostImpact, structureBand } from '../src/index';
+import { allWheels, beamGain, cogHeightOf, rollCorners, type DrivePlan, freeRun, heightGains, heightMatch, memberDamage, NEUTRAL_VALUES, type Scenario, simulateDeformable, simulatePostImpact, structureBand } from '../src/index';
 
 const car = (id: string, load = 75) => toVehicleParams(findModel(id)!, load);
 const [O, Y, X5] = ['skoda-octavia-3', 'toyota-yaris-4', 'bmw-x5-g05'].map((id) => car(id));
@@ -128,5 +128,16 @@ describe('after the first impact', () => {
     expect(Math.max(...hits.map((h) => h.crush))).toBeGreaterThan(0.02);
     for (const h of hits) expect(h.crush).toBeLessThanOrEqual(0.5);
     expect(run(12).roofHits).toEqual([]);
+  });
+  it('a car that rolled over comes to lie flat on a side, the roof or its wheels, not on an edge', () => {
+    const kerb = [{ a: { x: -100, y: 2 }, b: { x: 100, y: 2 }, height: 0.15 }];
+    for (const v of [35, 45, 55, 65, 75, 85]) for (const u of [0, 8]) for (const sign of [1, -1]) {
+      const k = kerb.map((q) => ({ ...q, a: { x: sign * q.a.x, y: sign * q.a.y }, b: { x: sign * q.b.x, y: sign * q.b.y } }));
+      const r = simulatePostImpact([O, O], [allWheels('locked'), allWheels('locked')], [[0, 0, 0, u, (sign * v) / 3.6, 0], [1e4, 1e4, 0, 0, 0, 0]], { dt: 0.004, tMax: 15, mu: 0.75, curbs: k, chassis: undefined });
+      expect(r.status, `${v} ${u}`).toBe('OK');
+      const z = rollCorners({ b: O.track / 2 + 0.08, h: cogHeightOf(O), br: 0.36 * O.width, H: O.height }, r.roll[0].phi).map((q) => q.z).sort((a, b) => a - b);
+      // two corners of the section on the ground
+      expect(z[1] - z[0], `${v} km/h: ${(r.roll[0].phi * D).toFixed(0)}°`).toBeLessThan(0.05);
+    }
   });
 });
