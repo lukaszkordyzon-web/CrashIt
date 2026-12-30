@@ -85,7 +85,7 @@ function crashTests(): string[] {
     return most(0) + most(1);
   });
   L.push(`Dawna próba Euro NCAP (przesunięta bariera odkształcalna, 64 km/h): auto i bariera razem uginają się w modelu o ${Math.min(...odb).toFixed(0)}–${Math.max(...odb).toFixed(0)} cm; w opublikowanych próbach IIHS z tą samą barierą 125–159 cm (Nolan, 17. konferencja ESV).`, '');
-  L.push('Narożniki przodu gniotą się w modelu za głęboko: prawdziwe auto ma przód zaokrąglony, a pomiar odnosi się do kształtu sprzed próby. Sztywność tyłu jest orientacyjna i niesprawdzona. Uderzenie przodem w słup lub drzewo nie ma tu własnej próby.', '');
+  L.push('Zaokrąglenie przodu w widoku z góry jest takie samo dla wszystkich aut (proporcjonalne do szerokości) i ustalone na podstawie różnicy między zgniotem środka i narożników w tych próbach. Sztywność tyłu jest orientacyjna i niesprawdzona. Uderzenie przodem w słup lub drzewo nie ma tu własnej próby.', '');
   return L;
 }
 

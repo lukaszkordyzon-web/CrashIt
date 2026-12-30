@@ -29,6 +29,8 @@ export class DentedShape {
   readonly C: Float64Array;
   private readonly offset: number[];
   private readonly byFace: Array<{ k: number[]; s: number[] }>;
+  /** How far every element of the undamaged, rounded outline lies behind the flat front (rear, side) of the car [m]. */
+  private readonly gap: Float64Array;
   constructor(
     readonly st: Structure,
     v: VehicleParams,
@@ -36,6 +38,10 @@ export class DentedShape {
   ) {
     this.C = crush ? Float64Array.from(crush) : new Float64Array(st.elements.length);
     this.offset = [cogToFront(v), cogToRear(v), v.width / 2, v.width / 2];
+    this.gap = Float64Array.from(st.elements, (e) => {
+      const f = FACES.findIndex(({ face }) => face === e.face);
+      return Math.max(0, this.offset[f] - FACES[f].nx * e.x - FACES[f].ny * e.y);
+    });
     this.byFace = FACES.map(({ face }) => {
       const k = st.elements.map((_, i) => i).filter((i) => st.elements[i].face === face);
       k.sort((a, b) => st.elements[a].s - st.elements[b].s);
@@ -62,6 +68,12 @@ export class DentedShape {
     const i = this.seat(f, s);
     const k = this.byFace[f].k;
     return this.C[k[i]] * (1 - this.part) + this.C[k[i + 1]] * this.part;
+  }
+  /** How far the surface lies behind the flat front (rear, side) of the undamaged car at s [m]. */
+  sinkAt(f: number, s: number): number {
+    const i = this.seat(f, s);
+    const [a, b] = [this.byFace[f].k[i], this.byFace[f].k[i + 1]];
+    return (this.C[a] + this.gap[a]) * (1 - this.part) + (this.C[b] + this.gap[b]) * this.part;
   }
   /** Pushes the face in by d at s; returns the element there. */
   push(f: number, s: number, d: number): number {
@@ -104,8 +116,8 @@ export class DentedShape {
   }
   /** Where a point of the undeformed outline is now. */
   clip(x: number, y: number, out: { x: number; y: number }): void {
-    out.x = Math.max(-this.offset[1] + this.crushAt(1, y), Math.min(this.offset[0] - this.crushAt(0, y), x));
-    out.y = Math.max(-this.offset[3] + this.crushAt(3, x), Math.min(this.offset[2] - this.crushAt(2, x), y));
+    out.x = Math.max(-this.offset[1] + this.sinkAt(1, y), Math.min(this.offset[0] - this.sinkAt(0, y), x));
+    out.y = Math.max(-this.offset[3] + this.sinkAt(3, x), Math.min(this.offset[2] - this.sinkAt(2, x), y));
   }
   depth(x: number, y: number, out: Depth): Depth {
     out.m = Infinity;
@@ -127,7 +139,11 @@ export class DentedShape {
     let best = Infinity;
     for (let f = 0; f < 4; f++) {
       const { nx, ny } = FACES[f];
-      const d = this.offset[f] - nx * x - ny * y - this.crushAt(f, f < 2 ? y : x);
+      const i = this.seat(f, f < 2 ? y : x);
+      const [k0, k1] = [this.byFace[f].k[i], this.byFace[f].k[i + 1]];
+      const c = this.C[k0] * (1 - this.part) + this.C[k1] * this.part;
+      if (c <= 1e-6) continue; // undamaged there: the hull
+      const d = this.offset[f] - nx * x - ny * y - c - this.gap[k0] * (1 - this.part) - this.gap[k1] * this.part;
       if (d < best) {
         best = d;
         if (d < out.m + 1e-9) {

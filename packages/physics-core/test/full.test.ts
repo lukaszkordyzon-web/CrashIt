@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { findModel, toVehicleParams } from '../../vehicle-db/src/index';
-import { allWheels, beamGain, cogHeightOf, offRoad, rollCorners, rollSection, type DrivePlan, freeRun, heightGains, heightMatch, memberDamage, NEUTRAL_VALUES, type Scenario, simulateDeformable, simulatePostImpact, structureBand } from '../src/index';
+import { allWheels, beamGain, cogHeightOf, offRoad, rollCorners, rollSection, type DrivePlan, freeRun, heightGains, heightMatch, memberDamage, NEUTRAL_VALUES, type Scenario, runCrashTest, simulatePostImpact, structureBand } from '../src/index';
 
 const car = (id: string, load = 75) => toVehicleParams(findModel(id)!, load);
 const [O, Y, X5] = ['skoda-octavia-3', 'toyota-yaris-4', 'bmw-x5-g05'].map((id) => car(id));
@@ -48,10 +48,8 @@ describe('against published crash tests', () => {
   // NHTSA NCAP, rigid wall, about 56 km/h: greatest crush measured on the car (sources in docs/walidacja)
   it.each([['vw-golf-7', 0.36, 0.45], ['vw-tiguan-2', 0.395, 0.395], ['bmw-x5-g05', 0.41, 0.41]])('%s: crush between the rails within 6 cm of the test', (id, lo, hi) => {
     const v = car(id, 180);
-    const u = 56.3 / 3.6;
-    // a car against its mirror image is a car against a wall
-    const r = simulateDeformable([v, v], [{ x: -4, y: 0, psi: 0, vx: u, vy: 0, omega: 0 }, { x: 4, y: 0, psi: Math.PI, vx: -u, vy: 0, omega: 0 }], { e: 0.1, muC: 0.5 })!;
-    // a wall flattens the middle evenly; at the corners the two cars hook into each other as no wall does
+    const r = runCrashTest('wall', v);
+    // the rounded ends of the front stand back from the wall and are pushed in less
     for (const e of r.profile[0].filter((q) => q.face === 'front' && Math.abs(q.s) < 0.5)) {
       expect(e.crush).toBeGreaterThan(lo - 0.06);
       expect(e.crush).toBeLessThan(hi + 0.06);

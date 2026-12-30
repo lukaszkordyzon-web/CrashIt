@@ -96,7 +96,7 @@ export class ObjectContact {
     for (let k = 0; k < n; k++) {
       const q = lo + (k + 0.5) * ds;
       // metal that is gone already, pushed away through the neighbouring face
-      if (ends ? q > hw - shape.crushAt(2, f === 0 ? xf : -xr) + 0.02 || q < -hw + shape.crushAt(3, f === 0 ? xf : -xr) - 0.02 : q > xf - shape.crushAt(0, f === 2 ? hw : -hw) + 0.02 || q < -xr + shape.crushAt(1, f === 2 ? hw : -hw) - 0.02) continue;
+      if (ends ? q > hw - shape.sinkAt(2, f === 0 ? xf : -xr) + 0.02 || q < -hw + shape.sinkAt(3, f === 0 ? xf : -xr) - 0.02 : q > xf - shape.sinkAt(0, f === 2 ? hw : -hw) + 0.02 || q < -xr + shape.sinkAt(1, f === 2 ? hw : -hw) - 0.02) continue;
       // how far in the object reaches at this place
       let a = Infinity;
       for (let i = 0; i < P.length; i++) {
@@ -129,7 +129,7 @@ export class ObjectContact {
         this.given += g;
       }
     }
-    const a = offset - shape.crushAt(f, mid);
+    const a = offset - shape.sinkAt(f, mid);
     const [bx, by] = ends ? [nx * a, mid] : [mid, ny * a];
     let depth = 0;
     for (let k = 0; k < shape.C.length; k++) depth = Math.max(depth, shape.C[k] - this.before[k]);

@@ -8,7 +8,7 @@ import { BODY_PROFILES } from './shape';
  * reports (docs/walidacja/testy-nhtsa.json): rigid wall at 56 km/h, trolley into the side at 62 km/h, post at 32 km/h.
  * Makers build cars to pass these tests, so the stiffness goes with the mass. Rear: indicative, not checked against tests.
  */
-const PER_MASS = { front: [70, 1000], rear: [38, 370], side: [190, 3300] } as const;
+const PER_MASS = { front: [80, 1200], rear: [38, 370], side: [190, 3300] } as const;
 
 /**
  * Models of the list that were tested themselves: stiffness against the average car of their mass. Two tests of one car
@@ -17,12 +17,12 @@ const PER_MASS = { front: [70, 1000], rear: [38, 370], side: [190, 3300] } as co
 const TESTED: Record<string, { front?: number; side?: number }> = {
   'toyota-corolla-e210': { front: 0.95, side: 1.35 },
   'toyota-corolla-e210-sedan': { front: 0.95, side: 1.35 },
-  'audi-a4-b9': { front: 1.15, side: 0.8 },
-  'audi-a4-b9-avant': { front: 1.15, side: 0.8 },
-  'audi-q5-fy': { front: 1, side: 0.8 },
+  'audi-a4-b9': { front: 1.15, side: 0.85 },
+  'audi-a4-b9-avant': { front: 1.15, side: 0.85 },
+  'audi-q5-fy': { front: 1.05, side: 0.85 },
   'vw-tiguan-2': { front: 1.4, side: 1.4 },
-  'hyundai-tucson-4': { front: 1.25, side: 0.95 },
-  'bmw-x5-g05': { front: 1.3, side: 0.85 },
+  'hyundai-tucson-4': { front: 1.3, side: 0.95 },
+  'bmw-x5-g05': { front: 1.25, side: 0.8 },
 };
 
 export function stiffnessFor(model: VehicleModel, face: Face): { A: number; B: number } {

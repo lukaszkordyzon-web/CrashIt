@@ -108,7 +108,8 @@ describe('deformable impact', () => {
     const r = simulateDeformable([v, v], headOn(kmh(30), kmh(30)), { e: 0.1, muC: 0 })!;
     const front = r.profile[0].filter((e) => e.face === 'front' && Math.abs(e.s) < 0.5);
     const mean = front.reduce((s, e) => s + e.crush, 0) / front.length;
-    const expected = uniformCrushFromEnergy(r.energy[0], v.width * 0.9, v.crushA, v.crushB);
+    // the rounded corners meet late and carry little
+    const expected = uniformCrushFromEnergy(r.energy[0], v.width * 0.8, v.crushA, v.crushB);
     expect(mean).toBeGreaterThan(0.75 * expected);
     expect(mean).toBeLessThan(1.3 * expected);
   });

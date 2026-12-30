@@ -127,29 +127,39 @@ function localLaw(v: VehicleParams, face: Face, s: number, corner: boolean): { k
   return { k: 0.7, part: 'quarter', knees };
 }
 
+/**
+ * Rounding of the front corners in plan view: over 0.6 m of the width on either side the front runs back by 0.5 m. In the
+ * wall tests of NHTSA the ends of the bumper (some 0.65 m off the middle) are pushed in 13 cm less than the middle: that far
+ * they stand back from the wall at first.
+ */
+const NOSE = { across: 0.33, back: 0.27 };
+
 /** Plan-view outline: rounded rectangle with larger front corners. */
 function outlinePoints(v: VehicleParams, spacing: number) {
   const xf = cogToFront(v);
   const xr = -cogToRear(v);
   const hw = v.width / 2;
-  const rf = v.barrier ? (v.barrier.round ?? 0.02) : Math.min(0.34, 0.19 * v.width);
+  const rf = v.barrier ? (v.barrier.round ?? 0.02) : NOSE.back * v.width;
+  const ra = v.barrier ? rf : NOSE.across * v.width;
   const rr = v.barrier ? rf : Math.min(0.26, 0.14 * v.width);
-  type Seg = { kind: 'line'; a: [number, number]; b: [number, number]; n: [number, number] } | { kind: 'arc'; c: [number, number]; r: number; t0: number; t1: number };
+  type Seg = { kind: 'line'; a: [number, number]; b: [number, number]; n: [number, number] } | { kind: 'arc'; c: [number, number]; r: number; ry?: number; t0: number; t1: number };
   // counter-clockwise starting at the front centre
   const segs: Seg[] = [
-    { kind: 'line', a: [xf, 0], b: [xf, hw - rf], n: [1, 0] },
-    { kind: 'arc', c: [xf - rf, hw - rf], r: rf, t0: 0, t1: Math.PI / 2 },
+    { kind: 'line', a: [xf, 0], b: [xf, hw - ra], n: [1, 0] },
+    { kind: 'arc', c: [xf - rf, hw - ra], r: rf, ry: ra, t0: 0, t1: Math.PI / 2 },
     { kind: 'line', a: [xf - rf, hw], b: [xr + rr, hw], n: [0, 1] },
     { kind: 'arc', c: [xr + rr, hw - rr], r: rr, t0: Math.PI / 2, t1: Math.PI },
     { kind: 'line', a: [xr, hw - rr], b: [xr, -hw + rr], n: [-1, 0] },
     { kind: 'arc', c: [xr + rr, -hw + rr], r: rr, t0: Math.PI, t1: 1.5 * Math.PI },
     { kind: 'line', a: [xr + rr, -hw], b: [xf - rf, -hw], n: [0, -1] },
-    { kind: 'arc', c: [xf - rf, -hw + rf], r: rf, t0: 1.5 * Math.PI, t1: 2 * Math.PI },
-    { kind: 'line', a: [xf, -hw + rf], b: [xf, 0], n: [1, 0] },
+    { kind: 'arc', c: [xf - rf, -hw + ra], r: rf, ry: ra, t0: 1.5 * Math.PI, t1: 2 * Math.PI },
+    { kind: 'line', a: [xf, -hw + ra], b: [xf, 0], n: [1, 0] },
   ];
   const pts: Array<{ x: number; y: number; nx: number; ny: number; w: number; corner: boolean }> = [];
   for (const s of segs) {
-    const len = s.kind === 'line' ? Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]) : s.r * (s.t1 - s.t0);
+    // (quarter of an ellipse: Ramanujan)
+    const ry = s.kind === 'arc' ? (s.ry ?? s.r) : 0;
+    const len = s.kind === 'line' ? Math.hypot(s.b[0] - s.a[0], s.b[1] - s.a[1]) : (Math.PI / 4) * (3 * (s.r + ry) - Math.sqrt((3 * s.r + ry) * (s.r + 3 * ry)));
     const n = Math.max(1, Math.round(len / spacing));
     const w = len / n;
     for (let k = 0; k < n; k++) {
@@ -157,17 +167,22 @@ function outlinePoints(v: VehicleParams, spacing: number) {
       if (s.kind === 'line') pts.push({ x: s.a[0] + (s.b[0] - s.a[0]) * f, y: s.a[1] + (s.b[1] - s.a[1]) * f, nx: s.n[0], ny: s.n[1], w, corner: false });
       else {
         const t = s.t0 + (s.t1 - s.t0) * f;
-        pts.push({ x: s.c[0] + s.r * Math.cos(t), y: s.c[1] + s.r * Math.sin(t), nx: Math.cos(t), ny: Math.sin(t), w, corner: true });
+        const [nx, ny] = [Math.cos(t) * ry, Math.sin(t) * s.r];
+        const l = Math.hypot(nx, ny);
+        const y = s.c[1] + ry * Math.sin(t);
+        // the outermost part has no beam or rail behind it
+        pts.push({ x: s.c[0] + s.r * Math.cos(t), y, nx: nx / l, ny: ny / l, w, corner: !s.ry || hw - Math.abs(y) < 0.19 * v.width });
       }
     }
   }
-  // hull: the rectangle with each corner arc replaced by 3 chords (≤ 1.2 cm inside the arc)
+  // hull: the rectangle with each corner arc replaced by 3 or 5 chords (≤ 1.2 cm inside the arc)
   const hullPts: Array<{ x: number; y: number }> = [];
   for (const s of segs) {
     if (s.kind !== 'arc') continue;
-    for (let k = 0; k <= 3; k++) {
-      const t = s.t0 + ((s.t1 - s.t0) * k) / 3;
-      hullPts.push({ x: s.c[0] + s.r * Math.cos(t), y: s.c[1] + s.r * Math.sin(t) });
+    const m = s.ry && !v.barrier ? 5 : 3;
+    for (let k = 0; k <= m; k++) {
+      const t = s.t0 + ((s.t1 - s.t0) * k) / m;
+      hullPts.push({ x: s.c[0] + s.r * Math.cos(t), y: s.c[1] + (s.ry ?? s.r) * Math.sin(t) });
     }
   }
   return { pts, hullPts };

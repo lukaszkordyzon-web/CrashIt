@@ -29,7 +29,8 @@ describe('simple case → scenario', () => {
     expect(wheelsFor({ ...v, braking: 'none' }).every((w) => w.mode === 'rolling'));
     const out = simulate(buildScenario(demoCase())!.scenario, DEMO_TRUTH);
     expect(out.damage![1].wheels.map((w) => w.state)).toEqual(['bent', 'ok', 'ok', 'ok']);
-    expect(out.damage![0].wheels.every((w) => w.state === 'ok')).toBe(true);
+    // the striking car: at most the wheel behind its struck corner is knocked a little
+    expect(out.damage![0].wheels.every((w) => w.state === 'ok' || (w.state === 'bent' && w.intrusion < 0.1))).toBe(true);
   });
 
   it('demo is consistent: ground truth fits the generated evidence', () => {
