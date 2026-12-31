@@ -1,6 +1,7 @@
 import { PRESETS, type Scenario } from '@crashit/physics-core';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
-import { VEH_COLORS } from './colors';
+import { PED_COLOR, VEH_COLORS } from './colors';
+import { pedsOf } from './pedestrian';
 import { ForcesPanel, SLOW } from './components/Forces';
 import { ConfirmButton, Tabs } from './components/fields';
 import { EvidenceEditor } from './editor/EvidenceEditor';
@@ -271,7 +272,7 @@ function FocusBar() {
   if (!active || (view === '2d' && (ask === 'roads' || ask === 'more'))) return null;
   const hit = active.outcome.status !== 'NO_CONTACT';
   const seen = view === '3d' && camera !== 'orbit' && camera !== 'top' ? null : focus;
-  const look = (f: 0 | 1 | 'impact') => {
+  const look = (f: number | 'impact') => {
     if (view === '3d' && camera !== 'orbit' && camera !== 'top') useView3D.getState().setCamera('orbit');
     useUi.setState({ focus: seen === f ? null : f });
     if (view !== '3d') setView('2d');
@@ -281,6 +282,11 @@ function FocusBar() {
       {([0, 1] as const).map((i) => (
         <button key={i} className={seen === i ? 'on' : ''} aria-pressed={seen === i} onClick={() => look(i)} title="Widok podąża za tym autem" data-testid={`focus-${i}`}>
           <i className="sw" style={{ background: VEH_COLORS[i] }} /> Pojazd P{i + 1}
+        </button>
+      ))}
+      {pedsOf(active.outcome).map((_, k) => (
+        <button key={`ped${k}`} className={seen === k + 2 ? 'on' : ''} aria-pressed={seen === k + 2} onClick={() => look(k + 2)} title="Widok podąża za pieszym" data-testid={`focus-${k + 2}`}>
+          <i className="sw round" style={{ background: PED_COLOR }} /> Pieszy {k + 1}
         </button>
       ))}
       {hit && (

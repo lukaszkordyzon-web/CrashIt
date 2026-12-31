@@ -15,6 +15,7 @@ import { bindBars, LOADED, SOFT, stressLook } from './stressLook';
 import { studioLight } from './Studio';
 import { blowsOf, brakingAt, firstCrush, laterCrush, posesAt, steerAt, skidsBefore, rollAt, staticAttitude, suspensionTrack, wheelAngles } from '../playback';
 import { caseCurbs } from '../simple/case';
+import { Tag } from './Tag';
 import { getActive, replayEnd, useActive, useApp } from '../store';
 import { carBody, type MatName } from './carBody';
 import { carMaterials, coat, crackMaterial, ghostMaterial, paintMaterial, plateMaterial, polish, reflect, tuck } from './carMaterials';
@@ -832,7 +833,7 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
         </group>
       </group>
       {xray && !spec.staticPose && !stress && <ForceArrows index={index} />}
-      {!hideTag && <CarTag index={index} z={spec.v.height + 0.6} />}
+      {!hideTag && <Tag text={`P${index + 1}`} color={VEH_COLORS[index]} z={spec.v.height + 0.6} />}
     </group>
     </>
   );
@@ -870,37 +871,3 @@ function Beams({ spec }: { spec: CarSpec }) {
   }, [x]);
   return <spotLight ref={light} position={[x + 0.25, 0, 0.72]} angle={0.5} penumbra={0.75} intensity={150} distance={55} decay={1.7} color="#fff1da" />;
 }
-
-/** Floating "P1"/"P2" tag (canvas sprite, constant screen size, always on top). */
-function CarTag({ index, z }: { index: number; z: number }) {
-  const tex = useMemo(() => {
-    const cv = document.createElement('canvas');
-    cv.width = 128;
-    cv.height = 56;
-    const g = cv.getContext('2d')!;
-    g.fillStyle = 'rgba(20,22,26,0.82)';
-    g.strokeStyle = VEH_COLORS[index];
-    g.lineWidth = 4;
-    g.beginPath();
-    g.roundRect(4, 4, 120, 48, 24);
-    g.fill();
-    g.stroke();
-    g.fillStyle = VEH_COLORS[index];
-    g.beginPath();
-    g.arc(34, 28, 8, 0, Math.PI * 2);
-    g.fill();
-    g.fillStyle = '#f1f3f5';
-    g.font = '600 28px system-ui, sans-serif';
-    g.textBaseline = 'middle';
-    g.fillText(`P${index + 1}`, 52, 29);
-    const t = new THREE.CanvasTexture(cv);
-    t.colorSpace = THREE.SRGBColorSpace;
-    return t;
-  }, [index]);
-  return (
-    <sprite layers={1} position={[0, 0, z]} scale={[0.06, 0.026, 1]} renderOrder={10}>
-      <spriteMaterial map={tex} sizeAttenuation={false} depthTest={false} transparent toneMapped={false} />
-    </sprite>
-  );
-}
-

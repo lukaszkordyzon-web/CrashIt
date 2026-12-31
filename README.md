@@ -84,6 +84,13 @@ dwóch brył sztywnych zderzenie jest liczone **w czasie** (krok 0,4 ms) od pier
 Bez solwera i bez miejsca zderzenia: każde auto jedzie po narysowanym torze z ustawioną prędkością, a kontakt wynika
 z ruchu. Tory poprawia się na mapie (przeciągnięcie punktu, plus na linii dodaje punkt, kliknięcie punktu pozwala go usunąć).
 
+**Piesi** (`apps/web/src/pedestrian.ts`): dorosły (1,75 m, 75 kg) albo dziecko (1,2 m, 23 kg) idzie narysowaną drogą albo stoi.
+Od chwili potrącenia ciało jest bezwładne (ragdoll): 19 punktów o masach segmentów wg de Levy, stawy z zakresami ruchu,
+kontakt z rzeczywistą bryłą auta, jezdnią i obiektami przy drodze. Długość odrzutu przy 30–60 km/h mieści się w rozrzucie
+zależności Happera i in. (SAE 2000-01-0846: v = 12,7·√d − 2,6 ± 9 km/h); powyżej ok. 80 km/h przy niskim aucie wychodzi za krótka.
+Uproszczenia: pieszy nie zwalnia auta i nie robi w nim wgnieceń, koła nie najeżdżają na leżącego, nie ma napięcia mięśni,
+nie ocenia się obrażeń. Solwer („Jak szybko jechały?”) pieszych nie uwzględnia.
+
 ### Fizyka ruchu po zderzeniu
 
 - opony: liniowa sztywność znoszenia + koło Kamma, tryby toczenia / hamowania (ABS) / blokady;

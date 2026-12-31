@@ -529,6 +529,8 @@ ul.parts li b { font-weight: 600; }
 .speed-row .num { display: flex; align-items: center; gap: 6px; white-space: nowrap; flex: none; }
 .speed-row .num input { width: 72px; }
 .free-car .picked { gap: 10px; }
+.add-ped { display: flex; align-items: center; justify-content: center; gap: 8px; border-style: dashed; padding: 11px; }
+.sw.round { border-radius: 50%; }
 .speed-row.path > button { padding: 7px 11px; }
 .free-lag { background: var(--surface-2); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
 .lag-head { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }

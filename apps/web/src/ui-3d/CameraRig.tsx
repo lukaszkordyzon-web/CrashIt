@@ -2,6 +2,7 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { cogToRear } from '@crashit/physics-core';
 import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
+import { placeOf } from '../pedestrian';
 import { posesAt } from '../playback';
 import { getActive, useApp } from '../store';
 import { useUi } from '../store-extra';
@@ -50,12 +51,12 @@ export function CameraRig({ home, distance }: { home: THREE.Vector3; distance: n
     const orbit = controls as unknown as { target: THREE.Vector3; update(): void } | null;
     if (focus === null || !act || !orbit) return;
     if (mode !== 'orbit' && mode !== 'top') return;
-    const p = focus === 'impact' ? act.outcome.contactPoint : posesAt(act.scenario, act.outcome, useApp.getState().time)[focus];
+    const p = focus === 'impact' ? act.outcome.contactPoint : placeOf(act.scenario, act.outcome, useApp.getState().time, focus);
     const to = new THREE.Vector3(p.x, p.y, 0.6);
-    const far = focus === 'impact' ? 16 : useUi.getState().forces ? 11 : 8.5;
+    const far = focus === 'impact' ? 16 : focus > 1 ? 7 : useUi.getState().forces ? 11 : 8.5;
     const dir = cam.position.clone().sub(orbit.target).normalize();
     if (mode === 'orbit') dir.set(dir.x, dir.y, Math.max(0.28, Math.min(0.5, dir.z))).normalize();
-    if (focus !== 'impact' && mode === 'orbit' && act.outcome.status !== 'NO_CONTACT') {
+    if ((focus === 0 || focus === 1) && mode === 'orbit' && act.outcome.status !== 'NO_CONTACT') {
       // from the side that was hit
       const poi = posesAt(act.scenario, act.outcome, 0)[focus];
       const c = act.outcome.contactPoint;
@@ -71,8 +72,8 @@ export function CameraRig({ home, distance }: { home: THREE.Vector3; distance: n
     if (mode === 'orbit' || mode === 'top') {
       const act = getActive();
       const orbit = controls as unknown as { target: THREE.Vector3; update(): void } | null;
-      if (!act || !orbit || (focus !== 0 && focus !== 1)) return;
-      const p = posesAt(act.scenario, act.outcome, useApp.getState().time)[focus];
+      if (!act || !orbit || typeof focus !== 'number') return;
+      const p = placeOf(act.scenario, act.outcome, useApp.getState().time, focus);
       const [dx, dy] = [p.x - orbit.target.x, p.y - orbit.target.y];
       if (dx * dx + dy * dy < 1e-8) return;
       orbit.target.x += dx;

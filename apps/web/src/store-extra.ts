@@ -57,7 +57,7 @@ export const useUi = create<{
   /** Placing a roadside object: point objects take one click, line objects (barriers, ditches) chain clicks. */
   objDraw: { kind: ObstacleKind; a: { x: number; y: number } | null; width?: number; depth?: number } | null;
   setObjDraw: (d: { kind: ObstacleKind; a: { x: number; y: number } | null; width?: number; depth?: number } | null) => void;
-  /** Drawing the path of travel of vehicle i on the map (null = off). */
+  /** Drawing the path of vehicle i (2 and on: of a person on foot) on the map (null = off). */
   pathDraw: number | null;
   setPathDraw: (i: number | null) => void;
   /** Placing a road template / drawing a road (clicked points so far). */
@@ -86,8 +86,8 @@ export const useUi = create<{
   setOverlay: (o: OverlayKind | null) => void;
   /** Way of working: reconstruction by the solver or a free run of the vehicles (no solver, no impact point). */
   simMode: 'solve' | 'free';
-  /** What the map and the 3D view keep in the middle: a car, the place of the impact, or nothing in particular. */
-  focus: 0 | 1 | 'impact' | null;
+  /** What the map and the 3D view keep in the middle: a car (0, 1), a person on foot (2 and on), the place of the impact, or nothing in particular. */
+  focus: number | 'impact' | null;
   /** Panel with the forces on the parts of a car. */
   forces: boolean;
   /** That panel and the view of the structure show the stress in the body instead of the forces. */

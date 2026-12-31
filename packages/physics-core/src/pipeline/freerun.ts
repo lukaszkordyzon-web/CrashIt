@@ -85,11 +85,16 @@ export function freeRun(sc: Scenario, plans: [DrivePlan | null, DrivePlan | null
   const esp: [boolean, boolean] = [!!plans[0]?.esp, !!plans[1]?.esp];
   let minGap = Infinity;
   let met = false;
+  /** Last moment at which a car was still moving. */
+  let stood = 0;
   const stopWhen = (_t: number, st: [DriveState, DriveState]) => {
     const dc = Math.hypot(st[0].x - st[1].x, st[0].y - st[1].y);
     const reach = (sc.vehicles[0].length + sc.vehicles[1].length) / 2 + 0.5;
+    // braked to a halt before the end of the line: a second later nothing more happens
+    if (st.some((q) => Math.hypot(q.u, q.v) > 0.1)) stood = _t;
+    const braked = (i: number) => _t > stood + 1 && plans[i]?.brakeAt != null && drivers[i]!.log.s >= plans[i]!.brakeAt!;
     // both past the end of their lines and standing: nothing more happens
-    if (_t > 1 && st.every((q, i) => Math.hypot(q.u, q.v) < 0.4 && (!drivers[i] || plans[i]!.speed < 0.3 || drivers[i]!.log.s >= drivers[i]!.curve.length - 0.6 || drivers[i]!.log.halted))) {
+    if (_t > 1 && st.every((q, i) => Math.hypot(q.u, q.v) < 0.4 && (!drivers[i] || plans[i]!.speed < 0.3 || drivers[i]!.log.s >= drivers[i]!.curve.length - 0.6 || drivers[i]!.log.halted || braked(i)))) {
       minGap = Math.min(minGap, Math.max(0, dc - reach));
       return true;
     }

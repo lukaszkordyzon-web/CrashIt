@@ -53,6 +53,7 @@ export function shiftCase(c: SimpleCase, d: Vec2, only: (p: Vec2) => boolean = (
     const p = carPoint(v);
     if (p && only(p)) shiftVehicle(v, sh);
   });
+  c.pedestrians?.forEach((p) => p.path[0] && only(p.path[0]) && (p.path = p.path.map(sh)));
   if (c.impact && only(c.impact)) c.impact = sh(c.impact);
   c.curbs = c.curbs?.map((k) => (only(k.a) ? { ...k, a: sh(k.a), b: sh(k.b) } : k));
   c.obstacles = c.obstacles?.map((o) => (only(o.a) ? { ...o, a: sh(o.a), ...(o.b ? { b: sh(o.b) } : {}) } : o));
@@ -123,6 +124,7 @@ export function dropFar(c: SimpleCase) {
     if (v.rollStart && away(v.rollStart)) delete v.rollStart;
     if (v.skids) v.skids = v.skids.filter((k) => !k.pts.some(away));
   });
+  if (c.pedestrians) c.pedestrians = c.pedestrians.filter((p) => !p.path.some(away));
   if (c.roads) c.roads = c.roads.filter((r) => !r.ctrl.every(away));
   if (c.curbs) c.curbs = c.curbs.filter((k) => !away(k.a));
   if (c.obstacles) {
@@ -140,6 +142,7 @@ export function contents(c: SimpleCase): string {
   const n = (k: number | undefined, name: string) => k && `${name}: ${k}`;
   return [
     n(cars, 'auta'),
+    n(c.pedestrians?.length, 'piesi'),
     c.impact && 'miejsce zderzenia',
     n(c.roads?.length, 'drogi'),
     n(c.curbs?.length, 'krawężniki'),
@@ -153,9 +156,10 @@ export function contents(c: SimpleCase): string {
 
 /** Brings the drawn paths to `to` in the same arrangement. */
 export function pathsTo(c: SimpleCase, to: Vec2) {
-  const pts = c.vehicles.flatMap((v) => v.path ?? []);
+  const pts = [...c.vehicles, ...(c.pedestrians ?? [])].flatMap((v) => v.path ?? []);
   if (!pts.length) return;
   const mid = (k: 'x' | 'y') => (Math.min(...pts.map((p) => p[k])) + Math.max(...pts.map((p) => p[k]))) / 2;
   const d = { x: Math.round(to.x - mid('x')), y: Math.round(to.y - mid('y')) };
   c.vehicles.forEach((v) => (v.path = v.path?.map((p) => ({ x: p.x + d.x, y: p.y + d.y }))));
+  c.pedestrians?.forEach((v) => (v.path = v.path.map((p) => ({ x: p.x + d.x, y: p.y + d.y }))));
 }

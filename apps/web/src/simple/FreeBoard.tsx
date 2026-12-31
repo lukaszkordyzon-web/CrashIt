@@ -1,12 +1,14 @@
 import { bendSpeeds, pathCurve } from '@crashit/physics-core';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { VEH_COLORS } from '../colors';
+import { PED_COLOR, VEH_COLORS } from '../colors';
 import { Icon } from '../components/icons';
 import { Chips, Fold } from '../components/ui';
+import { newPed, PED_KINDS, pedsOf, type PedSpec } from '../pedestrian';
+import { replayStart } from '../playback';
 import { useApp, useStill } from '../store';
 import { useUi } from '../store-extra';
 import { caseVehicleParams, SURFACES } from './case';
-import { driveOf, espCompare, freeMissing, freeSummary, lagOf, laterText, meetingLag, pathCheck, setLag, skidWord, type VehicleDrive } from './freerun';
+import { driveOf, espCompare, freeMissing, freeSummary, lagOf, laterText, meetingDelay, meetingLag, pathCheck, pedText, setLag, skidWord, type VehicleDrive } from './freerun';
 import { refreshFreeRun, startFreeRun } from './mode';
 import { pathsTo } from './place';
 import { Conditions, Num } from './Questions';
@@ -19,7 +21,7 @@ import { VehiclePicker } from './VehiclePicker';
  * every change by itself.
  */
 export function FreeBoard() {
-  const { caseData, freeRun, playing } = useStill();
+  const { caseData, freeRun, playing, updateCase } = useStill();
   const { pathDraw } = useUi();
   const ask = useAsk();
   const missing = freeMissing(caseData);
@@ -33,6 +35,12 @@ export function FreeBoard() {
     }, 80);
     return () => clearTimeout(id);
   }, [caseData, freeRun, pathDraw, missing.length]);
+
+  // a person whose path was not drawn after all is not there
+  const blank = pathDraw === null && caseData.pedestrians?.some((p) => !p.path.length);
+  useEffect(() => {
+    if (blank) updateCase((c) => void (c.pedestrians = c.pedestrians!.filter((p) => p.path.length)));
+  }, [blank, updateCase]);
 
   const letGo = () => {
     if (ask !== 'result') go('result');
@@ -48,6 +56,9 @@ export function FreeBoard() {
     if (n) lost.push(`P${i + 1}: ${n > 1 ? `przebite opony (${n})` : 'przebita opona'} na krawężniku.`);
   }
   const later = freeRun ? laterText(freeRun.result.outcome, freeRun.scenario) : [];
+  const peds = freeRun ? pedsOf(freeRun.outcome) : [];
+  const people = freeRun ? pedText(peds, replayStart(freeRun.scenario, freeRun.outcome)) : [];
+  const struck = peds.some((p) => p.hit);
   const lines = freeRun ? freeSummary(freeRun.result, freeRun.scenario).filter((l) => !later.includes(l)) : [];
   return (
     <>
@@ -55,6 +66,14 @@ export function FreeBoard() {
         <CarCard i={0} />
         <CarCard i={1} />
         <WhoFirst />
+        {(caseData.pedestrians ?? []).map((p, k) => (
+          <PedCard key={k} p={p} k={k} />
+        ))}
+        {(caseData.pedestrians?.length ?? 0) < 4 && (
+          <button className="add-ped" disabled={pathDraw !== null} onClick={() => addPed()} data-testid="ped-add">
+            <Icon name="person" /> Dodaj pieszego
+          </button>
+        )}
         <Section ask="weather" title="Jezdnia i pogoda" note={SURFACES[caseData.surface].label}>
           <Conditions />
         </Section>
@@ -67,8 +86,8 @@ export function FreeBoard() {
         )}
       </div>
       <div className="free-foot">
-        <div className={`free-result ${freeRun?.result.contact ? 'hit' : ''}`} aria-live="polite" data-testid={freeRun ? 'free-summary' : undefined}>
-          {missing.length ? `Jeszcze: ${missing.map((m) => m.text).join(', ')}.` : pathDraw !== null ? 'Rysujesz tor. Wynik pojawi się, gdy skończysz.' : lines[0] ? [lines[0], ...later, ...lost].join(' ') : 'Liczę…'}
+        <div className={`free-result ${freeRun?.result.contact || struck ? 'hit' : ''}`} aria-live="polite" data-testid={freeRun ? 'free-summary' : undefined}>
+          {missing.length ? `Jeszcze: ${missing.map((m) => m.text).join(', ')}.` : pathDraw !== null ? 'Rysujesz tor. Wynik pojawi się, gdy skończysz.' : lines[0] ? [...(freeRun?.result.contact ? [lines[0], ...later, ...people] : [...people, lines[0], ...later]), ...lost].join(' ') : 'Liczę…'}
         </div>
         <button className="primary big-btn" disabled={!!missing.length || pathDraw !== null} onClick={letGo} data-testid="free-run">
           {playing ? 'Zatrzymaj' : 'Puść auta'}
@@ -76,6 +95,87 @@ export function FreeBoard() {
         </button>
       </div>
     </>
+  );
+}
+
+/** Another person on foot; the way is drawn on the map at once. */
+function addPed() {
+  const app = useApp.getState();
+  const n = app.caseData.pedestrians?.length ?? 0;
+  app.updateCase((c) => void (c.pedestrians = [...(c.pedestrians ?? []), newPed()]));
+  app.setView('2d');
+  useUi.getState().setPathDraw(n + 2);
+  document.querySelector('.center')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+}
+
+function PedCard({ p, k }: { p: PedSpec; k: number }) {
+  const { caseData, updateCase, freeRun } = useStill();
+  const { pathDraw, setPathDraw } = useUi();
+  /** The case for which no car was found to meet the person. */
+  const [never, setNever] = useState<unknown>(null);
+  const set = (x: Partial<PedSpec>) => updateCase((c) => void Object.assign(c.pedestrians![k], x));
+  const drawing = pathDraw === k + 2;
+  const L = polyLen(p.path);
+  const walks = p.path.length > 1 && p.speed > 0;
+  const hit = !!freeRun && !!pedsOf(freeRun.outcome)[k]?.hit;
+  return (
+    <section className="free-car" style={{ borderColor: PED_COLOR }} data-testid={`ped${k}`}>
+      <div className="lag-head">
+        <b>Pieszy {k + 1}</b>
+        <button className="link" onClick={() => (setPathDraw(null), updateCase((c) => void c.pedestrians!.splice(k, 1)))} data-testid={`ped-del${k}`}>
+          Usuń
+        </button>
+      </div>
+      <div className="speed-row">
+        <span className="brief-label">Kto</span>
+        <Chips<PedSpec['kind']> testId={`ped-kind${k}`} value={p.kind} onChange={(kind) => set({ kind })} options={(Object.keys(PED_KINDS) as Array<PedSpec['kind']>).map((q) => [q, PED_KINDS[q].label, `${PED_KINDS[q].height.toLocaleString('pl-PL')} m, ${PED_KINDS[q].mass} kg`])} />
+      </div>
+      <div className="speed-row path">
+        <span className="brief-label">Droga</span>
+        <span className="grow">{drawing ? '' : p.path.length > 1 ? `${L.toFixed(0)} m` : 'stoi w miejscu'}</span>
+        {drawing ? (
+          <>
+            <button disabled={!p.path.length} onClick={() => updateCase((c) => void c.pedestrians![k].path.pop())} data-testid="path-undo">
+              Cofnij punkt
+            </button>
+            <button className="primary" onClick={() => setPathDraw(null)} data-testid="path-done">
+              Gotowe
+            </button>
+          </>
+        ) : (
+          <button onClick={() => (set({ path: [] }), setPathDraw(k + 2))} data-testid={`path-start${k + 2}`}>
+            Rysuj od nowa
+          </button>
+        )}
+      </div>
+      {p.path.length > 1 && (
+        <div className="speed-row">
+          <span className="brief-label">{p.speed > 8 ? 'Biegnie' : 'Idzie'}</span>
+          <input type="range" min={0} max={20} step={1} value={p.speed} onChange={(e) => set({ speed: Number(e.target.value) })} aria-label={`prędkość pieszego ${k + 1}`} style={{ accentColor: PED_COLOR }} />
+          <Num value={p.speed} step={1} min={0} max={30} unit="km/h" testId={`ped-speed${k}`} onChange={(speed) => set({ speed })} />
+        </div>
+      )}
+      {walks && (
+        <div className="speed-row">
+          <span className="brief-label">{p.delay < 0 ? 'Idzie już od' : 'Rusza po'}</span>
+          <input type="range" min={Math.min(-10, Math.floor(p.delay))} max={Math.max(10, Math.ceil(p.delay))} step={0.1} value={p.delay} onChange={(e) => set({ delay: Number(e.target.value) })} aria-label={`pieszy ${k + 1} rusza po sekundach`} style={{ accentColor: PED_COLOR }} />
+          <Num value={Math.abs(p.delay)} step={0.1} min={0} max={120} unit="s" testId={`ped-delay${k}`} onChange={(x) => set({ delay: p.delay < 0 ? -x : x })} />
+        </div>
+      )}
+      {walks && !drawing && freeRun && (
+        <button
+          disabled={hit || never === caseData}
+          onClick={() => {
+            const d = meetingDelay(caseData, k);
+            if (d === null) setNever(caseData);
+            else set({ delay: d });
+          }}
+          data-testid={`ped-meet${k}`}
+        >
+          {hit ? 'Przy tym czasie auto go potrąca' : never === caseData ? 'Na tej drodze i przy tej prędkości żadne auto go nie potrąci' : 'Dobierz czas tak, żeby auto go potrąciło'}
+        </button>
+      )}
+    </section>
   );
 }
 
@@ -244,6 +344,19 @@ function CarCard({ i }: { i: 0 | 1 }) {
           />
         </div>
       )}
+      {!!freeRun && pedsOf(freeRun.outcome).some((p) => p.hit?.car === i) && d.speed > 0 && (
+        <div className="free-field" data-testid={`on-ped${i}`}>
+          <span>Po potrąceniu pieszego kierowca</span>
+          <Chips<'brake' | 'none'>
+            value={d.onPed ?? 'brake'}
+            onChange={(m) => setDrive({ onPed: m })}
+            options={[
+              ['brake', 'hamuje'],
+              ['none', 'jedzie dalej'],
+            ]}
+          />
+        </div>
+      )}
       {!!freeRun?.result.logs[i]?.skids.length && (
         <div className="free-field" data-testid={`skid-do${i}`}>
           <span>W poślizgu</span>
@@ -288,7 +401,7 @@ function EspCompare({ i }: { i: 0 | 1 }) {
 export function CarsHere() {
   const { caseData, updateCase } = useStill();
   const { simMode, mapView: b, mapCenter } = useUi();
-  const pts = caseData.vehicles.flatMap((v) => v.path ?? []);
+  const pts = [...caseData.vehicles, ...(caseData.pedestrians ?? [])].flatMap((v) => v.path ?? []);
   if (simMode !== 'free' || !pts.length || pts.some((p) => p.x > b.x0 && p.x < b.x1 && p.y > b.y0 && p.y < b.y1)) return null;
   return (
     <button className="primary cars-here" onClick={() => updateCase((c) => pathsTo(c, mapCenter))} data-testid="cars-here">

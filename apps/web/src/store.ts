@@ -3,6 +3,8 @@ import { type ParamValues, presetSideImpact, type Scenario, simulate, type SimOu
 import { create } from 'zustand';
 import { useShallow } from 'zustand/react/shallow';
 import { buildScenario, emptyCase, type SimpleCase, type StepId } from './simple/case';
+import { pedsOf } from './pedestrian';
+import { carsEnd } from './replay';
 import type { FreeRunView } from './simple/freerun';
 import { makeRoad } from './simple/roads';
 
@@ -261,15 +263,8 @@ export function getActive(): { scenario: Scenario; outcome: SimOutcome } | null 
 /** Whether the (simple-mode) case has a computed solution to replay. */
 export const hasSolution = (s: Omit<AppState, 'time'>) => (s.mode === 'expert' ? true : !!s.freeRun || (!!s.caseValues && !!s.built));
 
-/** The picture goes on for a moment after the cars have stopped: the bodies settle on their springs. */
-export const SETTLE_T = 1.2;
-/** A hard impact is shown at least this long: parts thrown off are still tumbling when the cars already stand. */
-const PARTS_T = 3.6;
-/** End of the replay [s after the impact]. */
-export const replayEnd = (o: SimOutcome) => {
-  const tr = o.post?.trajectory;
-  return tr && tr.length ? Math.max(tr[tr.length - 1].t + SETTLE_T, o.energy[0] + o.energy[1] > 60e3 ? PARTS_T : 0) : 0;
-};
+/** End of the replay [s after the impact]: the cars and the people on foot have come to rest. */
+export const replayEnd = (o: SimOutcome) => Math.max(carsEnd(o), ...pedsOf(o).map((p) => p.end));
 
 /** The whole state except the replay time: a component using it is not redrawn in every frame of the replay. */
 export const useStill = (): Omit<AppState, 'time'> =>

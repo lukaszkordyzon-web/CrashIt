@@ -554,6 +554,19 @@ try {
   check((await paths())[0].length === was[0].length, 'picked point removed');
   await page.waitForSelector('[data-testid=free-summary]', { timeout: 30000 });
   check(true, 'free run: the result follows a changed path by itself');
+  // a person on foot: the way clicked across the path of P1, the time of setting out found, thrown by the car
+  const way = (await page.locator('[data-testid=path-pt0-0] circle').first().boundingBox())!;
+  const nextPt = (await page.locator('[data-testid=path-pt0-1] circle').first().boundingBox())!;
+  const cross = { x: (way.x + nextPt.x + way.width) / 2, y: (way.y + nextPt.y + way.height) / 2 };
+  await page.click('[data-testid=ped-add]');
+  await page.mouse.click(cross.x, cross.y + 70);
+  await page.mouse.click(cross.x, cross.y - 50);
+  await page.click('[data-testid=path-done]');
+  await page.click('[data-testid=ped-meet0]');
+  await page.waitForFunction(() => /Pieszy 1: potrącony/.test(document.querySelector('[data-testid=free-summary]')?.textContent ?? ''), null, { timeout: 30000 });
+  check((await page.locator('[data-testid=person0]').count()) === 1 && (await page.locator('[data-testid=focus-2]').count()) === 1, 'free run: a person on foot is hit, seen on the map and can be followed');
+  await page.click('[data-testid=ped-del0]');
+  await page.waitForFunction(() => !/Pieszy/.test(document.querySelector('[data-testid=free-summary]')?.textContent ?? 'Pieszy'), null, { timeout: 30000 });
   // the structure under a transparent skin
   await page.locator('button', { hasText: /^3D$/ }).click();
   await page.click('[data-testid=xray]');

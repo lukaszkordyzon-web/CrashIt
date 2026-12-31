@@ -24,6 +24,7 @@ const P: Record<string, string> = {
   photo: 'M4 7h3l2-3h6l2 3h3v12H4V7ZM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z',
   kerb: 'M3 16h8v-5h10M3 20h18',
   object: 'M12 21v-8M12 13a5 5 0 1 0 0-10 5 5 0 0 0 0 10ZM8 21h8',
+  person: 'M12 7a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5ZM8 13l2-4h4l2 4M10 9v6l-2 7M14 9v6l2 7M10 15h4',
   // crash
   path: 'M5 19h7a4 4 0 0 0 0-8h-1a4 4 0 0 1 0-8h8M16 0l3 3-3 3',
   skid: 'M7 3v5M7 11v5M7 19v2M16 3c0 7-2 10-2 18',

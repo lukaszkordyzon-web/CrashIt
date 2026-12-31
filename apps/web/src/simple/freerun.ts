@@ -17,6 +17,10 @@ import {
   type Scenario,
   type SimOutcome,
 } from '@crashit/physics-core';
+import { type PedRun, type PedSpec, runPed } from '../pedestrian';
+import { posesAt } from '../playback';
+import { carsEnd as replayEnd } from '../replay';
+import { polyLen } from './roads';
 import { caseCurbs, caseVehicleParams, type CaseVehicle, type Missing, type SimpleCase, SURFACES, wheelsFor } from './case';
 
 type P2 = { x: number; y: number };
@@ -39,6 +43,8 @@ export interface VehicleDrive {
   esp?: boolean;
   /** After the impact (default: no reaction). */
   after?: AfterImpact;
+  /** When the car hits a person on foot (default: brakes from that moment). */
+  onPed?: 'brake' | 'none';
 }
 
 export const defaultDrive = (i: number): VehicleDrive => ({ speed: i === 0 ? 50 : 40, brakeAt: null, brake: 'abs' });
@@ -109,6 +115,7 @@ export function meetingLag(c: SimpleCase): number | null {
   if (freeMissing(c).length) return null;
   const now = lagOf(c);
   const alone = structuredClone(c);
+  delete alone.pedestrians;
   setLag(alone, 0);
   const { sc, plans } = setUp(alone);
   const away: Pose = { x: 1e5, y: 1e5, psi: 0 };
@@ -187,15 +194,75 @@ export interface FreeRunView {
 export function runFree(c: SimpleCase): FreeRunView | null {
   if (freeMissing(c).length) return null;
   const { sc, plans, lead, parked } = setUp(c);
-  const result = freeRun(sc, plans, parked, { recordDt: 0.02 });
+  let result = freeRun(sc, plans, parked, { recordDt: 0.02 });
+  const people = c.pedestrians?.filter((p) => p.path.length) ?? [];
+  let peds = people.map((p) => runPed(sc, result.outcome, p, replayEnd(result.outcome)));
+  // a driver who hits somebody brakes: the run is made again with the brakes on from that place
+  for (let pass = 0; pass < 2; pass++) {
+    let more = false;
+    plans.forEach((plan, i) => {
+      const hit = peds.flatMap((p) => (p.hit?.car === i ? [p.hit.t] : [])).sort((a, b) => a - b)[0];
+      if (!plan || hit === undefined || hit >= 0 || driveOf(c.vehicles[i], i).onPed === 'none') return;
+      const at = posesAt(sc, result.outcome, hit)[i];
+      const way = pathCurve(plan.path);
+      let k = 0;
+      way.p.forEach((q, m) => Math.hypot(q.x - at.x, q.y - at.y) < Math.hypot(way.p[k].x - at.x, way.p[k].y - at.y) && (k = m));
+      if (plan.brakeAt !== null && plan.brakeAt !== undefined && plan.brakeAt <= way.s[k] + 0.5) return;
+      plan.brakeAt = way.s[k];
+      more = true;
+    });
+    if (!more) break;
+    result = freeRun(sc, plans, parked, { recordDt: 0.02 });
+    peds = people.map((p) => runPed(sc, result.outcome, p, replayEnd(result.outcome)));
+  }
   // distances are told from the start of the drawn path
   result.logs.forEach((l, i) => {
     if (!l) return;
     l.lostAt = Math.max(0, l.lostAt - lead[i]);
     l.maxOffAt = Math.max(0, l.maxOffAt - lead[i]);
   });
-  return { scenario: sc, outcome: result.outcome, result };
+  return { scenario: sc, outcome: peds.length ? Object.assign({ ...result.outcome }, { peds }) : result.outcome, result };
 }
+
+/** When pedestrian k has to set out to be hit; null: at this speed no car meets them on this path. */
+export function meetingDelay(c: SimpleCase, k: number): number | null {
+  const p = c.pedestrians?.[k];
+  if (!p?.path.length || freeMissing(c).length) return null;
+  const { sc, plans, parked } = setUp(c);
+  const o = freeRun(sc, plans, parked, { recordDt: 0.04 }).outcome;
+  const end = replayEnd(o);
+  const T = end - (o.pre?.[0]?.t ?? 0);
+  const hits = (delay: number) => !!runPed(sc, o, { ...p, delay }, end, true).hit;
+  const mids: number[] = [];
+  let from: number | null = null;
+  const step = 0.2;
+  // from having walked nearly the whole way already to setting out at the very end
+  const first = -Math.min(120, Math.floor(polyLen(p.path) / Math.max(0.1, p.speed / 3.6)));
+  for (let m = 0; first + m * step <= T + step; m++) {
+    const d = first + m * step;
+    const h = d <= T && hits(d);
+    if (h && from === null) from = d;
+    if (!h && from !== null) {
+      mids.push(Math.round(((from + d - step) / 2) * 10) / 10);
+      from = null;
+    }
+  }
+  const near = mids.sort((a, b) => Math.abs(a - p.delay) - Math.abs(b - p.delay));
+  return near.find(hits) ?? null;
+}
+
+const HEAD_ON = { bonnet: 'w maskę', screen: 'w przednią szybę', roof: 'w dach', side: 'w bok auta' } as const;
+/** What happened to the people on foot. */
+export function pedText(peds: PedRun[], T0: number): string[] {
+  const n = (x: number, d = 1) => x.toFixed(d).replace('.', ',');
+  return peds.map((p, k) => {
+    const who = `Pieszy ${k + 1}`;
+    const h = p.hit;
+    if (!h) return `${who}: nie potrącony.`;
+    return `${who}: potrącony przez P${h.car + 1} przy ${kmh(h.speed)} po ${n(h.t - T0)} s, leży ${n(h.thrown)} m od miejsca potrącenia.${h.head ? ` Głową uderzył ${HEAD_ON[h.head]}.` : ''}`;
+  });
+}
+export type { PedSpec };
 
 function setUp(c: SimpleCase) {
   const vehicles = c.vehicles.map((v) => caseVehicleParams(v)!) as Scenario['vehicles'];

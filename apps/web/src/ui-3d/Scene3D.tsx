@@ -21,6 +21,8 @@ import { Debris } from './Debris';
 import { type CrushField, crushFieldFor, fieldFromDamage, fieldFromProfile } from './deformation';
 import { Grade } from './Grade';
 import { groundMaterial, tyreMarkTexture } from './ground';
+import { pedsOf } from '../pedestrian';
+import { Person3D } from './Person3D';
 import { Rain } from './Rain';
 import { RoadObjects3D } from './RoadObjects3D';
 import { Roads3D } from './Roads3D';
@@ -336,7 +338,8 @@ export function Scene3D() {
   const ys = pts.map((p) => p.y);
   const span = Math.max(10, Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
   // look at the impact (where the action is), framed to include the rest positions
-  const focus = replay && active ? active.outcome.contactPoint : (free ? null : c.impact) ?? { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
+  const struck = replay && active && active.outcome.status === 'NO_CONTACT' ? pedsOf(active.outcome).find((p) => p.hit)?.hit?.at : undefined;
+  const focus = struck ?? (replay && active) ? (struck ?? active!.outcome.contactPoint) : (free ? null : c.impact) ?? { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
   const mid = { x: (Math.min(...xs) + Math.max(...xs)) / 2, y: (Math.min(...ys) + Math.max(...ys)) / 2 };
   const center = new THREE.Vector3(0.65 * focus.x + 0.35 * mid.x, 0.65 * focus.y + 0.35 * mid.y, 0.55);
   const d = Math.min(30, Math.max(10.5, span * 0.95));
@@ -406,13 +409,14 @@ export function Scene3D() {
         {!studio && (basemap !== 'schema' ? curbs : drawnKerbs).length > 0 && <KerbStones curbs={basemap !== 'schema' ? curbs : drawnKerbs} />}
         {replay && active && <Marks sc={active.scenario} out={active.outcome} />}
         {replay && active && active.scenario.evidence.rest.map((r, i) => r && <Ghost key={i} pose={r} v={active.scenario.vehicles[i]} />)}
-        {replay && active && (
+        {replay && active && active.outcome.status !== 'NO_CONTACT' && (
           <mesh position={[active.outcome.contactPoint.x, active.outcome.contactPoint.y, 0.02]}>
             <ringGeometry args={[0.17, 0.21, 48]} />
             <meshBasicMaterial color="#ffd54a" transparent opacity={0.85} depthWrite={false} />
           </mesh>
         )}
         {specs.map((s, i) => s && <Car3D key={`${i}-${replay}`} spec={s} index={i} tStart={tStart} lights={night || dusk || wx?.sky === 'fog' || wet} hideTag={camMode === `driver${i}`} />)}
+        {replay && active && pedsOf(active.outcome).map((p, i) => <Person3D key={`ped${i}`} run={p} index={i} />)}
         {replay && active && active.outcome.status !== 'NO_CONTACT' && <Debris sc={active.scenario} out={active.outcome} />}
         {replay && active && <Sparks sc={active.scenario} out={active.outcome} />}
         {!studio && (wx?.sky === 'rain' || wx?.sky === 'heavyRain' || wx?.sky === 'snow') && <Rain kind={wx.sky} center={center} />}

@@ -1,3 +1,4 @@
+import type { PedSpec } from '../pedestrian';
 import type { Surround } from './surround';
 import { laneBack } from './lane';
 import {
@@ -229,7 +230,7 @@ export interface CaseVehicle {
   /** Free run (no solver): speed at the start of the path and braking along it. */
   /** Solving along the paths: how well the path is known (default: this lane). */
   pathWidth?: PathWidth;
-  drive?: { speed: number; brakeAt: number | null; brake: 'abs' | 'locked'; delay?: number; ease?: boolean; inSkid?: 'lift' | 'brake' | 'gas'; esp?: boolean; after?: 'none' | 'brake' | 'recover' };
+  drive?: { speed: number; brakeAt: number | null; brake: 'abs' | 'locked'; delay?: number; ease?: boolean; inSkid?: 'lift' | 'brake' | 'gas'; esp?: boolean; after?: 'none' | 'brake' | 'recover'; onPed?: 'brake' | 'none' };
   /** How the wreck lies at rest (default on its wheels). */
   restAttitude?: RestAttitude;
   /** Where the roll-over most likely began (marks on the road, scraped kerb). */
@@ -279,6 +280,8 @@ export interface SimpleCase {
   solve?: Partial<Record<SolveKey, SolveItem>>;
   /** Solve by letting the cars drive along their drawn paths; the impact point is then a result, not an input. */
   rails?: boolean;
+  /** People on foot (free run). */
+  pedestrians?: PedSpec[];
 }
 
 export type SolveKey = 'v1' | 'v2' | 'psi1' | 'psi2' | 'impact' | 'mu' | 'contact';

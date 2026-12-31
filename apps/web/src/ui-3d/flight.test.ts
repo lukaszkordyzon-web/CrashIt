@@ -5,7 +5,8 @@ import { posesAt } from '../playback';
 import { replayEnd } from '../store';
 import { demoCase } from '../simple/demo';
 import { runFree } from '../simple/freerun';
-import { exitOf, flight } from './flight';
+import { flight } from './flight';
+import { exitOf } from './outline';
 
 /** Corners of a slightly curved panel about its middle. */
 const panel = ([a, b, c]: number[], flat: number) => {
