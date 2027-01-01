@@ -1,9 +1,13 @@
+import { cogHeightOf, cogToRear } from '@crashit/physics-core';
+import { Euler, Matrix4, Vector3 } from 'three';
 import { describe, expect, it } from 'vitest';
-import { B, gait, N, newPed, type PedSpec, pedsOf } from './pedestrian';
+import { B, gait, N, newPed, type PedSpec, pedsOf, stride } from './pedestrian';
+import { posesAt, suspensionTrack } from './playback';
 import { emptyCase } from './simple/case';
 import { freeSummary, meetingDelay, pedText, removeCar, runFree } from './simple/freerun';
 import { replayEnd } from './store';
-import { LOOKS, PersonMesh } from './ui-3d/personMesh';
+import { designOf } from './ui-3d/carDesign';
+import { figureOf, PersonMesh } from './ui-3d/personMesh';
 
 /** One car along x at `v` km/h that starts to brake 2 m before the person at the origin; the other stands far off. */
 const street = (v: number, ped: Partial<PedSpec> = {}, model = 'skoda-octavia-3', brakeAt: number | null = 38) => {
@@ -63,6 +67,52 @@ describe('a person hit by a car', () => {
   });
 });
 
+/** Deepest corner of the figure inside the body of the first car [m], from the hit on. */
+function inCar(r: ReturnType<typeof go>['r'], p: ReturnType<typeof go>['p']): number {
+  const v = r.scenario.vehicles[0];
+  const [d, back, hc] = [designOf(v), cogToRear(v), cogHeightOf(v)];
+  const springs = suspensionTrack(r.scenario, r.outcome, 0, r.outcome.pre![0].t);
+  const m = new PersonMesh(p.height, figureOf(p.spec.kind, 0), true);
+  const c = new Vector3();
+  let worst = 0;
+  for (let t = p.hit!.t - 0.1; t < p.hit!.t + 3; t += 1 / 30) {
+    m.update(pts(p, t));
+    const P = m.corners();
+    const a = posesAt(r.scenario, r.outcome, t)[0];
+    const s = springs(t);
+    const inv = new Matrix4().makeRotationZ(a.psi).setPosition(a.x, a.y, 0).multiply(new Matrix4().makeRotationFromEuler(new Euler(s.roll, s.pitch, 0, 'YXZ')).setPosition(0, 0, hc + s.z)).invert();
+    for (let i = 0; i < P.length; i += 12) {
+      c.fromArray(P, i).applyMatrix4(inv);
+      if (Math.abs(c.x) < 3.2 && Math.abs(c.y) < 1.1) worst = Math.max(worst, -d.f(c.x + back, c.y, c.z + hc));
+    }
+  }
+  return worst;
+}
+
+describe('the car and the person', () => {
+  it.each([
+    [50, 'skoda-octavia-3', 'adult', 0],
+    [30, 'skoda-octavia-3', 'adult', 0.5],
+    [90, 'bmw-x5-g05', 'adult', 0.3],
+    [40, 'hyundai-tucson-4', 'child', 0],
+    [15, 'hyundai-tucson-4', 'child', 0],
+  ] as const)('the person does not go through the bodywork: %i km/h, %s, %s', (v, model, kind, y) => {
+    const { r, p } = go(street(v, { kind, path: [{ x: 0, y }] }, model));
+    expect(inCar(r, p)).toBeLessThan(0.08);
+  });
+  it('leaves dents, deeper at a higher speed, and cracks the windscreen with the head', () => {
+    const sum = (v: number) => go(street(v)).p.hit!.dents;
+    const [slow, fast] = [sum(25), sum(70)];
+    const deep = (d: typeof slow) => Math.max(...d.map((q) => q.depth));
+    expect(slow.length).toBeGreaterThan(0);
+    expect(deep(fast)).toBeGreaterThan(deep(slow));
+    expect(deep(fast)).toBeLessThanOrEqual(0.1);
+    expect(fast.some((q) => q.part === 'maska' || q.part === 'krawędź maski')).toBe(true);
+    const all = [60, 80, 100].flatMap((v) => go(street(v, {}, 'toyota-yaris-4')).p.hit!.dents);
+    expect(all.some((q) => q.web > 0.5 && q.part === 'szyba czołowa')).toBe(true);
+  });
+});
+
 describe('a scene with one car', () => {
   it('runs without the other car and throws the person just as far', () => {
     const c = street(50);
@@ -102,7 +152,7 @@ describe('a person on foot', () => {
     expect(pedText([p], t0)[0]).toMatch(/nie potrącony/);
   });
   it('a time of setting out is found at which the car hits them', () => {
-    const c = street(50, { path: [{ x: 0, y: -8 }, { x: 0, y: 8 }], speed: 12 }, 'skoda-octavia-3', null);
+    const c = street(50, { path: [{ x: 0, y: -8 }, { x: 0, y: 8 }], speed: 18 }, 'skoda-octavia-3', null);
     expect(go(c).p.hit).toBeNull();
     const d = meetingDelay(c, 0);
     expect(d).not.toBeNull();
@@ -116,38 +166,61 @@ describe('a person on foot', () => {
     c.pedestrians![0].delay = d;
     expect(go(c).p.hit?.car).toBe(0);
   });
-  it('feet on the ground stay in place while walking', () => {
+  it('feet on the ground do not slip, the knees and hips bend as they do in people', () => {
     const H = 1.75;
     const a = new Float64Array(3 * N);
     const b = new Float64Array(3 * N);
-    for (const v of [1.4, 3.3])
-      for (let s = 0; s < 3; s += 0.07) {
-        gait(a, H, s, v);
-        gait(b, H, s + 0.02, v);
-        const planted = [B.anL, B.anR].filter((k) => a[3 * k + 2] < 0.05 * H && b[3 * k + 2] < 0.05 * H);
-        for (const k of planted) expect(Math.abs(b[3 * k] + 0.02 - a[3 * k])).toBeLessThan(0.012);
+    for (const v of [1.4, 3.3]) {
+      const D = stride(H, v);
+      let [most, least] = [0, 180];
+      for (let f = 0; f < 1; f += 0.02) {
+        gait(a, H, f, v);
+        gait(b, H, f + 0.002, v);
+        // left foot flat on the ground
+        if (v < 2 ? f > 0.1 && f < 0.3 : f > 0.08 && f < 0.12) expect(Math.abs(b[3 * B.anL] + 0.002 * D - a[3 * B.anL])).toBeLessThan(0.001);
+        // rolling off: the toes stay where they are
+        if (v < 2 && f > 0.4 && f < 0.58) expect(Math.abs(b[3 * B.toL] + 0.002 * D - a[3 * B.toL])).toBeLessThan(0.002);
         expect(Math.min(a[3 * B.toL + 2], a[3 * B.anL + 2])).toBeGreaterThan(0);
+        const u = [0, 1, 2].map((i) => a[3 * B.knL + i] - a[3 * B.hipL + i]);
+        const w = [0, 1, 2].map((i) => a[3 * B.anL + i] - a[3 * B.knL + i]);
+        const knee = (Math.acos((u[0] * w[0] + u[1] * w[1] + u[2] * w[2]) / (Math.hypot(...u) * Math.hypot(...w))) * 180) / Math.PI;
+        [most, least] = [Math.max(most, knee), Math.min(least, knee)];
+        // and only backwards
+        expect(u[2] * w[0] - u[0] * w[2]).toBeGreaterThan(-1e-6);
       }
-  });
-  it('the figure is a closed skin facing outwards, of the size of the person', () => {
-    const m = new PersonMesh(1.75, 1, LOOKS[0]);
-    const q = new Float64Array(3 * N);
-    gait(q, 1.75, 0.4, 1.4);
-    m.update(q);
-    const P = m.geometry.attributes.position.array;
-    const I = m.geometry.index!.array;
-    let vol = 0;
-    for (let k = 0; k < I.length; k += 3) {
-      const [a, b, c] = [I[k], I[k + 1], I[k + 2]].map((i) => [P[3 * i], P[3 * i + 1], P[3 * i + 2]]);
-      vol += (a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6;
+      expect(least).toBeLessThan(15);
+      expect(Math.abs(most - (v < 2 ? 60 : 100))).toBeLessThan(12);
     }
-    // 75 kg of a person and clothes
-    expect(vol).toBeGreaterThan(0.06);
-    expect(vol).toBeLessThan(0.11);
-    let [lo, hi] = [9, 0];
-    for (let k = 2; k < P.length; k += 3) (lo = Math.min(lo, P[k])), (hi = Math.max(hi, P[k]));
-    expect(lo).toBeGreaterThan(-0.03);
-    expect(hi).toBeGreaterThan(1.65);
-    expect(hi).toBeLessThan(1.82);
+  });
+  it('sets out and stops without a jump', () => {
+    const c = street(50, { path: [{ x: 60, y: 30 }, { x: 60, y: 34 }], speed: 6, delay: 0.5 });
+    const { r, p } = go(c);
+    const t0 = r.outcome.pre![0].t;
+    let last = pts(p, t0).slice();
+    for (let t = t0 + 1 / 60; t < t0 + 5; t += 1 / 60) {
+      const q = pts(p, t).slice();
+      for (let k = 0; k < 3 * N; k++) expect(Math.abs(q[k] - last[k]) * 60).toBeLessThan(7.5);
+      last = q;
+    }
+    expect(last[3 * B.waist + 1]).toBeCloseTo(34, 1);
+  });
+  it.each(['man', 'woman', 'child'] as const)('the figure (%s) is as tall as the person, stands on the road and keeps its shape', (f) => {
+    const H = f === 'child' ? 1.2 : 1.75;
+    const m = new PersonMesh(H, f, true);
+    const q = new Float64Array(3 * N);
+    const size = (w: number) => {
+      gait(q, H, 0.3, 1.4, w);
+      m.update(q);
+      const P = m.corners();
+      let [lo, hi, wide] = [9, 0, 0];
+      for (let k = 0; k < P.length; k += 3) [lo, hi, wide] = [Math.min(lo, P[k + 2]), Math.max(hi, P[k + 2]), Math.max(wide, Math.abs(P[k + 1]))];
+      return [lo, hi, wide];
+    };
+    for (const w of [0, 1]) {
+      const [lo, hi, wide] = size(w);
+      expect(Math.abs(lo)).toBeLessThan(0.025);
+      expect(Math.abs(hi / H - 1)).toBeLessThan(0.045);
+      expect(wide).toBeLessThan(0.21 * H);
+    }
   });
 });

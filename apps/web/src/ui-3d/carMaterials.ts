@@ -197,9 +197,18 @@ export const plateMaterial = (i: number) =>
   });
 
 let crack: THREE.Material | null = null;
+let web: THREE.Material | null = null;
 /** Cracked laminated glass: star breaks with radial and ring fractures, frosted near the centres. */
 export const crackMaterial = () =>
-  (crack ??= P({
+  (crack ??= cracks([
+    [330, 620, 620],
+    [720, 420, 420],
+    [600, 860, 380],
+  ]));
+/** One web of cracks, its middle in the middle of the picture. */
+export const webMaterial = () => (web ??= cracks([[512, 512, 440]]));
+const cracks = (at: Array<[number, number, number]>) =>
+  P({
     color: '#eef4f6',
     roughness: 0.35,
     transparent: true,
@@ -210,11 +219,7 @@ export const crackMaterial = () =>
     map: canvas(1024, 1024, (g) => {
       let s = 41;
       const r = () => ((s = (s * 48271) % 2147483647) / 2147483647);
-      for (const [cx, cy, R] of [
-        [330, 620, 620],
-        [720, 420, 420],
-        [600, 860, 380],
-      ]) {
+      for (const [cx, cy, R] of at) {
         const f = g.createRadialGradient(cx, cy, 4, cx, cy, R * 0.3);
         f.addColorStop(0, 'rgba(255,255,255,0.75)');
         f.addColorStop(1, 'rgba(255,255,255,0)');
@@ -251,7 +256,7 @@ export const crackMaterial = () =>
         }
       }
     }),
-  }));
+  });
 
 let ghost: THREE.Material | null = null;
 /** The skin in the view of the structure: a thin shell through which everything is seen, lit up along its outline. */

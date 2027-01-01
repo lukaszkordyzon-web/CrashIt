@@ -90,7 +90,13 @@ z ruchu. Tory poprawia się na mapie (przeciągnięcie punktu, plus na linii dod
 Od chwili potrącenia ciało jest bezwładne (ragdoll): 19 punktów o masach segmentów wg de Levy, stawy z zakresami ruchu,
 kontakt z rzeczywistą bryłą auta, jezdnią i obiektami przy drodze. Długość odrzutu przy 30–60 km/h mieści się w rozrzucie
 zależności Happera i in. (SAE 2000-01-0846: v = 12,7·√d − 2,6 ± 9 km/h); powyżej ok. 80 km/h przy niskim aucie wychodzi za krótka.
-Uproszczenia: pieszy nie zwalnia auta i nie robi w nim wgnieceń, koła nie najeżdżają na leżącego, nie ma napięcia mięśni,
+Chód ma fazy jak u ludzi: pięta, płaska stopa, odbicie z palców; miednica i barki obracają się przeciwnie, kolano zgina się do
+ok. 60° (w biegu ok. 100°), stopa na ziemi się nie ślizga, ruszanie i zatrzymanie trwa krok lub dwa. Styk z autem liczy się dla
+nadwozia tak, jak akurat stoi na resortach (nurkowanie przy hamowaniu), a leżącego przód auta spycha, zamiast po nim przejechać.
+Energia uderzeń zostawia w aucie wgniecenia (maska, zderzak, błotnik, dach) i pajęczynę na przedniej szybie; sztywności blach
+pod głową, tułowiem i nogą to przyjęte oszacowania, nie dane z badań.
+Postacie powstały z danych MakeHuman (CC0) skryptem `apps/web/scripts/bake-people.py`.
+Uproszczenia: pieszy nie zwalnia auta, koła nie najeżdżają na leżącego, nie ma napięcia mięśni,
 nie ocenia się obrażeń. Solwer („Jak szybko jechały?”) pieszych nie uwzględnia.
 
 ### Fizyka ruchu po zderzeniu
@@ -130,6 +136,7 @@ lampy, felgi, szczeliny drzwi. Zgniot z obliczeń wgniata blachę, tłucze szyby
 szyby i rozrzut odłamków są ilustracją, nie wynikiem obliczeń ani dowodem. Dojazd do zderzenia
 (tor, hamowanie, przechyły) też jest ilustracją: do wyniku liczy się dopiero chwila kontaktu. Kamera: swobodna, z góry, za pojazdem i z miejsca kierowcy
 (orientacyjna). Przełącznik „Jakość” odciąża słabsze karty graficzne; na telefonach domyślnie działa tryb szybki.
+Postacie pieszych: dane [MakeHuman](http://www.makehumancommunity.org) (CC0; Data Collection AB, Joel Palmius, Jonas Hauquier), z paczki `ara3d-data`.
 Panoramy nieba: [Poly Haven](https://polyhaven.com) (CC0), z paczki `@pmndrs/assets`.
 
 ## Uruchomienie

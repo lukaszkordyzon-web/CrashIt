@@ -18,9 +18,11 @@ import { caseCurbs } from '../simple/case';
 import { Tag } from './Tag';
 import { getActive, replayEnd, useActive, useApp } from '../store';
 import { carBody, type MatName } from './carBody';
-import { carMaterials, coat, crackMaterial, ghostMaterial, paintMaterial, plateMaterial, polish, reflect, tuck } from './carMaterials';
+import { carMaterials, coat, crackMaterial, webMaterial, ghostMaterial, paintMaterial, plateMaterial, polish, reflect, tuck } from './carMaterials';
 import { wheelGeometry } from './carWheel';
 import { useCustomModel } from './customModel';
+import type { Dent } from '../pedestrian';
+import { dentAt, dentsOn, type Moved, pressed, webOn } from './dents';
 import { roofShape, type CrushField, fieldsOf, shatter, tornAt, wheelPush } from './deformation';
 import { linkage, mountsMoved, roundWheels, underSkin, wheelAt } from './linkage';
 import { type Crushed, crushAssembly, type PartKind, type SheetMesh } from './sheet';
@@ -48,7 +50,7 @@ interface Part {
   geom: THREE.BufferGeometry;
   material?: THREE.Material | THREE.Material[];
   /** Undeformed and final shape; null = not touched by the crush. */
-  morph: { base: Float32Array; baseN: Float32Array; delta: Float32Array; normal: Float32Array; first?: { delta: Float32Array; normal: Float32Array }; roof?: [Float32Array | null, Float32Array | null] } | null;
+  morph: { base: Float32Array; baseN: Float32Array; delta: Float32Array; normal: Float32Array; first?: { delta: Float32Array; normal: Float32Array }; roof?: [Float32Array | null, Float32Array | null]; dents?: Moved[] } | null;
   /** Index without the shattered pieces, used once the crush has developed. */
   whole?: THREE.BufferAttribute;
   brokenIndex?: THREE.BufferAttribute;
@@ -114,15 +116,34 @@ function addRoof(parts: Part[], roof: RoofCrush, height: number): Part[] {
       p.morph.roof = [l, r];
       return p;
     }
-    // untouched by the crush so far: its own copy, that can move
-    const base = Float32Array.from(pos);
-    const baseN = Float32Array.from(p.geom.attributes.normal.array as Float32Array);
-    const geom = new THREE.BufferGeometry();
-    for (const [k, a] of Object.entries(p.geom.attributes)) geom.setAttribute(k, a);
-    geom.setAttribute('position', new THREE.BufferAttribute(base.slice(), 3));
-    geom.setIndex(p.geom.index);
-    for (const g of p.geom.groups) geom.addGroup(g.start, g.count, g.materialIndex);
-    return { ...p, geom, morph: { base, baseN, delta: new Float32Array(base.length), normal: baseN, roof: [l, r] } };
+    const q = movable(p);
+    q.morph!.roof = [l, r];
+    return q;
+  });
+}
+/** A part untouched by the crush so far: its own copy, that can move. */
+function movable(p: Part): Part {
+  const base = Float32Array.from(p.geom.attributes.position.array as Float32Array);
+  const baseN = Float32Array.from(p.geom.attributes.normal.array as Float32Array);
+  const geom = new THREE.BufferGeometry();
+  for (const [k, a] of Object.entries(p.geom.attributes)) geom.setAttribute(k, a);
+  geom.setAttribute('position', new THREE.BufferAttribute(base.slice(), 3));
+  geom.setAttribute('normal', new THREE.BufferAttribute(baseN.slice(), 3));
+  geom.setIndex(p.geom.index);
+  for (const g of p.geom.groups) geom.addGroup(g.start, g.count, g.materialIndex);
+  return { ...p, geom, morph: { base, baseN, delta: new Float32Array(base.length), normal: baseN } };
+}
+/** Dents left by people who were hit. */
+function addDents(parts: Part[], dents: Dent[]): Part[] {
+  return parts.map((p) => {
+    const nrm = p.geom.attributes.normal;
+    if (p.mat === 'crack' || !nrm) return p;
+    const pos = p.morph?.base ?? (p.geom.attributes.position.array as Float32Array);
+    const moved = dents.map((d) => pressed(d, pos, p.morph?.baseN ?? nrm.array)).filter((m) => !!m);
+    if (!moved.length) return p;
+    const q = p.morph ? p : movable(p);
+    q.morph!.dents = moved;
+    return q;
   });
 }
 
@@ -438,6 +459,7 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
     const van = spec.v.bodyType === 'van';
     return { left: most('left'), right: most('right'), width: spec.v.width, x0: -spec.v.lr - (van ? 0.6 : 0.1), x1: spec.v.lf - (van ? 0.2 : 0.9) };
   }, [blows, spec.v]);
+  const dents = useMemo(() => (spec.staticPose ? [] : dentsOn(spec.outcome, index)), [spec.staticPose, spec.outcome, index]);
   const parts = useMemo(
     () => {
       const p = deformAll(custom ? custom.meshes.map((m) => ({ geom: m.geometry, mat: 'custom', material: m.paintable ? paint : m.material })) : body3d.parts, spec.field, spec.v.height, spec.first);
@@ -450,10 +472,21 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
           if (q.morph.first) roundWheels(q.morph.base, q.morph.first.delta, body3d.wheels, first);
         }
       }
-      return roof ? addRoof(p, roof, spec.v.height) : p;
+      const q = roof ? addRoof(p, roof, spec.v.height) : p;
+      return dents.length ? addDents(q, dents) : q;
     },
-    [body3d, custom, spec.field, spec.first, spec.wheelDmg, spec.outcome, index, spec.v.height, paint, roof],
+    [dents, body3d, custom, spec.field, spec.first, spec.wheelDmg, spec.outcome, index, spec.v.height, paint, roof],
   );
+  const webs = useMemo(
+    () =>
+      dents
+        .filter((d) => d.web)
+        .flatMap((d) => parts.filter((p) => p.mat === 'glass' || p.mat === 'custom').map((p) => ({ d, geom: webOn(d, p.geom, p.morph?.base ?? (p.geom.attributes.position.array as Float32Array)) })))
+        .filter((w): w is { d: Dent; geom: THREE.BufferGeometry } => !!w.geom),
+    [dents, parts],
+  );
+  useEffect(() => () => webs.forEach((w) => w.geom.dispose()), [webs]);
+  const webMeshes = useRef<Array<THREE.Mesh | null>>([]);
   const xray = useView3D((q) => q.xray) && !custom;
   useEffect(() => () => parts.forEach((p) => p.morph && p.geom.dispose()), [parts]);
   const simpleCase = useApp((s) => (s.mode === 'simple' ? s.caseData : null));
@@ -725,7 +758,8 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
       }
       last.current.gone = state;
     }
-    const shape = `${progress},${spec.first === undefined ? 0 : later},${roofNow ?? ''}`;
+    webs.forEach((w, k) => webMeshes.current[k] && (webMeshes.current[k]!.visible = st.time >= w.d.t));
+    const shape = `${progress},${spec.first === undefined ? 0 : later},${roofNow ?? ''},${dents.map((d) => dentAt(d, st.time))}`;
     if (shape !== last.current.p || last.current.parts !== parts) {
       last.current = { p: shape, parts, gone: state };
       for (const p of parts) {
@@ -750,6 +784,15 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
           const q = roofNow?.[s] ?? 0;
           if (r && q) for (let k = 0; k < a.length; k++) a[k] += q * r[k];
         });
+        for (const w of m.dents ?? []) {
+          const q = dentAt(w.dent, st.time);
+          if (!q) continue;
+          for (let i = 0; i < w.k.length; i++)
+            for (let c = 0; c < 3; c++) {
+              a[3 * w.k[i] + c] += q * w.d[3 * i + c];
+              n[3 * w.k[i] + c] += q * w.n[3 * i + c];
+            }
+        }
         pos.needsUpdate = nor.needsUpdate = true;
         if (p.tear) {
           const q = p.geom.attributes.tear as THREE.BufferAttribute;
@@ -809,6 +852,7 @@ export function Car3D({ spec, index, tStart, lights, hideTag }: { spec: CarSpec;
                 ))}
               {!xray && parts.filter((p) => p.mat === 'paint').map((p, k) => <mesh key={`in${k}`} geometry={p.geom} material={M.liner} />)}
               <group ref={cracks}>{parts.filter((p) => p.mat === 'crack').map((p, k) => <mesh key={k} geometry={p.geom} material={crackMaterial()} renderOrder={4} />)}</group>
+              {webs.map((w, k) => <mesh key={`web${k}`} ref={(m) => void (webMeshes.current[k] = m)} geometry={w.geom} material={webMaterial()} renderOrder={4} visible={false} />)}
             </group>
           </group>
           {links?.meshes.map((m) => (

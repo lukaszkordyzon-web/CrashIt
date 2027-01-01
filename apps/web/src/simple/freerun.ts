@@ -17,7 +17,7 @@ import {
   type Scenario,
   type SimOutcome,
 } from '@crashit/physics-core';
-import { type PedRun, type PedSpec, runPed } from '../pedestrian';
+import { type PedHit, type PedRun, type PedSpec, runPed } from '../pedestrian';
 import { posesAt } from '../playback';
 import { carsEnd as replayEnd } from '../replay';
 import { polyLen } from './roads';
@@ -274,8 +274,16 @@ export function pedText(peds: PedRun[], T0: number): string[] {
     const who = `Pieszy ${k + 1}`;
     const h = p.hit;
     if (!h) return `${who}: nie potrącony.`;
-    return `${who}: potrącony przez P${h.car + 1} przy ${kmh(h.speed)} po ${n(h.t - T0)} s, leży ${n(h.thrown)} m od miejsca potrącenia.${h.head ? ` Głową uderzył ${HEAD_ON[h.head]}.` : ''}`;
+    return `${who}: potrącony przez P${h.car + 1} przy ${kmh(h.speed)} po ${n(h.t - T0)} s, leży ${n(h.thrown)} m od miejsca potrącenia.${h.head ? ` Głową uderzył ${HEAD_ON[h.head]}.` : ''}${marks(h)}`;
   });
+}
+/** Damage worth naming: dents one can see and broken glass. */
+function marks(h: PedHit): string {
+  const dents = [...h.dents].sort((a, b) => b.depth - a.depth).filter((d) => !d.web && d.depth >= 0.01);
+  const names = [...new Set(dents.map((d) => d.part))];
+  const list = names.map((q) => `${q} (do ${Math.round(100 * dents.find((d) => d.part === q)!.depth)} cm)`);
+  const glass = h.dents.some((d) => d.web) ? 'pęknięta szyba czołowa' : '';
+  return list.length || glass ? ` Ślady na P${h.car + 1}: ${[list.length ? `wgniecenia — ${list.join(', ')}` : '', glass].filter(Boolean).join('; ')}.` : '';
 }
 export type { PedSpec };
 
