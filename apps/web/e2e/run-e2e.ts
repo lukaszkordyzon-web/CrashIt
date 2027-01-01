@@ -565,6 +565,12 @@ try {
   await page.click('[data-testid=ped-meet0]');
   await page.waitForFunction(() => /Pieszy 1: potrącony/.test(document.querySelector('[data-testid=free-summary]')?.textContent ?? ''), null, { timeout: 30000 });
   check((await page.locator('[data-testid=person0]').count()) === 1 && (await page.locator('[data-testid=focus-2]').count()) === 1, 'free run: a person on foot is hit, seen on the map and can be followed');
+  // one car only: the other one is nowhere, neither on the map nor in the result
+  await page.click('[data-testid=car-del1]');
+  await page.waitForFunction(() => { const s = document.querySelector('[data-testid=free-summary]')?.textContent ?? ''; return /Pieszy 1: potrącony/.test(s) && /P1 przejechał/.test(s) && !/P2|minęły/.test(s); }, null, { timeout: 30000 });
+  check((await page.locator('[data-testid=car1], [data-testid=path1], [data-testid=drive1], [data-testid=focus-1], [data-testid=who-first]').count()) === 0 && (await page.locator('[data-testid=car0]').count()) === 1, 'free run: with one car removed only the other one and the person are there');
+  await page.click('[data-testid=undo]');
+  await page.waitForSelector('[data-testid=drive1]');
   await page.click('[data-testid=ped-del0]');
   await page.waitForFunction(() => !/Pieszy/.test(document.querySelector('[data-testid=free-summary]')?.textContent ?? 'Pieszy'), null, { timeout: 30000 });
   // the structure under a transparent skin

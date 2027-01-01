@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { B, gait, N, newPed, type PedSpec, pedsOf } from './pedestrian';
 import { emptyCase } from './simple/case';
-import { meetingDelay, pedText, runFree } from './simple/freerun';
+import { freeSummary, meetingDelay, pedText, removeCar, runFree } from './simple/freerun';
 import { replayEnd } from './store';
 import { LOOKS, PersonMesh } from './ui-3d/personMesh';
 
@@ -60,6 +60,34 @@ describe('a person hit by a car', () => {
     expect(replayEnd(a.r.outcome)).toBeGreaterThanOrEqual(a.p.end);
     c.vehicles[0].drive!.onPed = 'none';
     expect(go(c).r.outcome.pre!.at(-1)!.s[0][0]).toBeGreaterThan(70);
+  });
+});
+
+describe('a scene with one car', () => {
+  it('runs without the other car and throws the person just as far', () => {
+    const c = street(50);
+    const two = go(c).p.hit!;
+    removeCar(c, 1);
+    const { r, p } = go(c);
+    expect(p.hit!.thrown).toBeCloseTo(two.thrown, 1);
+    expect(r.result.contact).toBe(false);
+    const text = freeSummary(r.result, r.scenario).join(' ');
+    expect(text).toMatch(/P1 przejechał/);
+    expect(text).not.toMatch(/P2|minęły/);
+    // nothing of the scene lies far away
+    for (const q of [r.outcome.contactPoint, ...r.outcome.poi, ...r.outcome.rest]) expect(Math.hypot(q.x, q.y)).toBeLessThan(200);
+  });
+  it('the car that stays becomes P1 with its path and speed, and may hit a tree', () => {
+    const c = street(50);
+    delete c.pedestrians;
+    c.vehicles[1].path = [{ x: 0, y: 60 }, { x: 0, y: 100 }];
+    c.vehicles[1].drive = { speed: 40, brakeAt: null, brake: 'abs', delay: 2 };
+    c.obstacles = [{ kind: 'tree', a: { x: 0, y: 85 } }];
+    removeCar(c, 0);
+    expect(c.vehicles[0].modelId).toBe('toyota-yaris-4');
+    expect(c.vehicles[0].drive).toMatchObject({ speed: 40, delay: 0 });
+    const r = runFree(c)!;
+    expect(freeSummary(r.result, r.scenario).join(' ')).toMatch(/P1 uderzył w drzewo/);
   });
 });
 

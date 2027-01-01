@@ -168,7 +168,7 @@ export function pedPlace(p: PedRun, t: number): Vec2 & { z: number } {
 
 /** Where the thing in focus is: a car (0, 1) or a person (2 and on). */
 export function placeOf(sc: Scenario, o: SimOutcome, t: number, focus: number): Pose {
-  if (focus < 2) return posesAt(sc, o, t)[focus];
+  if (focus < 2) return posesAt(sc, o, t)[sc.alone ? 0 : focus];
   const p = pedsOf(o)[focus - 2];
   return p ? { ...pedPlace(p, t), psi: 0 } : { ...o.contactPoint, psi: 0 };
 }

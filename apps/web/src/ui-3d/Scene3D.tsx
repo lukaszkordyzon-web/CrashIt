@@ -276,7 +276,7 @@ export function Scene3D() {
   const specs = useMemo((): Array<CarSpec | null> => {
     if (replay && active) {
       const { scenario: sc, outcome: out } = active;
-      return [0, 1].map((i) => {
+      return [0, 1].slice(0, sc.alone ? 1 : 2).map((i) => {
         let field: CrushField | null = null;
         const dmg = out.damage?.[i];
         const blows = blowsOf(out, i);
@@ -296,6 +296,7 @@ export function Scene3D() {
       });
     }
     return c.vehicles.map((cv, i) => {
+      if (i && free && c.alone) return null;
       const v = caseVehicleParams(cv);
       if (free) {
         // before a free run the cars wait at the start of their paths
@@ -310,7 +311,7 @@ export function Scene3D() {
       const staticRoll = cv.restAttitude === 'roof' ? Math.PI : cv.restAttitude === 'right' ? Math.PI / 2 : cv.restAttitude === 'left' ? -Math.PI / 2 : 0;
       return { v, field: d ? fieldFromDamage(v, d) : null, staticPose: cv.rest, paint: paintOf(cv.paint, i), model3d: cv.model3d, staticRoll };
     });
-  }, [replay, active, c.vehicles, simple, free]);
+  }, [replay, active, c.vehicles, c.alone, simple, free]);
   const curbs = useMemo(() => (simple ? caseCurbs(c) : (active?.scenario.curbs ?? [])), [simple, c, active]);
   const roads = simple ? (c.roads ?? []) : [];
   const wx = simple ? c.weather : undefined;

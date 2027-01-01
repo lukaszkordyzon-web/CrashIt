@@ -279,7 +279,7 @@ function FocusBar() {
   };
   return (
     <div className="focus-bar" role="group" aria-label="na co patrzeć" data-testid="focus-bar">
-      {([0, 1] as const).map((i) => (
+      {([0, 1] as const).slice(0, active.scenario.alone ? 1 : 2).map((i) => (
         <button key={i} className={seen === i ? 'on' : ''} aria-pressed={seen === i} onClick={() => look(i)} title="Widok podąża za tym autem" data-testid={`focus-${i}`}>
           <i className="sw" style={{ background: VEH_COLORS[i] }} /> Pojazd P{i + 1}
         </button>
@@ -374,7 +374,7 @@ function Timeline() {
       </button>
       <input type="range" min={start} max={end} step={0.01} value={time} onChange={(e) => setTime(Number(e.target.value))} aria-label="czas" />
       <span className="time">{free ? `${Math.max(0, time - start).toFixed(1).replace('.', ',')} s` : `t = ${time.toFixed(2)} s`}</span>
-      {[0, 1].map((i) => (
+      {[0, 1].slice(0, scenario.alone ? 1 : 2).map((i) => (
         <span key={i} className="speed">
           <i className="sw" style={{ background: VEH_COLORS[i] }} /> {(speedAt(scenario, outcome, time, i) * 3.6).toFixed(0)} km/h
         </span>

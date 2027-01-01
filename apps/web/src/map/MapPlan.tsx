@@ -1028,7 +1028,7 @@ export function MapPlan() {
                 <polygon key={`poi${i}`} points={bodyCorners(sc.vehicles[i]).map((c) => toWorld(p, c.x, c.y)).map((q) => `${sx(q.x)},${sy(q.y)}`).join(' ')} fill="none" stroke={VEH_COLORS[i]} strokeWidth={1.2} strokeDasharray="2 3" />
               ))}
             {poses &&
-              poses.map((p, i) => (
+              poses.slice(0, sc.alone ? 1 : 2).map((p, i) => (
                 <CarTop key={`cur${i}`} v={sc.vehicles[i]} pose={p} color={VEH_COLORS[i]} crush={replayFields[i]} progress={crushProgress(t, out, i)} steer={steerAt(sc, out, t, i)} sx={sx} sy={sy} k={view.k} testId={`car${i}`} />
               ))}
             {pedsOf(out).map((p, k) => (

@@ -112,7 +112,7 @@ const LAG_MAX = 15;
  * one that slides off its line or is slowed down in a bend is elsewhere than the drawn path says.
  */
 export function meetingLag(c: SimpleCase): number | null {
-  if (freeMissing(c).length) return null;
+  if (c.alone || freeMissing(c).length) return null;
   const now = lagOf(c);
   const alone = structuredClone(c);
   delete alone.pedestrians;
@@ -171,12 +171,24 @@ export function meetingLag(c: SimpleCase): number | null {
 
 export const driveOf = (v: CaseVehicle, i: number): VehicleDrive => v.drive ?? defaultDrive(i);
 
+/** One car only: car i goes, the other one is P1 from now on. Its path is gone with it, its model is kept for its return. */
+export function removeCar(c: SimpleCase, i: 0 | 1): void {
+  c.vehicles.forEach((v, k) => (v.drive = { ...driveOf(v, k), delay: 0 }));
+  if (i === 0) {
+    c.vehicles.reverse();
+    c.contacts?.forEach((k) => (k.vehicle = k.vehicle ? 0 : 1));
+  }
+  delete c.vehicles[1].path;
+  c.alone = true;
+}
+
 /** What is still missing before the vehicles can be let go. */
 export function freeMissing(c: SimpleCase): Missing[] {
   const cars: Missing[] = [];
   const paths: Missing[] = [];
   c.vehicles.forEach((v, i) => {
     const car = i as 0 | 1;
+    if (car && c.alone) return;
     if (!v.modelId) cars.push({ step: 'cars', ask: `car${car}`, car, text: `wybierz model pojazdu P${i + 1}` });
     if ((v.path?.length ?? 0) < 2) paths.push({ step: 'crash', ask: `path${car}`, car, text: `narysuj tor jazdy P${i + 1}` });
   });
@@ -221,6 +233,9 @@ export function runFree(c: SimpleCase): FreeRunView | null {
     l.lostAt = Math.max(0, l.lostAt - lead[i]);
     l.maxOffAt = Math.max(0, l.maxOffAt - lead[i]);
   });
+  const o = result.outcome;
+  // the one car there is stands for both where the picture looks for the middle of the scene
+  if (sc.alone) Object.assign(o, { contactPoint: { x: o.rest[0].x, y: o.rest[0].y }, poi: [o.poi[0], o.poi[0]], rest: [o.rest[0], o.rest[0]] });
   return { scenario: sc, outcome: peds.length ? Object.assign({ ...result.outcome }, { peds }) : result.outcome, result };
 }
 
@@ -265,7 +280,8 @@ export function pedText(peds: PedRun[], T0: number): string[] {
 export type { PedSpec };
 
 function setUp(c: SimpleCase) {
-  const vehicles = c.vehicles.map((v) => caseVehicleParams(v)!) as Scenario['vehicles'];
+  const first = caseVehicleParams(c.vehicles[0])!;
+  const vehicles: Scenario['vehicles'] = [first, c.alone ? first : caseVehicleParams(c.vehicles[1])!];
   const surface = SURFACES[c.surface];
   const sc: Scenario = {
     name: c.title,
@@ -286,16 +302,18 @@ function setUp(c: SimpleCase) {
   const curbs = caseCurbs(c);
   if (curbs.length) sc.curbs = curbs;
   if (c.obstacles?.length) sc.obstacles = c.obstacles;
-  // every vehicle has a path here (a standing one: speed 0)
+  if (c.alone) sc.alone = true;
+  // every vehicle that is there has a path (a standing one: speed 0)
   const parked: [Pose, Pose] = [
     { x: 0, y: 0, psi: 0 },
-    { x: 0, y: 0, psi: 0 },
+    { x: 1e5, y: 1e5, psi: 0 },
   ];
   const lead = c.vehicles.map((v, i) => {
     const p = leadIn(v, i);
     return p ? Math.hypot(p.x - v.path![0].x, p.y - v.path![0].y) : 0;
   });
   const plans = c.vehicles.map((v, i): DrivePlan | null => {
+    if (i && c.alone) return null;
     const d = driveOf(v, i);
     const from = leadIn(v, i);
     return { path: from ? [from, ...v.path!] : v.path!, speed: Math.max(0, d.speed) / 3.6, brakeAt: d.brakeAt === null ? null : d.brakeAt + lead[i], brake: 1, easeBends: !!d.ease, inSkid: d.inSkid, esp: d.esp, after: d.after, lockBrake: d.brake === 'locked' };
@@ -399,10 +417,15 @@ export function espCompare(c: SimpleCase, i: 0 | 1): string | null {
 
 const WHEEL = ['przednie lewe', 'przednie prawe', 'tylne lewe', 'tylne prawe'];
 /** Plain-language lines describing the run. */
-export function freeSummary(r: FreeRunResult, sc?: Pick<Scenario, 'obstacles'>): string[] {
+export function freeSummary(r: FreeRunResult, sc?: Pick<Scenario, 'obstacles' | 'alone'>): string[] {
   const out: string[] = [];
   if (r.contact) out.push(`Zderzenie po ${r.tContact.toFixed(1)} s: P1 ${kmh(r.speeds[0])}, P2 ${kmh(r.speeds[1])} w chwili kontaktu.`);
-  else out.push(`Pojazdy minęły się — najmniejszy odstęp ${r.minGap.toFixed(1)} m.`);
+  else if (sc?.alone) {
+    const way = r.approach.reduce((a, q, k, all) => (k ? a + Math.hypot(q.s[0][0] - all[k - 1].s[0][0], q.s[0][1] - all[k - 1].s[0][1]) : 0), 0);
+    // the record goes on for a while after the car has come to a halt
+    const halt = r.approach.filter((q) => Math.hypot(q.s[0][3], q.s[0][4]) > 0.5).at(-1);
+    out.push(halt ? `P1 przejechał ${way.toFixed(0)} m i zatrzymał się po ${halt.t.toFixed(1).replace('.', ',')} s.` : 'P1 stoi w miejscu.');
+  } else out.push(`Pojazdy minęły się — najmniejszy odstęp ${r.minGap.toFixed(1)} m.`);
   out.push(...laterText(r.outcome, sc));
   const after = (l: DriverLog) => (l.crippled ? ' Z wyłamanym kołem już nie pojechał.' : l.halted ? ' Obrócone auto stanęło tyłem do dalszej drogi i tam zostało.' : l.returns.length ? ` Wrócił na tor po ${l.returns.map((q) => q.t.toFixed(1)).join(' i ')} s.` : '');
   r.logs.forEach((l, i) => {

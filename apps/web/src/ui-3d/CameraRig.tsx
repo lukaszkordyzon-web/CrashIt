@@ -4,7 +4,7 @@ import { useEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { placeOf } from '../pedestrian';
 import { posesAt } from '../playback';
-import { getActive, useApp } from '../store';
+import { getActive, useActive, useApp } from '../store';
 import { useUi } from '../store-extra';
 import { carBody } from './carBody';
 import { type CameraMode, useView3D } from './viewState';
@@ -117,14 +117,15 @@ const VIEWS: Array<[CameraMode, string, string]> = [
 ];
 
 export function ViewControls({ replay }: { replay: boolean }) {
+  const alone = !!useActive()?.scenario.alone;
   const { camera, setCamera, quality, setQuality, xray, setXray, studio, setStudio } = useView3D();
   useEffect(() => {
-    if (!replay && camera !== 'orbit' && camera !== 'top') setCamera('orbit');
-  }, [replay, camera, setCamera]);
+    if ((!replay && camera !== 'orbit' && camera !== 'top') || (alone && camera.endsWith('1'))) setCamera('orbit');
+  }, [replay, alone, camera, setCamera]);
   return (
     <div className="view3d-bar" data-testid="view3d-bar">
       <div role="group" aria-label="kamera">
-        {VIEWS.filter(([k]) => replay || k === 'orbit' || k === 'top').map(([k, l, t]) => (
+        {VIEWS.filter(([k]) => (replay || k === 'orbit' || k === 'top') && !(alone && k.endsWith('1'))).map(([k, l, t]) => (
           <button key={k} className={camera === k ? 'on' : ''} title={t} onClick={() => setCamera(k)} data-testid={`cam-${k}`}>
             {l}
           </button>

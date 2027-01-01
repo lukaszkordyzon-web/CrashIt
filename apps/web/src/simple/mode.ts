@@ -70,6 +70,7 @@ export function sampleCars(c: SimpleCase, at: { x: number; y: number } = { x: 0,
     [[-35, 0], [0, 0], [25, 0]],
     [[0, -28], [0, 0], [0, 20]],
   ];
+  delete c.alone;
   c.vehicles.forEach((v, i) => {
     v.modelId ??= i ? 'toyota-yaris-4' : 'skoda-octavia-3';
     v.path = way[i].map(([x, y]) => ({ x: x + Math.round(at.x), y: y + Math.round(at.y) }));
@@ -102,6 +103,8 @@ export function chooseMode(m: 'solve' | 'free'): void {
     return;
   }
   app.setStep('result');
+  // the second car was given a path for the reconstruction: it is there again
+  if (c.alone && c.vehicles[1].path?.length) app.updateCase((q) => void delete q.alone);
   if (!c.impact && !c.vehicles.some((v) => v.path?.length)) {
     const fresh = !c.vehicles.some((v) => v.modelId);
     app.updateCase((q) => sampleCars(q, useUi.getState().mapCenter));

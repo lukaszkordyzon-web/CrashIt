@@ -8,7 +8,7 @@ import { replayStart } from '../playback';
 import { useApp, useStill } from '../store';
 import { useUi } from '../store-extra';
 import { caseVehicleParams, SURFACES } from './case';
-import { driveOf, espCompare, freeMissing, freeSummary, lagOf, laterText, meetingDelay, meetingLag, pathCheck, pedText, setLag, skidWord, type VehicleDrive } from './freerun';
+import { driveOf, espCompare, freeMissing, freeSummary, lagOf, laterText, meetingDelay, meetingLag, pathCheck, pedText, removeCar, setLag, skidWord, type VehicleDrive } from './freerun';
 import { refreshFreeRun, startFreeRun } from './mode';
 import { pathsTo } from './place';
 import { Conditions, Num } from './Questions';
@@ -25,6 +25,7 @@ export function FreeBoard() {
   const { pathDraw } = useUi();
   const ask = useAsk();
   const missing = freeMissing(caseData);
+  const alone = !!caseData.alone;
 
   // computed anew shortly after the last change (not while a path is being drawn)
   const failed = useRef<unknown>(null);
@@ -64,8 +65,16 @@ export function FreeBoard() {
     <>
       <div className="scroll free-board" data-testid="free-board">
         <CarCard i={0} />
-        <CarCard i={1} />
-        <WhoFirst />
+        {alone ? (
+          <button className="add-ped" disabled={pathDraw !== null} onClick={addCar} data-testid="car-add">
+            <Icon name="car" /> Dodaj drugie auto
+          </button>
+        ) : (
+          <>
+            <CarCard i={1} />
+            <WhoFirst />
+          </>
+        )}
         {(caseData.pedestrians ?? []).map((p, k) => (
           <PedCard key={k} p={p} k={k} />
         ))}
@@ -78,7 +87,7 @@ export function FreeBoard() {
           <Conditions />
         </Section>
         {lines.length > 1 && (
-          <Fold title="Jak auta trzymały się toru" note={lines.slice(1).some((l) => /nie utrzymał|z trudem/.test(l)) ? 'zobacz uwagi' : 'bez uwag'} testId="fold-track">
+          <Fold title={alone ? 'Jak auto trzymało się toru' : 'Jak auta trzymały się toru'} note={lines.slice(1).some((l) => /nie utrzymał|z trudem/.test(l)) ? 'zobacz uwagi' : 'bez uwag'} testId="fold-track">
             {lines.slice(1).map((l) => (
               <p key={l}>{l}</p>
             ))}
@@ -90,12 +99,21 @@ export function FreeBoard() {
           {missing.length ? `Jeszcze: ${missing.map((m) => m.text).join(', ')}.` : pathDraw !== null ? 'Rysujesz tor. Wynik pojawi się, gdy skończysz.' : lines[0] ? [...(freeRun?.result.contact ? [lines[0], ...later, ...people] : [...people, lines[0], ...later]), ...lost].join(' ') : 'Liczę…'}
         </div>
         <button className="primary big-btn" disabled={!!missing.length || pathDraw !== null} onClick={letGo} data-testid="free-run">
-          {playing ? 'Zatrzymaj' : 'Puść auta'}
+          {playing ? 'Zatrzymaj' : alone ? 'Puść auto' : 'Puść auta'}
           <Icon name={playing ? 'pause' : 'play'} size={18} />
         </button>
       </div>
     </>
   );
+}
+
+/** The second car comes back: its path is drawn at once. */
+function addCar() {
+  const app = useApp.getState();
+  app.updateCase((c) => void delete c.alone);
+  app.setView('2d');
+  useUi.getState().setPathDraw(1);
+  document.querySelector('.center')?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
 }
 
 /** Another person on foot; the way is drawn on the map at once. */
@@ -328,6 +346,19 @@ function CarCard({ i }: { i: 0 | 1 }) {
             ['on', 'działa'],
           ]}
         />
+        {!caseData.alone && (
+          <button
+            className="link car-del"
+            onClick={() => {
+              useUi.setState({ pathDraw: null, focus: null });
+              updateCase((c) => removeCar(c, i));
+            }}
+            title="Scena z jednym autem"
+            data-testid={`car-del${i}`}
+          >
+            Usuń auto
+          </button>
+        )}
       </div>
       {!!freeRun && !!(freeRun.result.logs[i]?.skids.length || d.esp) && <EspCompare i={i} />}
       {!!freeRun?.result.contact && (
@@ -405,7 +436,7 @@ export function CarsHere() {
   if (simMode !== 'free' || !pts.length || pts.some((p) => p.x > b.x0 && p.x < b.x1 && p.y > b.y0 && p.y < b.y1)) return null;
   return (
     <button className="primary cars-here" onClick={() => updateCase((c) => pathsTo(c, mapCenter))} data-testid="cars-here">
-      Postaw auta tutaj
+      {caseData.alone ? 'Postaw auto tutaj' : 'Postaw auta tutaj'}
     </button>
   );
 }

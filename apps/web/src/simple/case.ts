@@ -280,6 +280,8 @@ export interface SimpleCase {
   solve?: Partial<Record<SolveKey, SolveItem>>;
   /** Solve by letting the cars drive along their drawn paths; the impact point is then a result, not an input. */
   rails?: boolean;
+  /** Free run with one car: the second vehicle is not there. */
+  alone?: boolean;
   /** People on foot (free run). */
   pedestrians?: PedSpec[];
 }

@@ -29,7 +29,7 @@ export function ForcesPanel() {
 function Body({ sc, out, view }: { sc: Scenario; out: SimOutcome; view: string }) {
   const focus = useUi((s) => s.focus);
   const [own, setOwn] = useState<0 | 1>(0);
-  const i = focus === 0 || focus === 1 ? focus : own;
+  const i = sc.alone ? 0 : focus === 0 || focus === 1 ? focus : own;
   const time = useApp((s) => s.time);
   const loads = useMemo(() => partLoads(sc, out, i), [sc, out, i]);
   const hit = out.status !== 'NO_CONTACT';
@@ -51,7 +51,7 @@ function Body({ sc, out, view }: { sc: Scenario; out: SimOutcome; view: string }
     <section className={`forces-panel ${view === '3d' ? 'in3d' : ''}`} aria-label="siły działające na auto" data-testid="forces">
       <header>
         <div className="tabs">
-          {([0, 1] as const).map((c) => (
+          {([0, 1] as const).slice(0, sc.alone ? 1 : 2).map((c) => (
             <button key={c} className={`tab ${i === c ? 'active' : ''}`} aria-pressed={i === c} onClick={() => pick(c)} data-testid={`forces-car${c}`}>
               <i className="sw" style={{ background: VEH_COLORS[c] }} /> P{c + 1}
             </button>

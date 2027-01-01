@@ -189,6 +189,8 @@ export interface Scenario {
    * values.muRoad is the sliding friction (what a locked-wheel skid mark measures). Default 1.
    */
   muPeak?: number;
+  /** Only the first vehicle is there (free run); the second one stands out of everybody's reach and is not shown. */
+  alone?: boolean;
   /** Road gradient over the scene: plane z = x·slope.x + y·slope.y (a 5 % rise towards +x: { x: 0.05, y: 0 }). */
   slope?: { x: number; y: number };
   /**
